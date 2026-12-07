@@ -11532,6 +11532,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuzora-acp"
+version = "0.1.4"
+dependencies = [
+ "async-channel",
+ "serde",
+ "serde_json",
+ "yuzora-core",
+]
+
+[[package]]
 name = "yuzora-core"
 version = "0.1.4"
 dependencies = [
