@@ -78,6 +78,7 @@ pub fn host_modules(mod_name: &str) -> Vec<gpui_shell::HostModule> {
         yuzora_files::host_module(),
         yuzora_settings::host_module(),
         yuzora_perf::host_module(),
+        yuzora_acp::host_module(),
     ]
 }
 
@@ -139,6 +140,9 @@ fn encode(s: &str) -> String {
 mod outbound_invariants;
 
 #[cfg(test)]
+mod contract_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -152,7 +156,7 @@ mod tests {
         }
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 8);
+        assert_eq!(names.len(), 9);
         let d = declarations();
         assert!(d.contains("declare module \"yuzora:core\"") && d.contains("declare module \"yuzora:git\""));
     }

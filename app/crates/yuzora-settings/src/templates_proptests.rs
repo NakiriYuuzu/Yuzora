@@ -86,12 +86,11 @@ proptest! {
     }
 
     #[test]
-    fn a_listing_cut_short_never_reads_as_whole(dir in "/[a-z/]{1,20}", entries in prop::collection::vec(("[a-z]{1,8}", "[^\u{1d}\u{1e}\u{1f}]{0,30}"), 0..5), at in any::<prop::sample::Index>()) {
-        let body: String = entries.iter().map(|(n, t)| format!("\u{1e}{n}.md\u{1f}{t}")).collect();
-        let whole = format!("{dir}\n{body}\u{1d}");
+    fn a_listing_cut_short_never_reads_as_whole(dir in "/[a-z/]{1,20}", entries in prop::collection::vec(("[a-z]{1,8}", ".{0,30}"), 0..5), at in any::<prop::sample::Index>()) {
+        let body: String = entries.iter().map(|(n, t)| format!("\u{1e}{} {}\u{1f}{n}.md{t}", n.len() + 3, t.len())).collect();
+        let whole = format!("{dir}\n{body}\u{1d}").into_bytes();
         prop_assert!(parse_remote_list(&whole).is_some());
-        let cuts: Vec<usize> = whole.char_indices().map(|(i, _)| i).collect();
-        let cut = &whole[..cuts[at.index(cuts.len())]];
+        let cut = &whole[..at.index(whole.len())];
         prop_assert!(parse_remote_list(cut).is_none(), "{:?}", cut);
     }
 }

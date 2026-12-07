@@ -36,6 +36,9 @@ pub mod syntax;
 pub mod trust;
 pub mod watch;
 
+#[cfg(test)]
+mod invariant_tests;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 

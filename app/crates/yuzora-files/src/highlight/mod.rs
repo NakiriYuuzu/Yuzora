@@ -10,6 +10,9 @@ mod palette;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod invariant_tests;
+
 use std::{cell::RefCell, cmp::Reverse, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{Context, HighlightStyle, SharedString, Window};
