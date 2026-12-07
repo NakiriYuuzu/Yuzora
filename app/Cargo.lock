@@ -11540,6 +11540,7 @@ dependencies = [
  "gpui-shell",
  "keyring",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
 ]
@@ -11585,6 +11586,7 @@ dependencies = [
  "ignore",
  "image",
  "libc",
+ "proptest",
  "quickjs-jit",
  "regex",
  "serde",
@@ -11649,6 +11651,7 @@ dependencies = [
  "gpui-pre",
  "libc",
  "notify",
+ "proptest",
  "regex",
  "serde_json",
  "tempfile",
@@ -11664,6 +11667,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
  "sysinfo 0.37.2",
@@ -11676,6 +11680,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "flate2",
+ "proptest",
  "serde_json",
  "yuzora-core",
 ]
@@ -11686,6 +11691,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "gethostname",
+ "proptest",
  "serde",
  "serde_json",
  "yuzora-core",
