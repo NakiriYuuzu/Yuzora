@@ -418,6 +418,10 @@ fn go_line(b: &[u8], i: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
+#[path = "sql_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
