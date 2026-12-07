@@ -146,7 +146,7 @@ fn list_templates(machine: Option<String>) -> Value {
             (Some(dir.to_string_lossy().into_owned()), listed)
         }
         Some(m) => match sh(m, templates::REMOTE_LIST, &[]) {
-            Ok(out) if out.code == 0 => match templates::parse_remote_list(&out.stdout_text()) {
+            Ok(out) if out.code == 0 => match templates::parse_remote_list(&out.stdout) {
                 Some((dir, entries)) => (Some(dir), Ok(entries)),
                 None => (None, Err("the list was cut short: more than exec's 8 MiB of templates".to_owned())),
             },

@@ -104,7 +104,7 @@ herdr-core 的模板：`<config>/herdr-core/templates/<name>.md`，`<config>` �
 
 ### 其他 machine
 
-透過 `hc exec --on <machine> -- sh -c <script> sh <args…>`（`yuzora_core::remote`，20 秒）。列表時超過 1 MiB 的檔案不帶內容（與本機相同），最後輸出結尾記號；`exec` 輸出上限 8 MiB 截斷時看不到記號，頁面顯示錯誤而不是少掉後面的模板。列表、寫入、移到垃圾桶都是固定的 sh 腳本，資料只當 positional 參數傳入，不拼進腳本。`hc exec` 沒有 stdin，內容只能走參數：存檔時開啟時讀到的內容改傳 POSIX `cksum`（遠端用 `cksum` 比對），新內容上限 12 KiB（Windows 命令列 32,767 字元、Linux 單一參數 128 KiB，含引號跳脫），超過回 `too_big`。遠端的垃圾桶依序用 `gio trash`、`trash` 指令，否則手動寫 freedesktop Trash（`files/`＋`info/*.trashinfo`，`Path=` 依規格做 URL 編碼，用 `od`）。Windows 遠端（沒有 sh、模板在 `%APPDATA%`）不支援。
+透過 `hc exec --on <machine> -- sh -c <script> sh <args…>`（`yuzora_core::remote`，20 秒）。列表時每個檔案先寫名稱與內容的 byte 數再寫兩者，名稱與內容可含任何 byte（分隔字元也可以）；超過 1 MiB 的檔案不帶內容（與本機相同），最後輸出結尾記號；`exec` 輸出上限 8 MiB 截斷時看不到記號，頁面顯示錯誤而不是少掉後面的模板。列表、寫入、移到垃圾桶都是固定的 sh 腳本，資料只當 positional 參數傳入，不拼進腳本。`hc exec` 沒有 stdin，內容只能走參數：存檔時開啟時讀到的內容改傳 POSIX `cksum`（遠端用 `cksum` 比對），新內容上限 12 KiB（Windows 命令列 32,767 字元、Linux 單一參數 128 KiB，含引號跳脫），超過回 `too_big`。遠端的垃圾桶依序用 `gio trash`、`trash` 指令，否則手動寫 freedesktop Trash（`files/`＋`info/*.trashinfo`，`Path=` 依規格做 URL 編碼，用 `od`）。Windows 遠端（沒有 sh、模板在 `%APPDATA%`）不支援。
 
 ### 垃圾桶（本機）
 

@@ -142,7 +142,7 @@ fn quiet(program: &str) -> std::process::Command {
 #[cfg(unix)]
 fn remote_listing(config: &Path) -> Vec<(String, String)> {
     let out = quiet("/bin/sh").arg("-c").arg(REMOTE_LIST).env("XDG_CONFIG_HOME", config).output().unwrap();
-    let (_, l) = parse_remote_list(&String::from_utf8_lossy(&out.stdout)).expect("a whole listing");
+    let (_, l) = parse_remote_list(&out.stdout).expect("a whole listing");
     l.into_iter().map(|e| (e.name, e.text)).collect()
 }
 
@@ -185,9 +185,10 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// Another machine's listing (sh, cat) reads as this one's: the same
-    /// names and texts, for names and texts without control characters.
+    /// names and texts, for texts of any bytes and the listing's separators
+    /// in names.
     #[test]
-    fn a_remote_listing_reads_as_the_local_one(files in prop::collection::btree_map("[a-z][a-z0-9 _-]{0,6}", "[ -~\n]{0,40}", 0..4)) {
+    fn a_remote_listing_reads_as_the_local_one(files in prop::collection::btree_map("[a-z\u{1e}\u{1f}][a-z0-9 _\u{1d}-\u{1f}-]{0,6}", prop::collection::vec(any::<u8>(), 0..40), 0..4)) {
         let (root, dir) = temp_templates();
         for (name, text) in &files {
             std::fs::write(dir.join(format!("{name}.md")), text).unwrap();
@@ -206,19 +207,18 @@ fn a_listing_cut_anywhere_is_no_listing() {
         std::fs::write(dir.join(format!("{name}.md")), text).unwrap();
     }
     let out = quiet("/bin/sh").arg("-c").arg(REMOTE_LIST).env("XDG_CONFIG_HOME", root.path()).output().unwrap();
-    let whole = String::from_utf8(out.stdout).unwrap();
+    let whole = out.stdout;
     assert_eq!(parse_remote_list(&whole).unwrap().1.len(), 3);
-    for (cut, _) in whole.char_indices() {
+    for cut in 0..whole.len() {
         assert!(parse_remote_list(&whole[..cut]).is_none(), "cut at {cut}");
     }
 }
 
-/// Counterexample: a template whose text holds an ASCII record separator
-/// (0x1e) lists here as one template and on another machine as a cut one:
-/// REMOTE_LIST's separators are not escaped.
+/// Was a counterexample: a template whose text holds an ASCII record
+/// separator (0x1e) listed here as one template and on another machine as a
+/// cut one: REMOTE_LIST's separators were not escaped.
 #[cfg(unix)]
 #[test]
-#[ignore = "counterexample: a 0x1e in a template's text splits it in the remote listing"]
 fn a_record_separator_in_a_text_lists_the_same_remotely() {
     let (root, dir) = temp_templates();
     std::fs::write(dir.join("rev.md"), "---\ncommand: pi\n---\na\u{1e}b\n").unwrap();
