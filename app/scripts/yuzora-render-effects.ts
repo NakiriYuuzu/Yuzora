@@ -292,7 +292,7 @@ export function parse(file: string, src: string): Unit {
   return unit;
 }
 
-// What the engine refuses in a frame (vendor/gpui-kit/crates/shell/src/engine/quickjs: refuse_*, allows_notify).
+// What the engine refuses in a frame (crates/herdr-shell/src/engine/quickjs: refuse_*, allows_notify).
 const INPUT_CALLS = new Set(["set_selected_range", "set_value", "replace_with_token", "replace_range_with_token", "focus"]);
 const STATE_CLASSES = new Set(["InputState", "TextareaState", "EditorState", "SliderState", "CalendarState", "OtpState", "VirtualListScrollHandle", "DockArea"]);
 // The window, theme, dock and nested-view calls that are refused the same way (window_api, theme_api, dock_api, mod.rs refuse_nested_view_mutation).

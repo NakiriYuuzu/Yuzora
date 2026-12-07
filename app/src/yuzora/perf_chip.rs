@@ -142,14 +142,16 @@ mod tests {
         names.sort();
         assert_eq!(names, ["main", "terminals", "win98", "yuzora"], "a new shipped layout says here where its chip goes");
         for (name, text, bar) in [
-            ("main", include_str!("../../defaults/layouts/main.json"), Some("status")),
+            // Herdr's main has had no status bar since upstream 0.1.20 (its sheet-* mods).
+            ("main", include_str!("../../defaults/layouts/main.json"), None),
             ("terminals", include_str!("../../defaults/layouts/terminals.json"), None),
             ("win98", include_str!("../../defaults/layouts/win98.json"), Some("taskbar")),
             ("yuzora", include_str!("../../defaults/layouts/yuzora.json"), None),
         ] {
             assert_eq!(found(&shown(text, name)).as_deref(), bar, "{name}");
         }
-        let main = shown(include_str!("../../defaults/layouts/main.json"), "main");
+        // main's status bar until 0.1.20, as a layout cloned from it still has it.
+        let main = column(vec![tab(), json!({ "id": "status", "type": "block", "size": { "px": 28 }, "content": { "mod": "workspace-status" } })]);
         let (key, copy) = slot(&main, &main).unwrap();
         assert_eq!((key.as_str(), copy.name.as_str(), &copy.props), ("status#yuzora-perf", MOD, &json!({ "bar": "workspace-status" })));
         let win98 = shown(include_str!("../../defaults/layouts/win98.json"), "win98");

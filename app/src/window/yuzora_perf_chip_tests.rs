@@ -39,25 +39,33 @@ struct ChipQuad {
 }
 
 /// The window's size, and the part that shows of every quad the last frame painted that is not fully transparent.
+/// gpui 0.3.14 paints a rounded quad in parts (its middle and each edge, each in its own mask) that share its
+/// bounds: what shows of the quad is what shows of all of them.
 fn chip_frame(cx: &mut gpui::VisualTestContext) -> ((f32, f32), Vec<ChipQuad>) {
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, _| {
         let scale = window.scale_factor();
         let v = window.viewport_size();
-        let quads = window
-            .painted_quads()
+        let mut parts: Vec<(gpui::Bounds<gpui::ScaledPixels>, gpui::Background, gpui::Bounds<gpui::ScaledPixels>)> = Vec::new();
+        for q in window.painted_quads().into_iter().filter(|q| !q.background.is_transparent()) {
+            let shown = q.bounds.intersect(&q.content_mask.bounds);
+            if !(shown.size.width.0 > 0.0 && shown.size.height.0 > 0.0) {
+                continue;
+            }
+            match parts.iter_mut().find(|(b, bg, _)| *b == q.bounds && *bg == q.background) {
+                Some((_, _, all)) => *all = all.union(&shown),
+                None => parts.push((q.bounds, q.background, shown)),
+            }
+        }
+        let quads = parts
             .into_iter()
-            .filter(|q| !q.background.is_transparent())
-            .filter_map(|q| {
-                let shown = q.bounds.intersect(&q.content_mask.bounds);
-                (shown.size.width.0 > 0.0 && shown.size.height.0 > 0.0).then(|| ChipQuad {
-                    x: shown.origin.x.0 / scale,
-                    y: shown.origin.y.0 / scale,
-                    w: shown.size.width.0 / scale,
-                    h: shown.size.height.0 / scale,
-                    bg: q.background,
-                })
+            .map(|(_, bg, shown)| ChipQuad {
+                x: shown.origin.x.0 / scale,
+                y: shown.origin.y.0 / scale,
+                w: shown.size.width.0 / scale,
+                h: shown.size.height.0 / scale,
+                bg,
             })
             .collect();
         ((v.width.as_f32(), v.height.as_f32()), quads)
@@ -108,7 +116,7 @@ fn chip_text(view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestCon
     chip_frame(cx);
     view.update(cx, |this, cx| {
         let root = this.copies.get(slot)?.root.clone()?;
-        let script = root.read(cx).content().clone().downcast::<gpui_shell::ScriptView>().ok()?;
+        let script = root.read(cx).content().clone().downcast::<herdr_shell::ScriptView>().ok()?;
         let tree = script.read(cx).snapshot()?.debug_tree();
         tree.lines().find_map(|l| Some(l.split_once("text \"")?.1.split('"').next()?.to_owned()).filter(|t| t.contains('%')))
     })

@@ -147,7 +147,7 @@ fn live(id: &str) -> Option<(Entity<EditorState>, Engine)> {
 /// What editor `id` holds now (`None` when it isn't on screen).
 pub fn text(id: &str) -> Option<Text> {
     let (state, engine) = live(id)?;
-    gpui_shell::with_current_app(|cx| {
+    herdr_shell::with_current_app(|cx| {
         let s = state.read(cx);
         let text = s.value().to_string();
         let cursor = s.cursor();

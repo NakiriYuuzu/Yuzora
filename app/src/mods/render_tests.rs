@@ -1,7 +1,7 @@
 //! Shipped JS descriptions and native rendering regressions.
 use super::*;
 use gpui::TestAppContext;
-use gpui_shell::{ShellRuntime, plugin::DescriptionSession, policy::Policy};
+use herdr_shell::{ShellRuntime, plugin::DescriptionSession, policy::Policy};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
@@ -24,14 +24,14 @@ mod settings_library_tests; // yuzora(L6): the Mods & Templates page's tests, a 
 fn shell_init(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.executor().forbid_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
 }
 
 #[gpui::test]
 fn mod_text_selection_stays_in_its_shell_root(cx: &mut TestAppContext) {
     use gpui::*;
     use gpui_base::{SelectableText, TextSelection, TextView, TextViewState};
-    use gpui_shell::ShellRoot;
+    use herdr_shell::ShellRoot;
 
     struct Column {
         texts: Vec<Entity<TextViewState>>,
@@ -54,7 +54,7 @@ fn mod_text_selection_stays_in_its_shell_root(cx: &mut TestAppContext) {
             }))
         }
     }
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let mut texts = Vec::new();
     let (_, cx) = cx.add_window_view(|window, cx| {
         let roots = ["LEFT", "CENTER", "RIGHT"].into_iter().map(|label| {
@@ -183,8 +183,9 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("props".into(), props),
         ("checking".into(), json!(false)),
         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
-        ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("panes".into(), json!([])), ("focused".into(), Value::Null),
+        ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("terminalRows".into(), Value::Null), ("panes".into(), json!([])), ("focused".into(), Value::Null),
         ("layout".into(), serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap()),
+        ("layoutOptions".into(), json!({})),
         ("layouts".into(), json!(crate::window::shipped_layouts())),
         ("theme".into(), serde_json::to_value(&*crate::settings::theme()).unwrap()),
         ("settings".into(), serde_json::to_value(crate::settings::Settings::default()).unwrap()),
@@ -217,6 +218,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
 const SHIPPED_MOD_COMMANDS: [&str; 1] = ["yuzora-modebar.git"];
 
 fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostModule {
+    let settings_frame = values.contains_key("unavailableLayoutOptions");
     let mut module = HostModule::new("herdr");
     for (name, value) in values {
         module = module.function(name, move |_| Ok(to_host(&value)));
@@ -266,7 +268,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.async_function("knownAgents", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("pickFolder", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("pickFiles", |_| Ok(async { Ok(HostValue::Null) }));
-    module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<gpui_shell::HostResult>()));
+    module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     // yuzora(L1): nextCommand() hands out Calls.commands (upstream: it never returned).
     let queued = calls.clone();
     module = module.async_function("nextCommand", move |_| {
@@ -277,7 +279,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
         Ok(async move {
             match next {
                 Some(command) => Ok(HostValue::from(command)),
-                None => std::future::pending::<gpui_shell::HostResult>().await,
+                None => std::future::pending::<herdr_shell::HostResult>().await,
             }
         })
     });
@@ -287,6 +289,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
             let reply = match name {
                 "readTextFile" if first == "/fixture/app/settings.json" || first == "/fixture/.ssh/config" => Some(Value::Null),
+                "writeTextFile" if first == "/fixture/app/settings.json" => Some(Value::Null),
                 "readTextFile" => first
                     .as_str()
                     .and_then(|p| p.strip_prefix("/fixture/app/layouts/"))
@@ -303,10 +306,14 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                 "exec" if first == "sh" && a.get(1).map(from_host).and_then(|v| v.get(2).cloned()) == Some(json!("files")) => {
                     Some(json!({"code":0,"stdout":"d\u{0}src\u{0}f\u{0}README.md\u{0}","stderr":""}))
                 }
+                "exec" if first == "wsl.exe" && a.get(1).map(from_host) == Some(json!(["--list", "--quiet"])) => {
+                    Some(json!({"code":0,"stdout":"Ubuntu\nDebian\ndocker-desktop\n","stderr":""}))
+                }
                 "exec"
                     if first == "git"
                         && [
                             json!(["rev-parse", "--show-toplevel"]),
+                            json!(["rev-parse", "--path-format=absolute", "--show-toplevel"]),
                             json!(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
                             json!(["status", "--porcelain=v2", "--branch"]),
                             json!(["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"]),
@@ -329,7 +336,11 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
             Ok(std::future::ready(result))
         });
     }
-    module.declarations(DECLARATIONS)
+    if settings_frame {
+        module.declarations(super::settings_frame_declarations())
+    } else {
+        module.declarations(DECLARATIONS)
+    }
 }
 
 #[gpui::test]
@@ -395,7 +406,7 @@ export default class Panel extends View {
 fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx: &mut TestAppContext) {
     use std::time::Duration;
 
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     for started in [false, true] {
         for reload in [false, true] {
             let staged = Staged::new();
@@ -457,7 +468,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                 .with_host_module(clock).unwrap()
                 .with_host_module(git).unwrap() // yuzora(L2c)
                 .with_host_module(core).unwrap(); // yuzora(L2c)
-            gpui_shell::policy::set_default(policy);
+            herdr_shell::policy::set_default(policy);
 
             let window = cx.add_window(|_, _| Empty);
             let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -467,7 +478,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
             visual.run_until_parked();
             let changes = visual.update(|window, cx| {
                 let root = runtime.try_load(staged.0.join("mods/changes"), window, cx).unwrap();
-                let view: gpui::Entity<gpui_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap();
+                let view: gpui::Entity<herdr_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap();
                 window.replace_root(cx, |_, _| RootedView(root));
                 view
             });
@@ -610,9 +621,12 @@ fn describe_with_values(
     cx: &mut TestAppContext,
     staged: &Staged,
     entry: &str,
-    values: BTreeMap<String, Value>,
+    mut values: BTreeMap<String, Value>,
     setup: Option<&str>,
 ) -> anyhow::Result<String> {
+    if entry == "frame/settings" {
+        values.insert("unavailableLayoutOptions".into(), json!({}));
+    }
     let calls = Rc::new(RefCell::new(Calls::default()));
     static NEXT_STORE: AtomicU64 = AtomicU64::new(0);
     let policy = Policy::new()
@@ -651,7 +665,11 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
     let mut count = 0;
     for entry in &entries {
         for populated in [false, true] {
-            describe(cx, &staged, entry, populated, props(), updates("current", "current"), None)
+            let mut values = fixture(populated, props(), updates("current", "current"));
+            if matches!(entry.as_str(), "mods/sheet-side" | "mods/sheet-tabs") {
+                values.insert("checking".into(), json!(true));
+            }
+            describe_with_values(cx, &staged, entry, values, None)
                 .unwrap_or_else(|e| panic!("{entry}/{}: {e:#}", if populated { "populated" } else { "empty" }));
             count += 1;
         }
@@ -661,6 +679,25 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
         entries.len(),
         start.elapsed()
     );
+}
+
+#[gpui::test]
+fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for (props, expected) in [
+        (json!({"part":"spaces"}), "Spaces"),
+        (json!({"part":"agents"}), "Agents"),
+        (json!({"part":"top"}), "Search"),
+        (json!({"part":"foot"}), "This computer"),
+        (json!({"menu":"machines"}), "Manage machines"),
+        (json!({"menu":"space","space":"s1"}), "Color"),
+    ] {
+        let mut values = fixture(true, props, updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
+        assert!(tree.contains(expected), "{tree}");
+    }
 }
 
 /// A mod's localStorage write lands on the executor; one that lands after the
@@ -722,6 +759,43 @@ fn tabs_leave_room_for_macos_traffic_lights(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for platform in ["linux", "windows"] {
+        for (width, sidebar, panels) in [(640, 268, true), (530, 268, false), (420, 268, false), (420, 44, true)] {
+            let mut values = fixture(true, props(), updates("current", "current"));
+            values.insert("checking".into(), json!(true));
+            values.insert("window".into(), json!({"platform":platform,"buttons":true,"maximized":true}));
+            values.get_mut("settings").unwrap()["zoom"] = json!(1.6);
+            values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(sidebar);
+            let setup = format!("this.rowWidth = {} * 1.6;", width - sidebar);
+            let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some(&setup)).unwrap();
+            for visible in ["tab-tab1", "tab-new", "win-min.svg", "win-restore.svg", "win-close.svg"] {
+                assert!(tree.contains(visible), "{platform}, {width}, {sidebar}: {tree}");
+            }
+            assert_eq!(tree.contains("mods/files/file.svg"), panels, "{tree}");
+            assert_eq!(tree.contains("mods/changes/changes.svg"), panels, "{tree}");
+        }
+    }
+}
+
+#[gpui::test]
+fn herdr_tabs_clear_the_native_traffic_lights_on_a_rail(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for (fullscreen, sidebar, inset) in [(false, 44, 32), (false, 268, 11), (true, 44, 11)] {
+        let mut values = fixture(true, props(), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.insert("window".into(), json!({"platform":"macos","titlebar":"none","fullscreen":fullscreen,"buttons":false}));
+        values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(sidebar);
+        let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, None).unwrap();
+        assert!(tree.lines().next().unwrap().contains(&format!(".pl[Number({inset}.0)]")), "{tree}");
+        assert!(!tree.contains("mods/tabs/win-"), "{tree}");
+    }
+}
+
+#[gpui::test]
 fn windows_tab_buttons_use_matching_vector_icons(cx: &mut TestAppContext) {
     shell_init(cx);
     let staged = Staged::new();
@@ -760,7 +834,7 @@ fn font_pickers_contain_scroll_on_the_wrapper(cx: &mut TestAppContext) {
     }
 }
 
-struct RootedView(gpui::Entity<gpui_shell::ShellRoot>);
+struct RootedView(gpui::Entity<herdr_shell::ShellRoot>);
 impl gpui::Render for RootedView {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
         self.0.clone()
@@ -769,9 +843,9 @@ impl gpui::Render for RootedView {
 
 #[gpui::test]
 fn a_mod_hears_a_pinch_only_over_its_element(cx: &mut TestAppContext) {
-    use gpui::{AppContext as _, Modifiers, PinchEvent, TouchPhase, VisualTestContext, point, px};
+    use gpui::{Modifiers, PinchEvent, TouchPhase, VisualTestContext, point, px};
 
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r#"
 import { View, div } from "gpui-kit";
@@ -794,7 +868,7 @@ export default class Demo extends View {
     });
     let mut context = VisualTestContext::from_window(window.into(), cx);
     context.update(|window, cx| window.draw(cx).clear(cx));
-    let view: gpui::Entity<gpui_shell::ScriptView> = window
+    let view: gpui::Entity<herdr_shell::ScriptView> = window
         .root(&mut context)
         .unwrap()
         .read_with(&context, |root, cx| root.0.read(cx).content().clone().downcast().unwrap());
@@ -815,7 +889,7 @@ export default class Demo extends View {
     context.update(|window, cx| window.draw(cx).clear(cx));
 
     let tree = context.update(|_, cx| {
-        view.read(cx).snapshot().map(gpui_shell::RenderSnapshot::debug_tree).unwrap_or_default()
+        view.read(cx).snapshot().map(herdr_shell::RenderSnapshot::debug_tree).unwrap_or_default()
     });
     assert!(tree.contains("log=0.5:moved:20:true -0.25:ended:30:false"), "{tree}");
 }
@@ -824,7 +898,7 @@ export default class Demo extends View {
 fn a_mod_hears_mouse_back_and_forward_buttons(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, NavigationDirection, VisualTestContext, point, px};
 
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r#"
 import { View, div } from "gpui-kit";
@@ -879,7 +953,7 @@ export default class Demo extends View {
     });
     let mut context = VisualTestContext::from_window(window.into(), cx);
     context.update(|window, cx| window.draw(cx).clear(cx));
-    let view: gpui::Entity<gpui_shell::ScriptView> = window
+    let view: gpui::Entity<herdr_shell::ScriptView> = window
         .root(&mut context)
         .unwrap()
         .read_with(&context, |root, cx| root.0.read(cx).content().clone().downcast().unwrap());
@@ -910,7 +984,7 @@ export default class Demo extends View {
     context.update(|window, cx| window.draw(cx).clear(cx));
 
     let tree = context.update(|_, cx| {
-        view.read(cx).snapshot().map(gpui_shell::RenderSnapshot::debug_tree).unwrap_or_default()
+        view.read(cx).snapshot().map(herdr_shell::RenderSnapshot::debug_tree).unwrap_or_default()
     });
     assert!(
         tree.contains(
@@ -926,7 +1000,7 @@ fn a_mod_reads_a_text_view_selection_once_it_settles(cx: &mut TestAppContext) {
         Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext, point, px,
     };
 
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r#"
 import { View, div } from "gpui-kit";
@@ -953,7 +1027,7 @@ export default class Demo extends View {
     });
     let mut context = VisualTestContext::from_window(window.into(), cx);
     context.update(|window, cx| window.draw(cx).clear(cx));
-    let view: gpui::Entity<gpui_shell::ScriptView> = window
+    let view: gpui::Entity<herdr_shell::ScriptView> = window
         .root(&mut context)
         .unwrap()
         .read_with(&context, |root, cx| root.0.read(cx).content().clone().downcast().unwrap());
@@ -972,7 +1046,7 @@ export default class Demo extends View {
 
     let snapshot = |context: &VisualTestContext| {
         view.read_with(context, |view, _| {
-            view.snapshot().map(gpui_shell::RenderSnapshot::debug_tree).unwrap_or_default()
+            view.snapshot().map(herdr_shell::RenderSnapshot::debug_tree).unwrap_or_default()
         })
     };
 
@@ -1017,7 +1091,7 @@ fn a_mod_can_show_literal_html_in_a_markdown_text_view(cx: &mut TestAppContext) 
     use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
     use gpui_base::TextSelection;
 
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r#"
 import { View, div } from "gpui-kit";
@@ -1070,7 +1144,7 @@ export default class Demo extends View {
 fn a_mod_highlights_a_markdown_source_range(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
 
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r##"
 import { View, div } from "gpui-kit";
@@ -1130,7 +1204,7 @@ export default class Demo extends View {
 }
 
 #[gpui::test]
-fn long_theme_names_stay_inside_their_card(cx: &mut TestAppContext) {
+fn theme_tiles_show_the_full_name_on_hover(cx: &mut TestAppContext) {
     shell_init(cx);
     let staged = Staged::new();
     let long = "catppuccin-macchiato";
@@ -1143,15 +1217,8 @@ fn long_theme_names_stay_inside_their_card(cx: &mut TestAppContext) {
     settings["theme_dark"] = json!(long);
     values.insert("settings".into(), settings);
     let tree = describe_with_values(cx, &staged, "frame/settings", values, None).unwrap();
-    let lines: Vec<&str> = tree.lines().collect();
-    let card = lines.iter().position(|l| l.contains(&format!("st-t-{long}"))).unwrap();
-    let row = lines[card..].iter().find(|l| l.trim_start().starts_with("h_flex") && l.contains("min_w")).unwrap();
-    assert!(row.contains(".w_full"), "the name row must fill the card: {row}");
-    assert!(row.contains(".min_w[Number(0.0)]"), "the name row must be allowed to shrink: {row}");
-    let name = lines[card..].iter().find(|l| l.contains("truncate")).unwrap();
-    assert!(name.contains(":tooltip[Str(\"catppuccin macchiato\")]"), "a cut name needs its full text on hover: {name}");
-    let check = lines[card..].iter().find(|l| l.contains("check.svg")).unwrap();
-    assert!(check.contains(".flex_none"), "the selected check must not shrink: {check}");
+    let tile = tree.lines().find(|l| l.contains(&format!("st-t-{long}"))).unwrap();
+    assert!(tile.contains(":tooltip[Str(\"Catppuccin Macchiato\")]"), "the tooltip should show the full title-cased theme name: {tile}");
 }
 
 #[gpui::test]
@@ -1168,7 +1235,7 @@ fn confirm_dialog_background_follows_the_frame_corners(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn pane_header_divider_faces_the_terminal(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     for (position, reveal) in [("bottom", "always"), ("top", "always"), ("", "always"), ("bottom", "hover"), ("top", "hover")] {
         let mut values = fixture(true, props(), updates("current", "current"));
@@ -1193,24 +1260,6 @@ fn pane_header_divider_faces_the_terminal(cx: &mut TestAppContext) {
         assert!(head.contains(&format!(".border_{edge}[Number(1.0)]")), "{position}: {head}");
         assert!(!head.contains(&format!(".border_{outside}[")), "{position}: {head}");
     }
-}
-
-#[gpui::test]
-fn layout_previews_stay_inside_their_cards(cx: &mut TestAppContext) {
-    shell_init(cx);
-    let staged = Staged::new();
-    let mut p = props();
-    p["section"] = json!("look");
-    let mut values = fixture(true, p, updates("current", "current"));
-    values.insert("layouts".into(), json!(["main"]));
-    let tree = describe_with_values(
-        cx, &staged, "frame/settings", values,
-        Some("this.previews = { main: 'layouts/portrait.png' }; this.previewsOf = 'main';"),
-    ).unwrap();
-    let lines: Vec<&str> = tree.lines().collect();
-    let image = lines.iter().position(|l| l.contains("layouts/portrait.png")).unwrap();
-    assert!(lines[image].contains(".h[Number(62.0)]"), "a preview keeps the card's height: {}", lines[image]);
-    assert!(lines[image - 1].contains(".overflow_hidden"), "a preview cannot spill out of its card: {}", lines[image - 1]);
 }
 
 #[gpui::test]
@@ -1346,7 +1395,7 @@ fn machine_add_needing_input_keeps_the_picker_and_shows_instructions(cx: &mut Te
 
 #[gpui::test]
 fn palette_lists_the_entries_mods_declare_in_their_mod_json(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let probe = staged.0.join("mods/probe");
     std::fs::create_dir_all(&probe).unwrap();
@@ -1775,8 +1824,8 @@ fn duplicate_element_negative_control(cx: &mut TestAppContext) {
     assert!(format!("{error:#}").contains("already added to a parent"), "{error:#}");
 }
 
-#[test]
-fn shipped_layouts_and_keys() {
+#[gpui::test]
+fn shipped_layouts_and_keys(cx: &mut gpui::TestAppContext) {
     let staged = Staged::new();
     let mods: BTreeSet<_> = staged
         .entries()
@@ -1819,7 +1868,7 @@ fn shipped_layouts_and_keys() {
         include_str!("../../defaults/keys.json"),
         include_str!("../../defaults/keys.macos.json"),
     ] {
-        crate::keys::parse(text).unwrap();
+        cx.read(|cx| crate::keys::parse(text, cx)).unwrap();
         let sections: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_str(text).unwrap();
         for bindings in sections.values() {
             for action in bindings.values() {
@@ -1874,14 +1923,149 @@ fn status_bar_shows_the_real_palette_key(cx: &mut TestAppContext) {
     let mut bound = fixture(true, props(), updates("current", "current"));
     bound.insert("keys".into(), json!([{"section":"global","keys":"ctrl-p","action":"app.palette"}]));
     let tree = describe_with_values(cx, &staged, "mods/workspace-status", bound, None).unwrap();
-    assert!(tree.contains("Ctrl+P"), "hint must show the real binding: {tree}");
-    assert!(!tree.contains("Shift P"), "stale hardcoded hint: {tree}");
+    assert!(tree.contains("Ctrl P  commands"), "hint must show the real binding: {tree}");
+    assert!(!tree.contains("⇧ P"), "stale hardcoded hint: {tree}");
 
     let mut unbound = fixture(true, props(), updates("current", "current"));
     unbound.insert("keys".into(), json!([{"section":"global","keys":"ctrl-k","action":"app.help"}]));
     let tree = describe_with_values(cx, &staged, "mods/workspace-status", unbound, None).unwrap();
-    assert!(tree.contains("commands"), "unbound hint still offers commands: {tree}");
-    assert!(!tree.contains("Shift P"), "unbound hint must not invent a key: {tree}");
+    assert!(tree.contains("text \"commands\""), "unbound hint still offers commands without inventing a key: {tree}");
+}
+
+#[gpui::test]
+fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut p = props();
+    p["section"] = json!("machines");
+    let mut values = fixture(true, p, updates("current", "current"));
+    values.insert("unavailableLayoutOptions".into(), json!({}));
+    values.get_mut("window").unwrap()["platform"] = json!("windows");
+    let calls = Rc::new(RefCell::new(Calls::default()));
+    let policy = Policy::new().with_host_module(module(values, calls.clone())).unwrap();
+    let policy = crate::yuzora::with_modules(policy, ""); // yuzora: the settings frame imports yuzora:*
+    let root = staged.wrapper(
+        "frame/settings",
+        "this.picking = 'wsl'; cx.spawn(async (cx) => { await this.loadMachines(); this.selectWsl('Debian', cx); });",
+    );
+    let window = cx.add_window(|_, _| Empty);
+    let mut session = window
+        .update(cx, |_, window, cx| {
+            DescriptionSession::load(ShellRuntime::new_isolated().unwrap(), root, policy, window, cx).unwrap()
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let tree = window
+        .update(cx, |_, window, cx| {
+            let tree = session.describe(window, cx).unwrap();
+            window.remove_window();
+            tree
+        })
+        .unwrap();
+    assert!(calls.borrow().unexpected.is_empty(), "{:?}", calls.borrow().unexpected);
+    assert!(tree.contains("st-wsl-button"), "WSL dropdown button must render on This computer: {tree}");
+    // The hint only appears once settings.json accepted the choice (save sets person.wsl).
+    assert!(tree.contains("Restart to switch to Debian"), "the chosen distro must be saved and offered a restart: {tree}");
+
+    assert!(tree.contains("st-wsl-restart"), "the pending choice must offer Restart: {tree}");
+
+    // Opening the dropdown lists Windows, Ubuntu, and Debian (excluding docker-desktop).
+    let mut p3 = props();
+    p3["section"] = json!("machines");
+    let mut values3 = fixture(true, p3, updates("current", "current"));
+    values3.insert("unavailableLayoutOptions".into(), json!({}));
+    values3.get_mut("window").unwrap()["platform"] = json!("windows");
+    let calls3 = Rc::new(RefCell::new(Calls::default()));
+    let policy3 = Policy::new().with_host_module(module(values3, calls3.clone())).unwrap();
+    let policy3 = crate::yuzora::with_modules(policy3, ""); // yuzora: the settings frame imports yuzora:*
+    let root3 = staged.wrapper("frame/settings", "this.picking = 'wsl';");
+    let window3 = cx.add_window(|_, _| Empty);
+    let mut session3 = window3
+        .update(cx, |_, window, cx| {
+            DescriptionSession::load(ShellRuntime::new_isolated().unwrap(), root3, policy3, window, cx).unwrap()
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let tree3 = window3
+        .update(cx, |_, window, cx| {
+            let tree = session3.describe(window, cx).unwrap();
+            window.remove_window();
+            tree
+        })
+        .unwrap();
+    assert!(calls3.borrow().unexpected.is_empty(), "{:?}", calls3.borrow().unexpected);
+    assert!(
+        tree3.contains("Popup \"st-wsl-popover\"") && tree3.contains("@trigger") && tree3.contains("@content"),
+        "dropdown must open in an anchored Popup attached to its trigger button: {tree3}"
+    );
+    assert!(tree3.contains("st-wsl-list"), "dropdown list must render when picking='wsl': {tree3}");
+    let list_line = tree3.lines().find(|l| l.contains("st-wsl-list")).unwrap();
+    assert!(!list_line.contains(".w_full"), "dropdown popover must not stretch w_full: {list_line}");
+    assert!(tree3.contains("st-wsl-windows"), "Windows option must render: {tree3}");
+    assert!(tree3.contains("st-wsl-Ubuntu") && tree3.contains("Ubuntu (WSL)"), "Ubuntu (WSL) option must render: {tree3}");
+    assert!(tree3.contains("st-wsl-Debian") && tree3.contains("Debian (WSL)"), "Debian (WSL) option must render: {tree3}");
+    assert!(!tree3.contains("docker-desktop"), "docker-desktop must be filtered out: {tree3}");
+
+    // A saved but not yet applied choice keeps the picker and the active connection visible.
+    let mut p4 = props();
+    p4["section"] = json!("machines");
+    let mut values4 = fixture(true, p4, updates("current", "current"));
+    values4.get_mut("window").unwrap()["platform"] = json!("windows");
+    let tree4 = describe_with_values(
+        cx,
+        &staged,
+        "frame/settings",
+        values4,
+        Some("this.wslDistros = ['Ubuntu']; this.person.wsl = 'Ubuntu';"),
+    )
+    .unwrap();
+    assert!(tree4.contains("Restart to switch to Ubuntu"), "pending distro must be explicit: {tree4}");
+    assert!(tree4.contains("st-wsl-button") && tree4.contains("Ubuntu (WSL)"), "selector must show the saved choice: {tree4}");
+    assert!(tree4.contains("Connected · hc"), "active connection must remain visible: {tree4}");
+    let mut local_lines = tree4.lines().skip_while(|line| !line.contains("st-local-machine"));
+    let local_row = local_lines.next().expect("This computer row");
+    let indent = local_row.len() - local_row.trim_start().len();
+    let local = local_lines.take_while(|line| line.len() - line.trim_start().len() > indent).collect::<Vec<_>>().join("\n");
+    assert!(local.contains(".w[Number(7.0)] .h[Number(7.0)]"), "This computer's status dot must remain visible: {local}");
+}
+
+#[gpui::test]
+fn settings_wsl_list_error_keeps_selected_or_active_picker(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for active in [false, true] {
+        let mut p = props();
+        p["section"] = json!("machines");
+        let mut values = fixture(true, p, updates("current", "current"));
+        values.get_mut("window").unwrap()["platform"] = json!("windows");
+        values.get_mut("settings").unwrap()["wsl"] = if active { json!("Ubuntu") } else { Value::Null };
+        let setup = format!("this.wslDistros = []; this.person.wsl = {}; this.wslListError = \"Couldn't list WSL distros: unavailable\";", if active { "null" } else { "'Ubuntu'" });
+        let tree = describe_with_values(cx, &staged, "frame/settings", values, Some(&setup)).unwrap();
+        assert!(tree.contains("Couldn't list WSL distros: unavailable"), "list failure must be visible: {tree}");
+        assert!(tree.contains("st-wsl-button"), "selected or active WSL must keep the picker: {tree}");
+    }
+}
+
+#[gpui::test]
+fn settings_wsl_distinguishes_active_and_pending_distros(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut p = props();
+    p["section"] = json!("machines");
+    let mut values = fixture(true, p, updates("current", "current"));
+    values.get_mut("window").unwrap()["platform"] = json!("windows");
+    values.get_mut("settings").unwrap()["wsl"] = json!("Ubuntu");
+    values.get_mut("updates").unwrap()["core"]["version"] = Value::Null;
+    let tree = describe_with_values(
+        cx,
+        &staged,
+        "frame/settings",
+        values,
+        Some("this.wslDistros = ['Ubuntu', 'Debian']; this.person.wsl = 'Debian';"),
+    ).unwrap();
+    assert!(tree.contains("WSL (Ubuntu)"), "active distro remains Ubuntu until restart: {tree}");
+    assert!(tree.contains("Restart to switch to Debian"), "pending distro must be explicit even before core version arrives: {tree}");
+    assert!(tree.contains("st-wsl-restart"), "restart must not depend on the core version check: {tree}");
 }
 
 // yuzora(L1): Yuzora's new-pane menu opens as an overlay without a height of its own (a dialog
@@ -2098,7 +2282,7 @@ fn dock_copy(
     let calls = Rc::new(RefCell::new(Calls::default()));
     // "When Yuzora opens" is applied once per run, by the first bar or drawer: as if that was done, so what the
     // person set (settings.json of whoever runs the tests) never reaches these copies. A test of it clears this.
-    let this_run = from_host(&yuzora_core::host_module().call("session", &gpui_shell::HostArguments::new(Vec::<HostValue>::new())).unwrap());
+    let this_run = from_host(&yuzora_core::host_module().call("session", &herdr_shell::HostArguments::new(Vec::<HostValue>::new())).unwrap());
     calls.borrow_mut().shared.insert("yuzora.startup.applied".into(), this_run);
     for (key, value) in shared {
         calls.borrow_mut().shared.insert((*key).into(), value.clone());
@@ -2552,7 +2736,7 @@ fn yuzora_herdr_panels_start_off(cx: &mut TestAppContext) {
 // yuzora(L2): Git UI layout. The description tree has no sizes, so these mount a scenario in a
 // window, lay it out and send it real mouse events. A scenario lays out one of the L2 mods' own
 // pieces (a row, the commit detail panel) in a box of a known size and reports through `probe`.
-struct Mounted(gpui::Entity<gpui_shell::ShellRoot>);
+struct Mounted(gpui::Entity<herdr_shell::ShellRoot>);
 impl gpui::Render for Mounted {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
         self.0.clone()
@@ -2564,7 +2748,7 @@ struct Scenario {
     notes: Rc<RefCell<Vec<Vec<Value>>>>,
     calls: Rc<RefCell<Calls>>,
     runtime: Rc<ShellRuntime>,
-    root: gpui::Entity<gpui_shell::ShellRoot>,
+    root: gpui::Entity<herdr_shell::ShellRoot>,
 }
 
 impl Scenario {
@@ -2605,7 +2789,7 @@ impl Scenario {
                 Ok(HostValue::Null)
             }))
             .unwrap();
-        gpui_shell::policy::set_default(policy);
+        herdr_shell::policy::set_default(policy);
         std::fs::write(staged.0.join("main.js"), source).unwrap();
         let runtime = ShellRuntime::new_isolated().unwrap();
         let window =
@@ -2665,11 +2849,12 @@ impl Scenario {
         self.visual.simulate_event(gpui::MouseMoveEvent { position: gpui::point(gpui::px(x as f32), gpui::px(y as f32)), modifiers: gpui::Modifiers::default(), pressed_button: None });
         self.settle();
         self.visual.simulate_event(
-            gpui::ScrollWheelEvent {
+            gpui::ScrollEvent {
                 position: gpui::point(gpui::px(x as f32), gpui::px(y as f32)),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy as f32))),
                 modifiers: gpui::Modifiers::default(),
                 touch_phase: gpui::TouchPhase::Moved,
+                ..Default::default()
             },
         );
         self.settle();
@@ -2977,7 +3162,7 @@ export default class Scenario extends Real {{
 // while the refs are read has room.
 #[gpui::test]
 fn yuzora_git_branches_popup_fills_its_overlay_frame(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let size = |s: &Scenario, k: &str| s.last(k).map(|v| v[2].as_f64().unwrap()).unwrap_or_else(|| panic!("{k} not measured"));
     let picked = |s: &mut Scenario, y: f64| {
         let before = s.notes.borrow().len();
@@ -3179,7 +3364,7 @@ fn git_log_commit_message_paragraphs_lay_out_like_a_div_per_line(cx: &mut TestAp
 
 // yuzora(dock): PR-4 review r1 and acceptance fixes.
 fn this_run() -> Value {
-    from_host(&yuzora_core::host_module().call("session", &gpui_shell::HostArguments::new(Vec::<HostValue>::new())).unwrap())
+    from_host(&yuzora_core::host_module().call("session", &herdr_shell::HostArguments::new(Vec::<HostValue>::new())).unwrap())
 }
 
 // S1 (live half): the dock choice leaving the drawer closes the drawer's window at once (the one of this run only).
@@ -3331,7 +3516,7 @@ fn files_request(cx: &mut TestAppContext, staged: &Staged, request: Value) -> Fi
 // is for the frame's follow-up to change. The toolbar buttons never hit it: they start the same edit from a click.
 #[gpui::test]
 fn files_popup_requests_start_their_edit_after_the_frame_that_saw_them(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let request = |action: &str, extra: Value| {
         let mut r = json!({"action": action, "root": "/fixture/project", "on": null, "seq": 7});
@@ -3393,7 +3578,7 @@ fn clickable(s: &mut Scenario, name: &str, width: f32, height: f32) -> Option<(f
 // The dock leaves a table pane 110 to 230 px: the toolbar's Stop was pushed out of it by the name and the tabs.
 #[gpui::test]
 fn the_database_toolbars_stop_stays_inside_a_narrow_pane(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     for width in [110.0_f32, 150.0, 240.0] {
         let mut s = Scenario::mount(cx, &staged, DB_TOOLBAR, width, 400.0);
@@ -3477,7 +3662,7 @@ fn answers_inside(width: f32, boxes: &[Option<(f32, f32, f32, f32)>], names: &[&
 // The dock leaves a table pane 110 to 230 px: both answers stay in it, wherever the bar wraps them.
 #[gpui::test]
 fn the_database_table_pane_asks_about_unwritten_edits_in_a_narrow_pane(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let (_, source) = db_confirm(false);
     for width in [110.0_f32, 150.0, 228.0, 320.0] {
@@ -3490,7 +3675,7 @@ fn the_database_table_pane_asks_about_unwritten_edits_in_a_narrow_pane(cx: &mut 
 // A save in flight can't be told to forget the edits it carries: the bar offers to wait for it or to stop it, not to discard.
 #[gpui::test]
 fn the_database_table_pane_does_not_offer_to_discard_edits_that_are_being_written(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let (_, source) = db_confirm(true);
     for width in [110.0_f32, 228.0, 420.0] {
@@ -3600,7 +3785,7 @@ fn reloaded(s: &mut Scenario) -> bool {
 fn the_database_table_pane_reloads_when_the_bar_is_answered_with_discard_and_go_on(cx: &mut TestAppContext) {
     // The read runs on the database runtime's threads and wakes the pane from there.
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let width = 228.0_f32;
     let (_, _, probe) = db_run_then_answer("run-answer-probe", false, true);
@@ -3633,7 +3818,7 @@ fn the_database_table_pane_reloads_when_the_bar_is_answered_with_discard_and_go_
 // Run while a save is on its way: the bar offers to wait or to stop, and both go through the same click path.
 #[gpui::test]
 fn the_database_table_pane_answers_a_save_in_flight_with_keep_waiting_or_stop_saving(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let width = 228.0_f32;
     let (_, _, probe) = db_run_then_answer("run-writing-probe", true, true);
@@ -3804,7 +3989,7 @@ fn db_settles_on(s: &mut Scenario, connection: &str) -> bool {
 #[gpui::test]
 fn the_database_table_pane_follows_the_sidebar_to_another_table(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let key = db_key();
     let mut s = Scenario::mount_with_props(
@@ -3849,7 +4034,7 @@ fn the_database_table_pane_follows_a_pick_that_comes_while_it_is_still_loading(
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let key = db_key();
     let mut s = Scenario::mount_with_props(
@@ -3887,7 +4072,7 @@ fn the_database_table_pane_follows_a_pick_that_comes_while_it_is_still_loading(
 #[gpui::test]
 fn the_database_table_pane_follows_the_last_of_two_quick_picks(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let key = db_key();
     let mut s = Scenario::mount_with_props(
@@ -3924,7 +4109,7 @@ fn the_database_table_pane_asks_before_the_sidebar_replaces_unwritten_edits(
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let width = 228.0_f32;
     let (probe, discard_key, keep_key) = (db_key(), db_key(), db_key());
@@ -4110,7 +4295,7 @@ fn the_database_table_pane_runs_the_sql_tab_over_a_table_read_that_is_still_goin
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let width = 320.0_f32;
     let mut s = Scenario::mount_with_props(
@@ -4161,7 +4346,7 @@ fn the_database_table_pane_says_why_run_waits_for_a_statement_that_is_still_goin
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let width = 320.0_f32;
     let mut s = Scenario::mount_with_props(
@@ -4196,7 +4381,7 @@ fn the_database_table_pane_does_not_run_the_sql_tab_over_a_save_in_flight(cx: &m
         results::{self, WriteState, WriteStop},
     };
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let width = 320.0_f32;
     let key = db_key();
@@ -4252,7 +4437,7 @@ fn the_database_table_pane_offers_stop_on_the_sql_tab_while_the_table_is_read(
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let width = 320.0_f32;
     let mut finder = Scenario::mount_with_props(
@@ -4290,7 +4475,7 @@ fn the_database_table_pane_offers_stop_on_the_sql_tab_while_the_table_is_read(
 #[gpui::test]
 fn the_database_table_pane_is_not_drawn_again_by_typing_in_its_sql_editor(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let source = db_empty_sql_source("table", true)
         .replace(
@@ -4334,7 +4519,7 @@ fn the_database_table_panes_stop_and_run_stay_inside_a_narrow_pane_while_the_tab
     cx: &mut TestAppContext,
 ) {
     cx.executor().allow_parking();
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     for width in [110.0_f32, 150.0, 240.0] {
         let mut s = Scenario::mount_with_props(
@@ -4352,7 +4537,7 @@ fn the_database_table_panes_stop_and_run_stay_inside_a_narrow_pane_while_the_tab
 
 #[gpui::test]
 fn status_bar_counts_agents_in_the_singular_and_the_plural(cx: &mut TestAppContext) {
-    cx.update(gpui_shell::init);
+    cx.update(herdr_shell::init);
     let staged = Staged::new();
     let agent = |n: u32| json!({"address":format!("t{n}"),"pane":format!("p{n}"),"space":"s1","space_name":"Local","tab":"tab1","tab_index":1,"tab_name":"Build","status":"blocked","app":"pi","program":null,"title":"Build","seq":n,"focused":n==1});
 

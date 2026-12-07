@@ -652,7 +652,7 @@ impl Render for MarkdownView {
 
 /// The `Markdown` component: `Markdown.new(id, {doc, colors?})`.
 pub fn markdown_component(
-    args: gpui_shell::ComponentArgs<'_>,
+    args: herdr_shell::ComponentArgs<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {

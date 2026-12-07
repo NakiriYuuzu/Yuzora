@@ -8,9 +8,9 @@ publish.workspace = true
 
 [dependencies]
 yuzora-core = { path = "../yuzora-core" }
-gpui = { package = "gpui-pre", version = "=0.3.8" }
+gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-base = { path = "../../vendor/gpui-kit/crates/base" }
-gpui-shell = { path = "../../vendor/gpui-kit/crates/shell" }
+herdr-shell = { path = "../herdr-shell" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # One runtime of our own drives every driver; host futures only await a channel.
@@ -33,4 +33,4 @@ chrono = "0.4"
 uuid = { version = "1", default-features = false }
 
 [dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }

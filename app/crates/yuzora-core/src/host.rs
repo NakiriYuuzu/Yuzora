@@ -5,7 +5,7 @@
 //! nothing else (`HostModule::validate` refuses a mismatch at startup), so a
 //! lane adds a function and its `export function …` line together.
 
-use gpui_shell::{HostArguments, HostError, HostValue};
+use herdr_shell::{HostArguments, HostError, HostValue};
 use serde_json::{Map, Number, Value};
 
 /// The import specifier for a lane: `yuzora:git`, `yuzora:db`, …

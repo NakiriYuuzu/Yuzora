@@ -212,7 +212,7 @@ pub fn kind_of(path: &str) -> &'static str {
 }
 
 fn app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, HostError> {
-    gpui_shell::with_current_app(f).ok_or_else(|| HostError::new("yuzora:files needs the app"))
+    herdr_shell::with_current_app(f).ok_or_else(|| HostError::new("yuzora:files needs the app"))
 }
 
 fn doc_id(a: &HostArguments) -> Result<u64, HostError> {

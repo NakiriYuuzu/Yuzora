@@ -814,7 +814,9 @@ fn dock_guard_the_layout_file_is_written_from_known_places_only() {
     // Every write of the clicks (save, and a file edit's) keeps the ones on a dock part that isn't shown; every apply of them skips the dock's panel click when the dock isn't in the panel.
     assert_eq!(code.matches("crate::yuzora::dock::keep_clicks(&mut state, &read_state(&self.layout_name), &").count(), 2);
     assert_eq!(code.matches("crate::yuzora::dock::without_panel_click(&state, &").count(), 2);
-    assert_eq!(code.matches("std::fs::read_to_string(layout_path(").count(), 5, "a new read of a layout file: should it inject?");
+    assert_eq!(code.matches("std::fs::read_to_string(layout_path(").count(), 4, "a new read of a layout file: should it inject?");
+    // clone_layout (a copy) reads the file under the home it is given since upstream 0.1.20.
+    assert_eq!(code.matches("std::fs::read_to_string(dir.join(format!(\"{name}.json\")))").count(), 1);
     // The submodules of window never touch a layout file.
     for (name, sub) in [
         ("floats", include_str!("floats.rs")),

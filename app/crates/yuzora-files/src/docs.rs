@@ -1386,7 +1386,7 @@ fn editor_strings() -> &'static yuzora_core::i18n::Catalog {
 
 /// The `Editor` component: `Editor.new(id, {doc, owner, status?, theme?, …look})`.
 pub fn editor_component(
-    args: gpui_shell::ComponentArgs<'_>,
+    args: herdr_shell::ComponentArgs<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {

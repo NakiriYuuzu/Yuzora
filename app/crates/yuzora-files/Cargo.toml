@@ -8,9 +8,9 @@ publish.workspace = true
 
 [dependencies]
 yuzora-core = { path = "../yuzora-core" }
-gpui = { package = "gpui-pre", version = "=0.3.8" }
+gpui = { package = "gpui-pre", version = "=0.3.14" }
 gpui-base = { path = "../../vendor/gpui-kit/crates/base" }
-gpui-shell = { path = "../../vendor/gpui-kit/crates/shell" }
+herdr-shell = { path = "../herdr-shell" }
 async-channel = "2"
 # ripgrep's JSON gives a line that isn't UTF-8 as base64.
 base64 = "0.22"
@@ -80,8 +80,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 [dev-dependencies]
 # To gzip an SVG (usvg's, already in the tree).
 flate2 = "1"
-gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
-# The app's JS engine (gpui-shell's), to run the mods' plain helpers in tests.
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+# The app's JS engine (herdr-shell's), to run the mods' plain helpers in tests.
 quickjs = { package = "quickjs-jit", version = "0.12.11", git = "https://github.com/longbridge/quickjs-jit", rev = "96593cd7a54440ac060a391b8baea7e9a3cf1393" }
 tempfile = "3"
 

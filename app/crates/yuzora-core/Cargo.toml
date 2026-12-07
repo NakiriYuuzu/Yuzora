@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-gpui-shell = { path = "../../vendor/gpui-kit/crates/shell" }
+herdr-shell = { path = "../herdr-shell" }
 async-channel = "2"
 base64 = "0.22"
 keyring = "4.1.4"

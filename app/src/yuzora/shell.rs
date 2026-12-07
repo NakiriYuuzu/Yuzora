@@ -101,7 +101,9 @@ mod tests {
         }
     }
 
-    // The left side is Herdr's own (v0.1.14 main.json): only the sizes differ (248 wide, a 40px top row, on purpose).
+    // The left side is Herdr's own (v0.1.14 to v0.1.19 main.json): only the sizes differ (248 wide, a 40px top row, on purpose).
+    // Upstream 0.1.20 drew main with its sheet-* mods instead; Yuzora keeps the side it had until that move is decided
+    // (docs/beta2/herdr-compat.md C1f), so it is compared with that side, kept in shell_fixtures/.
     // `min` 44 is what lets the collapse button shrink it, `window_drag` makes the top row move the window, and the
     // footer prop is what makes the second workspace-chrome copy a footer.
     #[test]
@@ -111,7 +113,7 @@ mod tests {
             root.find("sidebar").expect("a sidebar").clone()
         }
         let mut ours = sidebar(include_str!("../../defaults/layouts/yuzora.json"));
-        let mut theirs = sidebar(include_str!("../../defaults/layouts/main.json"));
+        let mut theirs = sidebar(include_str!("shell_fixtures/herdr-main-0.1.19-sidebar.json"));
         assert_eq!(ours.size, Some(Size::Px { px: 248.0 }));
         assert_eq!(ours.find("brand").expect("yuzora.json's sidebar has no `brand`").size, Some(Size::Px { px: 40.0 }));
         assert_eq!(ours.min, Some(44.0), "the collapse button needs room to shrink to");
@@ -122,7 +124,7 @@ mod tests {
             side.size = None;
             side.find_mut("brand").expect("the sidebar has no `brand`: sync defaults/layouts/yuzora.json's left side with upstream main.json").size = None;
         }
-        assert_eq!(ours, theirs, "upstream's defaults/layouts/main.json sidebar changed: sync it into defaults/layouts/yuzora.json (sizes aside)");
+        assert_eq!(ours, theirs, "defaults/layouts/yuzora.json's left side is no longer Herdr's v0.1.19 one (sizes aside)");
     }
 
     #[test]
