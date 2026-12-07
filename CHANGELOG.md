@@ -2,6 +2,60 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
+## [0.1.5] - 2026-12-08
+
+An agent's pane can switch to an ACP view: the same agent's session drawn by Yuzora, with its replies, tool calls and their diffs, its plan and its permission requests, and a box to write in. Settings offers Reset for a shipped mod you edited. Quick open and search in Files are faster in large folders. Yuzora is up to date with Herdr 0.1.20.
+
+> **Before you upgrade.** 0.1.0 to 0.1.4 update to 0.1.5 by themselves on macOS, Linux and Windows. So do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself, and the Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.5. In both cases, download the installer by hand. See the installation notes below.
+
+### Added
+
+- **An ACP view for agent panes.** A pane running Claude Code, Codex, Gemini or OpenCode in a Space on this computer has an ACP button in its header, next to split, zoom and close. It switches the pane to the agent's ACP (Agent Client Protocol) session, drawn by Yuzora: replies and thoughts as they stream in, each tool call with its diff, the plan, and permission requests with their options. Write in the box below and press Enter to send. The button in the header switches back to the TUI, which kept running, and the ACP session stays for the next switch. Closing the ACP pane ends its session. The view starts the agent's ACP adapter in the pane's folder through your login shell: `npx -y @agentclientprotocol/claude-agent-acp` for Claude Code, `npx -y @zed-industries/codex-acp` for Codex, `gemini --acp` and `opencode acp`.
+
+### Changed
+
+- **Files: quick open and search are faster.** Quick open matches, lists the folder and searches file contents on several threads. In a folder of 60,000 files on an M-series Mac, matching a typed name took 1.6 to 2.6 ms instead of 17 to 36 ms, listing took 180 ms instead of 640 ms, and a content search without ripgrep took 2.3 s instead of 8.7 s. The results and their order are the same as before.
+- **Up to date with Herdr 0.1.20.** Herdr's own layout (`main`, under Settings › Mods & Templates › Layouts) has Herdr's new look: tab, header and program are one surface whose color follows the program. It has no status bar, so it shows no performance chip. Pane gaps, Sidebar button, Space marks and Helpers in Settings › Look apply to that layout only. Yuzora's layout is unchanged. Kitty images honor their placement offsets and stacking. Hebrew and Arabic read in the right order when you set `terminal_rtl` to `true` in `settings.json`. On Windows, terminals can run in WSL: pick a distro under Settings › Machines and restart Yuzora. The new `app.restart` command restarts Yuzora and asks about unsaved files first, as quitting does. If your settings file can't be saved, Setup still uses the herdr-core you picked. What's new titles say Yuzora. For layout and mod authors: layouts can declare their own options in Settings › Look, round corners and pane frames, and embed a bare Files or Changes. Mods can read terminal rows, select exact ranges, send keys and see when an agent's state changed. Herdr 0.1.19 and 0.1.20 add no default keys, so an edited `keys.json` needs nothing new.
+
+### Fixed
+
+- Settings › Mods & Templates offers Reset for a shipped mod you edited. Before, the row only said that the next start would put it back.
+- Settings › Mods & Templates on Windows: installing a bundle with a layout named like `nul.old` (a device name, a dot, anything) no longer hangs. The layout's first dot becomes a dash.
+- A new Space on another machine in a folder named `-` opens that folder. Before, it opened the folder you were in before.
+- Git: in a folder you haven't trusted, a `protocol.allow` line without a value in the repository's config allows no transport, as git reads it. Before, Yuzora skipped the line and allowed file, git, http, https and ssh.
+- Database: a saved password for a PostgreSQL connection through a socket folder (a host starting with `/`) goes only to that exact folder. Before, `/s` and `/S` counted as the same host.
+- SSH: Yuzora won't trust a host key for a name that `known_hosts` reads as a pattern (with `*`, `?` or `,`, or starting with `!` or `|`). Before, trusting a host named `*` trusted that key for every host.
+- A name that looks like a placeholder shows as itself in messages. Before, rebasing onto a branch named `{name}` said "Rebase 'main' onto 'main'".
+- Settings › Mods & Templates lists every template on another machine, whatever its text holds. Before, a template holding the byte 0x1e cut the list there, and on Debian or Ubuntu a template that couldn't be read made the whole list show as cut short. A hidden template (`.name.md`) is listed there as it is here, as one hc doesn't run.
+- The workspace sidebar: folding one worktree row no longer folds another.
+- Git: a changed file whose name starts with a line break keeps that name in a commit's file list.
+- Updates: a manifest that names a file `.` or `..` is refused. Only a signed manifest is read, so this is a second line of defence.
+
+### Known limitations
+
+- ACP view: it is a second session of the agent in the same folder. It doesn't see the TUI's conversation, and the TUI doesn't see it.
+- ACP view: only in Spaces on this computer. A pane in a Space on another machine has no ACP button.
+- ACP view: it was tested only with a stand-in agent that speaks ACP. Nobody ran Claude Code, Codex, Gemini or OpenCode through it with a real account, and nobody tried it on Windows.
+- ACP view: the first switch to Claude Code or Codex downloads their adapter with `npx`, so it needs Node.js and the network. Gemini and OpenCode need a version that has an ACP mode.
+- ACP view: a session stuck while starting or working has no Restart button yet. Restart is offered only after the agent exits.
+- ACP view: after Yuzora restarts, an ACP tab you haven't shown yet hasn't loaded its view. Closing it then leaves the agent's terminal running. Show the tab once before you close it.
+- ACP view: while a pane shows its ACP view, the sidebar's Agents list leaves that agent out. It shows again when you switch the pane back to the TUI.
+- Updates: before you install this update, 0.1.3 and older show Herdr 0.1.5's notes (dragging panes, peeking at a terminal) as this update's. Herdr numbers its own releases. 0.1.4 shows Yuzora's.
+- WSL: nobody tried Yuzora's Files, Git, database or SSH modes with terminals running in a WSL distro.
+- The known limitations of 0.1.4 still apply.
+
+### Installation notes
+
+- Installs of 0.1.0 to 0.1.4 update themselves to 0.1.5, and so do beta.2 to beta.4 on macOS and Linux. They check 10 seconds after Yuzora starts and then every hour, and apply the update the next time Yuzora restarts. 0.1.3 and 0.1.4 ask about unsaved changes before they quit or restart. Older versions don't, so save your files before you quit or restart them.
+- **Windows, on 0.1.0 to 0.1.4:** if you installed it over a beta and haven't restarted your PC since, the update can fail once: the beta started a background program (herdr-core) that still holds Yuzora's install folder. Settings › Updates says so. Restart your PC, or run `hc server stop` in a terminal outside Yuzora (it ends every terminal and the agents running in them, the same as a restart would), then start Yuzora again.
+- **Windows, if you are still on a beta (0.1.0-beta.2 to beta.4):** the beta cannot update itself on Windows. It may show `Herdr 0.1.5 is ready`, but Restart doesn't install it. Close Yuzora, download `Yuzora-windows-x64-setup.exe` from this release and run it over your install. (With the beta still open, the installer may not be able to replace its files.) Then restart your PC once, for the reason above.
+- The Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.5. Download and install 0.1.5 yourself. It is a different app, and the Tauri app's settings and data don't carry over: set up database connections, SSH hosts and settings again. The Tauri app's files stay where they were, so you can go back by installing it again. The new app has no Browser, Companion or AgentZone, and its editor has no LSP. On Windows, the installer offers to remove the old all-users install. The Tauri app's source code left this repository after 0.1.2 and stays in its git history (tag `v0.1.2`).
+- The macOS app supports only Apple Silicon. Download `Yuzora-macos-aarch64.dmg`. The app has only an ad-hoc signature, with no Apple Developer ID signature or notarization, so Gatekeeper blocks the first open. Go to "System Settings › Privacy & Security" and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
+- On Windows, `Yuzora-windows-x64-setup.exe` is a per-user installer that needs no admin rights. Authenticode isn't enabled, so SmartScreen may show a warning. Choose More info › Run anyway.
+- Linux (experimental) gets `yuzora-0.1.5-linux-x86_64.tar.gz` and `yuzora-0.1.5-linux-aarch64.tar.gz`. Unpack one and run `yuzora/install`.
+- This release was checked on a real Mac. On Windows and Linux, it was checked only by automated runs on CI runners (on Windows, installing, updating twice and uninstalling; on Linux, running `install`). Nobody tried it on a real Windows or Linux machine.
+- Requires herdr-core 0.1.11 or newer. If it isn't installed, the first screen offers to install it. Saving a file on another machine needs herdr-core 0.1.19 or newer on both machines.
+
 ## [0.1.4] - 2026-11-26
 
 The Files sidebar can read a remote Space on a Windows machine that has no `sh`. You can name a pane, and Yuzora's pane header shows the name. The editor and Git's diff color 29 more languages, C# and the ASP.NET files among them. Yuzora is up to date with Herdr 0.1.18.
