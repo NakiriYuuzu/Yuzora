@@ -371,6 +371,8 @@ fn write_atomic(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     written
 }
 
+#[cfg(test)] #[path = "known_hosts_proptests.rs"] mod proptests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

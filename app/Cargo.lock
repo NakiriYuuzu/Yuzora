@@ -11558,6 +11558,7 @@ dependencies = [
  "gpui-base",
  "gpui-pre",
  "gpui-shell",
+ "proptest",
  "rusqlite",
  "rustls",
  "rustls-pki-types",
@@ -11587,6 +11588,7 @@ dependencies = [
  "ignore",
  "image",
  "libc",
+ "proptest",
  "quickjs-jit",
  "regex",
  "serde",
@@ -11679,6 +11681,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "flate2",
+ "proptest",
  "serde_json",
  "yuzora-core",
 ]
@@ -11701,6 +11704,7 @@ version = "0.1.4"
 dependencies = [
  "base64",
  "hmac 0.13.0",
+ "proptest",
  "russh",
  "russh-sftp",
  "serde",

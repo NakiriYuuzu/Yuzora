@@ -167,6 +167,7 @@ impl Answer {
     }
 }
 
+#[cfg(test)] #[path = "wire_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;

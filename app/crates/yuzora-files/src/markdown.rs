@@ -693,6 +693,7 @@ pub fn markdown_component(
     view.into_any_element()
 }
 
+#[cfg(test)] #[path = "markdown_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;
