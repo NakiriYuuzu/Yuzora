@@ -314,6 +314,9 @@ done
 printf 'end\0\0'
 "#;
 
+#[cfg(test)]
+mod props;
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

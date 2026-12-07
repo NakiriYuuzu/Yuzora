@@ -1128,6 +1128,9 @@ pub fn pending_from(file: &Path, machine: Option<&str>, top: &str) -> Result<Vec
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -391,6 +391,9 @@ pub fn diff_words(a: &str, b: &str, ws: Whitespace) -> (Vec<Range<usize>>, Vec<R
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

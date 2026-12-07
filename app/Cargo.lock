@@ -3955,6 +3955,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "png 0.17.16",
+ "proptest",
  "raw-window-handle",
  "regex",
  "serde",
@@ -11540,6 +11541,7 @@ dependencies = [
  "gpui-shell",
  "keyring",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
 ]
@@ -11649,6 +11651,7 @@ dependencies = [
  "gpui-pre",
  "libc",
  "notify",
+ "proptest",
  "regex",
  "serde_json",
  "tempfile",
@@ -11686,6 +11689,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "gethostname",
+ "proptest",
  "serde",
  "serde_json",
  "yuzora-core",
