@@ -183,6 +183,11 @@ pub fn trust(path: &Path, host: &str, port: u16, algorithm: &str, key: &str) -> 
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "known_hosts fields cannot be empty or contain whitespace"));
         }
     }
+    // Read back, such a name would be a pattern (`*`, `?`, a `,` list, a `!`
+    // negation, a `|` hash) and trust other hosts too.
+    if name.contains(['*', '?', ',']) || name.starts_with(['!', '|']) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a known_hosts name cannot be a pattern"));
+    }
     let old = read_or_empty(path)?;
     let mut out = Vec::with_capacity(old.len() + name.len() + algorithm.len() + key.len() + 3);
     for chunk in old.split_inclusive(|b| *b == b'\n') {
@@ -370,6 +375,10 @@ fn write_atomic(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     }
     written
 }
+
+#[cfg(test)]
+#[path = "known_hosts_invariants.rs"]
+mod invariants;
 
 #[cfg(test)]
 mod tests {
