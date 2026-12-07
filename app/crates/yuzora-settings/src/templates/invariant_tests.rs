@@ -190,10 +190,10 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// Another machine's listing (sh, cat) reads as this one's: the same
-    /// names and texts, for texts of any bytes and the listing's separators
-    /// in names.
+    /// names and texts, for texts of any bytes, the listing's separators in
+    /// names, and hidden files.
     #[test]
-    fn a_remote_listing_reads_as_the_local_one(files in prop::collection::btree_map("[a-z\u{1e}\u{1f}][a-z0-9 _\u{1d}-\u{1f}-]{0,6}", prop::collection::vec(any::<u8>(), 0..40), 0..4)) {
+    fn a_remote_listing_reads_as_the_local_one(files in prop::collection::btree_map("\\.?[a-z\u{1e}\u{1f}][a-z0-9 _\u{1d}-\u{1f}-]{0,6}", prop::collection::vec(any::<u8>(), 0..40), 0..4)) {
         let (root, dir) = temp_templates();
         for (name, text) in &files {
             std::fs::write(dir.join(format!("{name}.md")), text).unwrap();
@@ -247,11 +247,11 @@ fn a_record_separator_in_a_text_lists_the_same_remotely() {
     assert_eq!(remote_listing(root.path()), local_listing(&dir));
 }
 
-/// Counterexample: a hidden template file (\`.rev.md\`) lists here (as
-/// ".rev") but not on another machine: sh's \`*.md\` skips dotfiles.
+/// Was a counterexample: a hidden template file (\`.rev.md\`) listed here
+/// (as ".rev") but not on another machine: sh's \`*.md\` skips dotfiles.
+/// hc lists it (and calls it unreadable), so both lists do.
 #[cfg(unix)]
 #[test]
-#[ignore = "counterexample: .name.md lists locally but not in REMOTE_LIST (sh globs skip dotfiles)"]
 fn a_hidden_template_lists_the_same_remotely() {
     let (root, dir) = temp_templates();
     std::fs::write(dir.join(".rev.md"), "---\ncommand: pi\n---\nhi\n").unwrap();

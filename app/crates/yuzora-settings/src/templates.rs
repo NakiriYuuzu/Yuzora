@@ -18,7 +18,9 @@
 //! - `command` is required; `paste_gap_ms` is a whole number of milliseconds;
 //! - unknown keys are ignored by hc and kept here as written.
 //!
-//! The filename without `.md` is the name (a `name:` field is ignored).
+//! The filename without `.md` is the name (a `name:` field is ignored). A
+//! hidden file is listed too (`.rev.md` as `.rev`), but hc doesn't read it:
+//! `unreadable` (hc 0.1.18–0.1.22, `hc templates --json`).
 
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -297,6 +299,9 @@ impl Entry {
 
     /// hc's own verdict, as `hc templates` would give it.
     pub fn error(&self) -> Option<(&'static str, Option<String>)> {
+        if self.name.starts_with('.') {
+            return Some(("unreadable", None));
+        }
         match &self.parsed {
             Err(e) => Some((e.code(), e.detail().map(str::to_owned))),
             Ok(t) if t.field("command").is_empty() => Some(("no_command", None)),
@@ -335,7 +340,7 @@ impl Entry {
 }
 
 /// Every `*.md` file directly in `dir` (as hc lists them: lower-case `.md`,
-/// no subfolders), by name. A missing folder has none.
+/// hidden ones too, no subfolders), by name. A missing folder has none.
 pub fn list(dir: &Path) -> std::io::Result<Vec<Entry>> {
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -488,7 +493,7 @@ pub fn trash(dir: &Path, name: &str) -> std::io::Result<()> {
 
 // ---- another machine, through `hc exec --on` and its sh ----------------------
 
-/// The folder (first line), then each `.md` file as
+/// The folder (first line), then each `.md` file (hidden ones too, as here) as
 /// `\x1e<name bytes> <text bytes>\x1f<name><text>`: counted, so a name or text
 /// may hold any byte, the separators too. A file past MAX_FILE (1 MiB) is
 /// listed without its text, as here; `\035` ends the listing, so a listing
@@ -496,7 +501,7 @@ pub fn trash(dir: &Path, name: &str) -> std::io::Result<()> {
 pub const REMOTE_LIST: &str = r#"d="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/templates"
 printf '%s\n' "$d"
 if [ -d "$d" ]; then
-  for f in "$d"/*.md; do
+  for f in "$d"/*.md "$d"/.*.md; do
     [ -f "$f" ] || continue
     b=${f##*/}
     # One that can't be read is left out, as here (dash would stop at an empty count).
@@ -682,6 +687,8 @@ mod tests {
         assert_eq!(e("---\ncommand: pi\npaste_gap_ms: 99999999999999999999\n---\n"), Some("paste_gap_number"));
         assert_eq!(e("---\ncommand: pi\npaste_gap_ms: 100\nready: bogus\n---\n"), None, "hc doesn't refuse ready");
         assert_eq!(e("no header"), Some("no_frontmatter"));
+        let hidden = Entry::new(".rev".into(), ".rev.md".into(), "---\ncommand: pi\n---\n".into());
+        assert_eq!(hidden.error(), Some(("unreadable", None)), "hc lists a hidden one but doesn't read it");
     }
 
     #[test]

@@ -87,9 +87,9 @@ herdr-core 的模板：`<config>/herdr-core/templates/<name>.md`，`<config>` �
 | 結束行與錯誤順序 | 先找結束行：沒有結束行就是 `never_closes`，即使中間有不是 `key: value` 的行（例如縮排的 `  ---`） |
 | `ready` | `quiet` 以外的值不報錯，等同預設 |
 | `submit`／`stop` | 列表時不檢查；`hc run` 時才回報「unknown key」並讓第一則訊息不送出 |
-| 檔案 | 只認小寫 `.md`、不進子資料夾；檔名去掉 `.md` 就是名稱，`name:` 欄位被忽略；名稱不限字元（`my review`、`審查`、`-x` 都能 `hc run`） |
+| 檔案 | 只認小寫 `.md`、不進子資料夾；檔名去掉 `.md` 就是名稱，`name:` 欄位被忽略；名稱不限字元（`my review`、`審查`、`-x` 都能 `hc run`）；隱藏檔也列出（`.rev.md` 列成 `.rev`），但 hc 不讀它，判為 `unreadable`（hc 0.1.18–0.1.22 實測） |
 
-`yuzora-settings::templates::parse` 照這些規則實作，`Entry::error` 給出與 `hc templates --json` 相同的判定（`no_frontmatter`、`never_closes`、`not_key_value`、`no_command`、`paste_gap_number`）。
+`yuzora-settings::templates::parse` 照這些規則實作，`Entry::error` 給出與 `hc templates --json` 相同的判定（`unreadable`（隱藏檔）、`no_frontmatter`、`never_closes`、`not_key_value`、`no_command`、`paste_gap_number`）。
 
 ### 存檔前的檢查（`checkTemplate`）
 

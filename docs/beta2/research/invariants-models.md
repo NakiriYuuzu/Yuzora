@@ -41,7 +41,7 @@
 | T3 | `check` 沒有 error 的模板，列表讀回也沒有 error | 同上 | `check`、`Entry::new` | property-tested(4,096) |
 | T4 | `cksum` 等於 POSIX cksum | `cksum` 文件 | `cksum` | property-tested(256，對 `/usr/bin/cksum`，長度 0–700) |
 | T5 | `valid_name` 接受的名字是資料夾裡的一個一般檔名：不跨目錄、不隱藏、暫存檔名 ≤ 255 bytes | `valid_name` | `valid_name` | proved-bounded(4 字元內、8 個符號：4,681 個名字) |
-| T6 | 另一台機器的列表（`REMOTE_LIST` 經 sh）讀起來和本機 `list()` 一樣 | `parse_remote_list` | `REMOTE_LIST`、`parse_remote_list`、`list` | property-tested(64 個隨機資料夾：內文是任意 byte，名稱含 0x1d–0x1f)；**counterexample → 已修**（`fix(settings): templates on another machine list whole, whatever bytes they hold`）：`a_record_separator_in_a_text_lists_the_same_remotely`（內文有 0x1e 原本會被切斷；現在每筆先寫名稱與內容的 byte 數，`parse_remote_list` 照 byte 數讀原始輸出，名稱與內容可含任何 byte）；**counterexample**：`a_hidden_template_lists_the_same_remotely`（`.rev.md` 本機列出、sh 的 `*.md` 不列）；**counterexample → 已修**（`fix(settings): a template that can't be read no longer empties another machine's list`，本輪另外找到）：`an_unreadable_template_lists_the_same_remotely`（讀不到的檔案本機略過；遠端 bash 列成空內容，dash 在空的 `$(( ))` 中止整份列表，頁面只看到「cut short」）；現在遠端也略過，測試在 `/bin/sh` 與 `/bin/dash` 都跑 |
+| T6 | 另一台機器的列表（`REMOTE_LIST` 經 sh）讀起來和本機 `list()` 一樣 | `parse_remote_list` | `REMOTE_LIST`、`parse_remote_list`、`list` | property-tested(64 個隨機資料夾：內文是任意 byte，名稱含 0x1d–0x1f)；**counterexample → 已修**（`fix(settings): templates on another machine list whole, whatever bytes they hold`）：`a_record_separator_in_a_text_lists_the_same_remotely`（內文有 0x1e 原本會被切斷；現在每筆先寫名稱與內容的 byte 數，`parse_remote_list` 照 byte 數讀原始輸出，名稱與內容可含任何 byte）；**counterexample → 已修**（`fix(settings): a hidden template lists on another machine as it does here, as hc lists it`）：`a_hidden_template_lists_the_same_remotely`（`.rev.md` 本機列出、sh 的 `*.md` 不列）。hc 0.1.18、0.1.19、0.1.22 在隔離的 `XDG_CONFIG_HOME` 跑 `hc templates --json`：隱藏檔照樣列出（`.rev`），但 `error` 是 `unreadable`；所以兩邊都列（遠端加上 `.*.md`），`Entry::error` 對隱藏檔回 `unreadable`，與 hc 相同；proptest 的名稱也會有開頭的 `.`；**counterexample → 已修**（`fix(settings): a template that can't be read no longer empties another machine's list`，本輪另外找到）：`an_unreadable_template_lists_the_same_remotely`（讀不到的檔案本機略過；遠端 bash 列成空內容，dash 在空的 `$(( ))` 中止整份列表，頁面只看到「cut short」）；現在遠端也略過，測試在 `/bin/sh` 與 `/bin/dash` 都跑 |
 | T7 | 被截斷的列表一律不算完整 | `parse_remote_list` | 同上 | proved-bounded(3 個檔案的列表，每一個 byte 前綴) |
 
 ## core（`app/crates/yuzora-core`）
@@ -112,8 +112,6 @@ scripts/yuzora/test-isolated -p yuzora-core --lib invariant_tests
 scripts/yuzora/test-isolated -p yuzora-git --lib invariant_tests
 scripts/yuzora/test-isolated -p yuzora-files --lib highlight::invariant_tests
 scripts/yuzora/test-isolated -p herdr-app --bin herdr-app yuzora::contract_tests
-# 反例（預期失敗）：
-scripts/yuzora/test-isolated -p yuzora-settings --lib -- --ignored templates::invariant_tests
 ```
 
 TLA+（CI 的 `formal.yml` 跑同一個腳本，只跑與 `.tla` 同名的 `.cfg`）：

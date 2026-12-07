@@ -34,7 +34,7 @@ export interface TemplateFields { command: string; description: string; ready: s
 export interface TemplateIssue { field: string; code: string; level: "error" | "warning" }
 export interface TemplateEntry {
   name: string; path: string; text: string; fields: TemplateFields; others: [string, string][]; body: string;
-  /** hc's verdict: why it won't run (no_frontmatter, never_closes, not_key_value, no_command, paste_gap_number). */
+  /** hc's verdict: why it won't run (unreadable, no_frontmatter, never_closes, not_key_value, no_command, paste_gap_number). */
   error: { code: string; detail: string | null } | null;
   issues: TemplateIssue[];
 }
