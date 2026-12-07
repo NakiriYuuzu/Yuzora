@@ -1,13 +1,9 @@
 // Pieces every Yuzora settings page draws with, in the settings dialog's look
 // (frame/settings): a scrolling page, headings, rows, buttons, notes.
-// The same file ships in each yuzora-settings-* mod: a mod imports only its own folder.
+// Each yuzora-settings-* mod keeps its own copy with the pieces it uses: a mod imports only its own folder.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, Input } from "gpui-base";
-import { settings } from "herdr";
-import { motion } from "yuzora:core";
-
-const CLEAR = "#00000000";
 
 /** The page: padded, scrolling, with a bar that always shows (as the frame's). */
 export function page(th, id, content) {
@@ -31,26 +27,6 @@ export function heading(th, text) {
   return div().pt(14).pb(6).text_size(12).font_semibold().text_color(th.dim).child(text.toUpperCase());
 }
 
-/** One setting: what it is on the left, its control on the right. */
-export function row(th, name, about, control) {
-  return h_flex()
-    .w_full()
-    .gap(16)
-    .py(11)
-    .items_center()
-    .border_b(1)
-    .border_color(th.border)
-    .child(
-      v_flex()
-        .flex_1()
-        .min_w(0)
-        .gap(3)
-        .child(div().text_size(13.5).text_color(th.foreground).child(name))
-        .when(Boolean(about), (el) => el.child(div().text_size(12).line_height("17px").text_color(th.dim).child(about))),
-    )
-    .child(div().flex_none().child(control ?? div()));
-}
-
 /** kind: "plain" (default), "primary", "danger"; disabled draws it dim and ignores clicks. */
 export function button(th, id, label, onClick, kind = "plain", disabled = false) {
   const primary = kind === "primary";
@@ -68,31 +44,6 @@ export function button(th, id, label, onClick, kind = "plain", disabled = false)
     .when(disabled, (el) => el.opacity(0.45))
     .when(!disabled, (el) => el.cursor_pointer().hover((s) => (primary ? s.opacity(0.9) : s.bg(th.hover))).on_click(onClick))
     .child(label);
-}
-
-// The knob's id has the zoom in it: a new zoom is a new element, which starts in its place instead of sliding there.
-export function toggle(th, id, on, onClick) {
-  return div()
-    .id(id)
-    .relative()
-    .w(36)
-    .h(20)
-    .rounded(10)
-    .cursor_pointer()
-    .bg(on ? th.accent : th.hover)
-    .on_click(onClick)
-    .child(
-      div()
-        .id(`${id}-knob-${settings().zoom}`)
-        .absolute()
-        .top(2)
-        .left(on ? 18 : 2)
-        .w(16)
-        .h(16)
-        .rounded(8)
-        .bg(on ? th.accent_foreground : th.muted)
-        .transition("left", motion("fast")),
-    );
 }
 
 /** One of a few choices: [[value, label], …]. */
@@ -157,21 +108,4 @@ export function input(th, state, focused, mono) {
     .text_size(13)
     .text_color(th.foreground)
     .when(Boolean(mono), (el) => el.font_family(mono));
-}
-
-/** A clickable line in a list. */
-export function item(th, id, on, onClick, child) {
-  return h_flex()
-    .id(id)
-    .w_full()
-    .gap(10)
-    .px(10)
-    .py(7)
-    .items_center()
-    .rounded(7)
-    .cursor_pointer()
-    .bg(on ? th.raised : CLEAR)
-    .hover((s) => s.bg(th.raised))
-    .on_click(onClick)
-    .child(child);
 }
