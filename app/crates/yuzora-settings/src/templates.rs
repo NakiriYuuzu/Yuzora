@@ -499,7 +499,9 @@ if [ -d "$d" ]; then
   for f in "$d"/*.md; do
     [ -f "$f" ] || continue
     b=${f##*/}
-    n=$(( $(wc -c < "$f") ))
+    # One that can't be read is left out, as here (dash would stop at an empty count).
+    n=$(wc -c < "$f") || continue
+    n=$((n))
     [ "$n" -le 1048576 ] || n=0
     printf '\036%d %d\037%s' $(( $(printf '%s' "$b" | wc -c) )) "$n" "$b"
     [ "$n" -eq 0 ] || cat "$f"

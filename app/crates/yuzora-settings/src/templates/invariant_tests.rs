@@ -141,7 +141,12 @@ fn quiet(program: &str) -> std::process::Command {
 /// Runs REMOTE_LIST on this machine's sh over \`config\` and reads it as a remote listing.
 #[cfg(unix)]
 fn remote_listing(config: &Path) -> Vec<(String, String)> {
-    let out = quiet("/bin/sh").arg("-c").arg(REMOTE_LIST).env("XDG_CONFIG_HOME", config).output().unwrap();
+    remote_listing_in("/bin/sh", config)
+}
+
+#[cfg(unix)]
+fn remote_listing_in(shell: &str, config: &Path) -> Vec<(String, String)> {
+    let out = quiet(shell).arg("-c").arg(REMOTE_LIST).env("XDG_CONFIG_HOME", config).output().unwrap();
     let (_, l) = parse_remote_list(&out.stdout).expect("a whole listing");
     l.into_iter().map(|e| (e.name, e.text)).collect()
 }
@@ -211,6 +216,23 @@ fn a_listing_cut_anywhere_is_no_listing() {
     assert_eq!(parse_remote_list(&whole).unwrap().1.len(), 3);
     for cut in 0..whole.len() {
         assert!(parse_remote_list(&whole[..cut]).is_none(), "cut at {cut}");
+    }
+}
+
+/// A template that can't be read is left out here (\`list\` skips it) and on
+/// another machine too, in dash (Debian's and Ubuntu's sh) as well as in
+/// this machine's sh.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_template_lists_the_same_remotely() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, dir) = temp_templates();
+    for name in ["locked", "ok"] {
+        std::fs::write(dir.join(format!("{name}.md")), "---\ncommand: pi\n---\nhi\n").unwrap();
+    }
+    std::fs::set_permissions(dir.join("locked.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    for shell in ["/bin/sh", "/bin/dash"].into_iter().filter(|s| Path::new(s).exists()) {
+        assert_eq!(remote_listing_in(shell, root.path()), local_listing(&dir), "{shell}");
     }
 }
 
