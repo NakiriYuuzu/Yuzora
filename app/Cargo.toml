@@ -66,6 +66,8 @@ harness = false
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
 gpui-shell = { path = "vendor/gpui-kit/crates/shell", features = ["render-test-support"] }
+# yuzora: property tests for src/yuzora (already in the lock through gpui-pre).
+proptest = "1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_wgpu = { package = "gpui-pre-wgpu", path = "vendor/gpui-pre-wgpu", features = ["test-support"] }
