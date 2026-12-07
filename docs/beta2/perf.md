@@ -1,6 +1,6 @@
 # L8 效能監控（資源用量）
 
-lane L8 把 beta.1 狀態列的 CPU／記憶體 chip 與「資源用量」popover 移植到 beta.2，放在**視窗最右下角**、狀態列的最右端：`yuzora` layout 由自己的 block 放（指令面板快捷鍵的右邊），其他有狀態列的 layout 由視窗畫在狀態列的右端（`main` 在「⌘⇧P commands」右邊，`win98` 在工作列右端），沒有狀態列的 layout 不顯示（見「放置」）。點 chip 往上展開明細，右緣對齊。beta.1 的程式（`src-tauri/src/perf_service.rs`、`src/state/perfStore.ts`、`src/workbench/PerfBridge.tsx`、`ResourceUsagePopover.tsx`）是移植來源，已從 repo 移除（見 tag `v0.1.2`）。架構規則見 [architecture.md](architecture.md)，lane 流程見 [lanes.md](lanes.md)。
+lane L8 把 beta.1 狀態列的 CPU／記憶體 chip 與「資源用量」popover 移植到 beta.2，放在**視窗最右下角**、狀態列的最右端：`yuzora` layout 由自己的 block 放（指令面板快捷鍵的右邊），其他有狀態列的 layout 由視窗畫在狀態列的右端（`win98` 在工作列右端；`main` 從上游 v0.1.20 起沒有狀態列），沒有狀態列的 layout 不顯示（見「放置」）。點 chip 往上展開明細，右緣對齊。beta.1 的程式（`src-tauri/src/perf_service.rs`、`src/state/perfStore.ts`、`src/workbench/PerfBridge.tsx`、`ResourceUsagePopover.tsx`）是移植來源，已從 repo 移除（見 tag `v0.1.2`）。架構規則見 [architecture.md](architecture.md)，lane 流程見 [lanes.md](lanes.md)。
 
 ## 範圍與檔案
 
@@ -88,8 +88,8 @@ beta.2 沒有 WebView，分成三類：
 ### 放置
 
 - **`yuzora` layout**：`status` 是 row：`yuzora-statusbar`（佔滿）＋`yuzora-perf`（150px），chip 靠右。`layout` 只有 `px` 與 `weight` 兩種大小，沒有「依內容寬度」，所以 chip 的 block 固定寬度；左邊空白與狀態列同為 `chrome` 背景、同一條 `divider` 上緣線，看起來是同一條狀態列。row 設 `resizable: false`、不設 `divider`，兩個 block 之間沒有分隔線也沒有拖拉把手。不需要改 L1 的 `yuzora-statusbar/main.js`。
-- **其他 layout 的狀態列**（`main`、`win98`、使用者自己做的、從連結安裝的）：視窗畫狀態列的 block 時，把狀態列自己的 mod 畫在剩下的寬度，右端畫一份 `yuzora-perf`，寬 150px（隨 zoom 縮放；和 `yuzora` 狀態列裡 chip 的 block 同寬），不多加任何一列。chip **不是 layout 的節點**：`layout()`、layout 檔、`.state`、`strip`／`ensure`、`layout.set`、dock、`remove_slot` 都看不到它，所以這些操作寫出的檔案與點選，和沒有 chip 時逐位元組相同。chip 畫在狀態列 block 的範圍裡：狀態列的 id、大小、`hidden`、點選都不變，狀態列隱藏或改大小時 chip 跟著它。
-- **哪個 block 是狀態列**（`perf_chip::bar`，純函式）：從顯示中的 tab（`"tab": "active"` 的 block）往上，找最近的一個 column，它的最後一個子節點不在 tab 那條分支上，而且是 mod block、固定高度不超過 56px；不是的話再往外一層。高度只看 layout 檔裡寫的，不看點選，也不看 zoom：使用者拖大狀態列，chip 不會因此消失；比 56px 高的 block 縮小時畫得再矮，也不是狀態列。結果：`main` 是 `status`（28px），`win98` 是 `taskbar`（檔案裡 40px），`terminals` 沒有（tab 是 column 的最後一個），`yuzora` 自己放了 chip。上限 56px：`main` 的狀態列改成 40px 的複本照樣算，dock 在底部的 panel（320px）不算，使用者複製的 win98 layout 在預設字型時也在上限內（見下一點）。各種情況：
+- **其他 layout 的狀態列**（`win98`、從 v0.1.19 以前的 `main` 複製的、使用者自己做的、從連結安裝的）：視窗畫狀態列的 block 時，把狀態列自己的 mod 畫在剩下的寬度，右端畫一份 `yuzora-perf`，寬 150px（隨 zoom 縮放；和 `yuzora` 狀態列裡 chip 的 block 同寬），不多加任何一列。chip **不是 layout 的節點**：`layout()`、layout 檔、`.state`、`strip`／`ensure`、`layout.set`、dock、`remove_slot` 都看不到它，所以這些操作寫出的檔案與點選，和沒有 chip 時逐位元組相同。chip 畫在狀態列 block 的範圍裡：狀態列的 id、大小、`hidden`、點選都不變，狀態列隱藏或改大小時 chip 跟著它。
+- **哪個 block 是狀態列**（`perf_chip::bar`，純函式）：從顯示中的 tab（`"tab": "active"` 的 block）往上，找最近的一個 column，它的最後一個子節點不在 tab 那條分支上，而且是 mod block、固定高度不超過 56px；不是的話再往外一層。高度只看 layout 檔裡寫的，不看點選，也不看 zoom：使用者拖大狀態列，chip 不會因此消失；比 56px 高的 block 縮小時畫得再矮，也不是狀態列。結果：`main` 沒有（上游 v0.1.20 改用 sheet-* mods，沒有狀態列；之前是 `status`，28px），`win98` 是 `taskbar`（檔案裡 40px），`terminals` 沒有（tab 是 column 的最後一個），`yuzora` 自己放了 chip。上限 56px：舊 `main` 的狀態列改成 40px 的複本照樣算，dock 在底部的 panel（320px）不算，使用者複製的 win98 layout 在預設字型時也在上限內（見下一點）。各種情況：
   - 在頂端的標題列、tab 列、細工具列：不是 column 的最後一個，不算。
   - 終端機 block（例如 28px 高的終端機）：不是狀態列，往外一層找。
   - 兩條細列上下相疊：下面那條（最後一個）。

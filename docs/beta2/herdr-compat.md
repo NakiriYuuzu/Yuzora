@@ -253,6 +253,34 @@ L9 另開同步 PR（`beta2/l9-upstream-sync`，**必須 merge commit 合併**�
 - **Yuzora 自己留一份的上游檔**（`sync-check` 第 6 項）：這次都沒動。上游 `justfile` 的 `test` 多跑 `changes.test.ts`，不在對照表裡。
 - **沒有跟進的上游改動**（要不要做另案決定）：`yuzora-shell-pane` 顯示 pane 名稱（`pane.rename`，#1086）、整個視窗的滑鼠移動與放開事件（#523）、`pickFiles`（#1385）、mod 自己的 palette 項目（#1354）、mod 處理終端機連結（#1203、#1237）。上游 `tabs` mod 這次沒有改；C1d 的兩項還沒做。
 
+### C1f. 同步到 v0.1.20（2026-12-08）
+
+上游從 `9a9ae13d`（v0.1.18）同步到正式 tag v0.1.20（`4db83ff8`，204 個 commit，v0.1.19 一起帶進來；squash `c21d74a2`）。用 `app/scripts/yuzora/sync-pull v0.1.20` 做。core 需求不變（0.1.11，generation 1），ghostty pin 不變。
+
+- **`sync-pull` 之後剩 18 個衝突**，全部手動：
+  - 兩邊都留：`Cargo.toml`（Yuzora 的版本、crate、russh／tiberius patch，加上游的依賴；上游刪了 `vendor/taffy`，taffy patch 跟著拿掉）、`defaults/AGENTS.md`（上游新的 Layouts 段落，第一句維持 Yuzora 的 L1 說法）、`SKILL.md`（home 那一行維持 Yuzora 的）、`notes-media.ts`、`scripts/sandbox`、`main.rs`、`keys.rs`（Yuzora 的兩個測試改用上游新的 `parse(text, cx)`）、`svg_renderer.rs`（`ParsedSvg::tree()` 與上游的 `SvgTextFont`；`image_href_resolver` 照舊什麼都不載入）、`render_tests.rs`、`changes`／`files`／`worktree` 三個 mod（`untrusted()` 閘門保留）。
+  - `frame/settings/main.js`：上游改成卡片式的分組（`group`）。Yuzora 的 Updates 群組、隱私頁與更新失敗的那一列（`yuzora.js`）改成同樣的卡片。
+  - `window.rs`：上游的初始 layout（`load_initial_layout`，新安裝仍開 `yuzora`）、重連提示、layout 選項（`chrome_mut`）、`frame_pane` 的新簽名都接上 Yuzora 的 dock、`frame_line`（等待中的 pane 用 `blocked` 邊框）與 `yuzora(L9)` 的重連檢查。
+  - `app.update`／新的 `app.restart`：失敗時仍說 `apply_failure()` 的話，重新啟動失敗的訊息用 Yuzora 的名字；`update.rs` 的 `relaunch_exe` 走 Yuzora 的 `exe_in`。`app.restart` 和結束、更新一樣先問未儲存的文件（`unsaved.rs`）。
+  - `setup.rs`：WSL 的安裝指令進 `herdr_compat::setup_words`；上游新的兩句帶 Herdr 的訊息改成 Yuzora。`files.rs`：`paths::plain` 套在上游 WSL 換算後的本機路徑上。`mods.rs`：`app_dir` 與 `install_policy` 維持 Yuzora 的，`with_modules` 仍在 `mod_policy`。
+- **gpui-kit 的 shell 搬進 `app/crates/herdr-shell`**（crate `herdr-shell`，Rust 名稱 `herdr_shell`）：`yuzora-core`、`yuzora-files`、`yuzora-db` 改依賴 `../herdr-shell`，程式與測試裡的 `gpui_shell::` 全部改名。它是 workspace member，但不在 `default-members`：上游只在 Linux 跑它的測試，Yuzora 的 `cargo test` 不跑。`app-ci.yml` 在 macOS 逐一列出測試檔時跳過 `crates/herdr-shell/tests`，否則 `--test component_registry` 在 default members 裡找不到而失敗。
+- **gpui 0.3.8 → 0.3.14**，Yuzora crate 跟著改：`Modifiers::secondary(cx)`（`yuzora-db` 的表格）、`paint_layer` 不再收範圍、`IntoElement` 由 `Element` 自動得到（`yuzora-git` 的 `line_view.rs`）、`ScrollWheelEvent` 改名 `ScrollEvent`。測試看畫面的地方：圓角的 quad 現在分成中間與四邊幾份來畫，每份的 bounds 都是整個 quad，同一個 layer 的 quad 共用一個 order、依清單的順序畫；diff 的捲軸、模式列、資源用量與 chip 的測試改成把同一個 quad 的幾份算成一個，先後看清單裡的位置。
+- **上游的 `main` layout 整個換成 sheet-* mods**（`sheet-side`、`sheet-tabs`、`sheet-pane`），沒有狀態列。
+  - `yuzora` layout 的左側維持 v0.1.14 到 v0.1.19 的那一份（`workspace-chrome`、`spaces`、`agents`；這些 mod 還在，但上游的 layout 都不用了）。`shell.rs` 的測試原本比對上游的 `main.json`，改成比對留下來的那一份（`src/yuzora/shell_fixtures/herdr-main-0.1.19-sidebar.json`）。要不要改用 sheet-side 另案決定。
+  - 效能 chip：`main` 沒有狀態列，所以 Herdr 的 `main` layout 不再有 chip。`perf_chip.rs` 的測試與 [perf.md](perf.md)「放置」照改。
+  - L2c：`sheet-side/spaces.js` 自己跑 `symbolic-ref` 與 `rev-list … HEAD...@{upstream}`，和 `spaces` 一樣改用 `yuzora:shell` 的 `gitStatus`。`yuzora-trust-mods.test.ts` 原本只看每個 mod 的 `main.js`，沒看到它；現在看 mod 裡的每個 `.js`。見 [git.md](git.md)。
+- **What's New 的版本標題**：上游改成 `Herdr <版本>`，視窗只列 Yuzora 的條目，改成 `Yuzora <版本>`（`whatsnew/release-notes.js`，`yuzora(L1)`）。
+- **上游新的 API lock**（`app/api/`、`tests/api_lock.rs`、`scripts/api-lock.test.ts`）：`api/herdr.d.ts` 照 Yuzora 的 `defaults/herdr.d.ts` 重產（等於 `just api-update`），多了 Yuzora 的 `props`／`started` 與三段說明；`api/released/` 沒動。`api-lock.test.ts` 需要 `app/package.json` 的 typescript，`app-ci.yml` 在 `bun test scripts` 前加一步 `bun install --frozen-lockfile`。
+- **測試跟著調整**：
+  - 上游的 `layout_option_changes`：Settings 沒指定頁面時會開 Yuzora 的頁，改成開 `{"section": "look"}`。
+  - 上游的 `settings_machines_shows_wsl_distros_on_windows` 自己組 policy，補上 `with_modules`。
+  - `yuzora_dock_tests.rs` 的守門測試：`clone_layout` 改從傳進來的 home 讀檔，用 `layout_path` 讀的地方從 5 處變 4 處；它只是複製檔案，不放 dock。
+  - `tests/commands.rs` 的兩個 Windows 測試只設了 `HERDR_APP_HOME`，補上 `YUZORA_APP_HOME`（`sync-check` 第 5 項會擋）。開發用腳本 `default-layout-upgrade.ts` 與 `notes-clips/space-marks.sh` 也補上。
+- **預設鍵沒變**：`keys.json`、`keys.macos.json` 這兩版都沒改，不用新的快照。
+- **對外端點**：新的 herdr.dev 網址只有 WSL 裡安裝 herdr-core 的 `releases.herdr.dev/core/install.sh`，屬於保留上游官方通道的 core 安裝。其餘是授權條款、crate 來源與測試用的網址。
+- **品牌**：上游新加、畫面看得到的 Herdr 字樣都改了（What's New 標題、setup 與重連的訊息、重新啟動失敗）。沒改的：指令清單裡 `app.restart` 的說明、WSL 存檔衝突的訊息（和 Yuzora 一直沒改的 `mod_files.rs` 同一句）、`defaults/AGENTS.md` 的 layout 說明。
+- **沒有跟進的上游改動**（要不要做另案決定）：`ci.yml` 在 Linux 多跑 `herdr-shell` 的測試與 `scripts/test-base`（vendored gpui-base），`app-ci.yml` 沒有跟；`yuzora` layout 沒有上游 `main` 的新外觀與 Look 裡的 layout 選項（Pane gaps、Sidebar button、Space marks、Helpers 只對 `main` 有效）。
+
 ### C2. 同步流程與 `app/scripts/yuzora/sync-check`
 
 ```bash

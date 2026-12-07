@@ -46,7 +46,7 @@ bun run test             # bun test：tests/site-*.test.js 與 tests/changelog.t
 
 先讀 `docs/beta2/architecture.md`（ADR）與 `docs/beta2/lanes.md`。重點：
 
-- **三層**：herdr 殼（上游 `app/src`、上游 mods）→ Yuzora Rust 原生層（`app/crates/yuzora-*`，各提供 gpui-shell `HostModule`：async 函式與原生元件）→ Yuzora JS mods（`app/defaults/mods/yuzora-*`，組合側欄模式與 tool pane）。
+- **三層**：herdr 殼（上游 `app/src`、上游 mods）→ Yuzora Rust 原生層（`app/crates/yuzora-*`，各提供 herdr-shell `HostModule`：async 函式與原生元件）→ Yuzora JS mods（`app/defaults/mods/yuzora-*`，組合側欄模式與 tool pane）。
 - **整合點**：`app/src/yuzora/mod.rs` 掛上 `yuzora:core` 與 7 個 lane 模組（shell、git、db、ssh、files、settings、perf）；`app/Cargo.toml` 已依賴全部 crate。lane 只在自己 crate 的 `host_module()` 加函式，`DECLARATIONS` 要同步加 `export function …`（不一致會在 `validate` 失敗）。
 - **herdr 模型**：herdr-core（`hc`）執行終端機與 machines，app 只畫畫面；space 屬於一台機器，tab 屬於一個 space，pane 可以是終端機或 mod pane（`pane.split {mod, props}`）。layout 節點 `row`／`column`／`stack`／`block`，`layout.select {stack, child}` 切換。mod API 在 `app/defaults/herdr.d.ts`，Yuzora 的在 app home 的 `yuzora.d.ts`。
 - **外連**：遙測、feedback 送 herdr.dev、update notes 媒體都關閉（`app/src/yuzora/mod.rs` 的常數與 `nothing_goes_to_herdr_dev` 測試）；app 自我更新改走本 repo 的 GitHub Releases（`app/src/yuzora/release/`，manifest 必須以 release 金鑰簽章，只有安裝好的 release build 會檢查）；herdr-core 的安裝與更新保留上游官方通道。app home `~/.config/yuzora`（`YUZORA_APP_HOME`；不讀 `HERDR_APP_HOME`），core layout 文件名 `yuzora`。

@@ -127,8 +127,10 @@ jobs:
           only=()
           if [ "$RUNNER_OS" != Linux ]; then
             only=(--lib --bins)
+            # crates/herdr-shell (herdr-app 0.1.20) is not a default member: its tests run on Linux only upstream.
             for t in tests/*.rs crates/*/tests/*.rs; do
               name=$(basename "$t" .rs)
+              case $t in crates/herdr-shell/*) continue ;; esac
               [ "$name" = shot_pixels ] || only+=(--test "$name")
             done
           fi
@@ -165,6 +167,10 @@ jobs:
         run: |
           bun test scripts/docs.test.ts
           bun scripts/docs.ts check
+      # api-lock.test.ts (herdr-app 0.1.20) imports typescript, app/package.json's one dependency.
+      - name: Script dependencies
+        if: matrix.platform == 'linux-x86_64'
+        run: bun install --frozen-lockfile
       # Includes yuzora-trust-mods.test.ts, the guard of the L2c trust gate in the
       # upstream git mods (an auto-merged upstream edit can break it silently).
       - name: Yuzora script tests
