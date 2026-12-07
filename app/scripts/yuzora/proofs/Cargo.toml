@@ -1,0 +1,20 @@
+# yuzora: Kani proofs over the pure parts of the yuzora-* crates. Kani can't build
+# those crates themselves: yuzora-core pulls in gpui, and gpui's backtrace
+# dependency doesn't compile under Kani's toolchain. So each module here takes
+# the one source file it proves in with #[path] and needs nothing else.
+# app/scripts/yuzora/formal kani runs them, as .github/workflows/formal.yml does.
+[package]
+name = "yuzora-proofs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Its own workspace, like ../verify-manifest: app/'s workspace doesn't build it.
+[workspace]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
