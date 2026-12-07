@@ -1,16 +1,20 @@
-//! What quick open (the Files sidebar's name search, `findFiles`) costs, with
-//! no window: the listing it makes when it has none from the last 15 s, and
-//! the match of a query against that listing, as the host function runs them.
+//! What the Files sidebar's searches cost, with no window. Quick open
+//! (`findFiles`): the listing it makes when it has none from the last 15 s,
+//! and the match of a query against that listing, as the host function runs
+//! them. Contents (`grep` on a machine without ripgrep): the built-in search.
 //!
 //! ```sh
 //! cargo run --release -p yuzora-files --example find_cost -- \
-//!   --root /path/to/folder [-n 10] [--queries a,main,mod.rs] [--only list|match]
+//!   --root /path/to/folder [-n 10] [--queries a,main,mod.rs] [--grep main,TODO] \
+//!   [--only list|match|grep]
 //! ```
 //!
 //! A sample is one whole operation: `list` walks the folder (`list_files`,
 //! as a search after 15 s does); `match` scores every listed path for one
 //! query and keeps the best 200 with their indices (`fuzzy_top`), then turns
-//! them into the JSON the host hands the mod. Each line prints the median and
+//! them into the JSON the host hands the mod; `grep` searches the files'
+//! lines for a fixed string, smart case, at most 500 hits (`grep_local`, as
+//! the sidebar asks). Each line prints the median and
 //! the range in milliseconds, the number of samples, and a digest of the
 //! answer, so two builds can be checked to give the same one. To compare
 //! builds, run their binaries one after the other, several times over.
@@ -22,6 +26,8 @@ use yuzora_files::search;
 
 /// What the sidebar asks for (`limit: 200` in `yuzora-sidebar-files`).
 const LIMIT: usize = 200;
+/// What the sidebar asks for (`limit: 500`).
+const GREP_LIMIT: usize = 500;
 /// `LISTING_LIMIT` in `lib.rs`.
 const LISTING_LIMIT: usize = 200_000;
 
@@ -42,6 +48,7 @@ fn main() {
     ]
     .map(str::to_owned)
     .to_vec();
+    let mut greps: Vec<String> = ["fn main", "zzz-not-there"].map(str::to_owned).to_vec();
     let mut only = None;
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -50,12 +57,36 @@ fn main() {
             "--root" => root = value(),
             "-n" => runs = value().parse().expect("-n takes a number"),
             "--queries" => queries = value().split(',').map(str::to_owned).collect(),
+            "--grep" => greps = value().split(',').map(str::to_owned).collect(),
             "--only" => only = Some(value()),
             other => panic!("unknown flag {other}"),
         }
     }
     assert!(!root.is_empty(), "--root is required");
     let ms = |at: Instant| at.elapsed().as_secs_f64() * 1000.;
+    if only.as_deref() == Some("grep") {
+        for query in &greps {
+            let mut times = Vec::new();
+            let mut answer = String::new();
+            for _ in 0..runs {
+                let at = Instant::now();
+                let found = search::grep_local(&root, query, false, false, false, GREP_LIMIT)
+                    .expect("a search");
+                times.push(ms(at));
+                answer = format!(
+                    "{} {} {} {}",
+                    serde_json::json!(found.hits),
+                    found.truncated,
+                    found.files,
+                    found.skipped
+                );
+            }
+            let mut h = std::hash::DefaultHasher::new();
+            answer.hash(&mut h);
+            report(&format!("grep {query:?}"), times, h.finish());
+        }
+        return;
+    }
 
     let mut times = Vec::new();
     let mut list = None;

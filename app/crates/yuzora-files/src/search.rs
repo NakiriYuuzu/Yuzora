@@ -539,7 +539,8 @@ pub fn fuzzy_filter(query: &str, paths: &[String], limit: usize) -> Vec<FuzzyMat
 /// Paths each thread of [`scored`] takes at least: below twice this the
 /// calling thread scores them all (a thread costs tens of microseconds).
 const PER_THREAD: usize = 4096;
-/// The most threads [`scored`] starts.
+/// The most threads a search starts, for the match ([`scored`]) or the walk
+/// ([`walk_parallel`]).
 const MAX_THREADS: usize = 8;
 
 /// A path `pattern` matches: its score, length in chars and index.
@@ -997,69 +998,223 @@ pub fn grep_local(
         .filter_entry(|e| e.file_name() != ".git")
         .build();
     let deadline = std::time::Instant::now() + GREP_TIMEOUT;
-    for entry in walk {
-        let Ok(entry) = entry else {
-            result.skipped = true;
+    // yuzora(perf): the walk stays in order on this thread; the files are
+    // read and searched on others, and what they find is taken in the walk's
+    // order, as if this thread had searched each file in turn.
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_THREADS);
+    // Entries handed out ahead of the next one taken: as many as threads at
+    // first, more as files are taken, so a search the first files end reads
+    // few more; past the limit, never more than this.
+    let window = threads * 8;
+    let stop = AtomicBool::new(false);
+    let (work, todo) = async_channel::unbounded::<(usize, std::path::PathBuf)>();
+    let (done, found) = std::sync::mpsc::channel::<(usize, Searched)>();
+    std::thread::scope(|s| {
+        let mut threads_to_start = Some((todo, done));
+        let mut order = InOrder::default();
+        // Waits for the next answer; `false` when the time is up.
+        let wait = |order: &mut InOrder| {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            found
+                .recv_timeout(left)
+                .map(|(seq, searched)| order.ready.insert(seq, searched))
+                .is_ok()
+        };
+        let mut over = false;
+        for entry in walk {
+            let Ok(entry) = entry else {
+                over = order.put(Searched::Unreadable, &mut result, limit);
+                if over {
+                    break;
+                }
+                continue;
+            };
+            if std::time::Instant::now() >= deadline {
+                over = order.put(Searched::TimedOut, &mut result, limit);
+                break;
+            }
+            if !entry.file_type().is_some_and(|t| t.is_file())
+                || entry.metadata().map_or(true, |m| m.len() > GREP_FILE_MAX)
+            {
+                continue;
+            }
+            // The first files on this thread: a search they end starts no thread.
+            if order.issued < INLINE_FILES {
+                let searched = search_file(entry.path(), base, &matcher, limit);
+                over = order.put(searched, &mut result, limit);
+                if over {
+                    break;
+                }
+                continue;
+            }
+            if let Some((todo, done)) = threads_to_start.take() {
+                for _ in 0..threads {
+                    let (todo, done, stop, matcher) = (todo.clone(), done.clone(), &stop, &matcher);
+                    s.spawn(move || {
+                        while let Ok((seq, path)) = todo.recv_blocking() {
+                            if stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let searched = search_file(&path, base, matcher, limit);
+                            if done.send((seq, searched)).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+            while !over && order.issued - order.next >= order.next.clamp(threads, window) {
+                over = !wait(&mut order) || order.take(&mut result, limit);
+            }
+            if over || work.try_send((order.issued, entry.into_path())).is_err() {
+                break;
+            }
+            order.issued += 1;
+            while let Ok((seq, searched)) = found.try_recv() {
+                order.ready.insert(seq, searched);
+            }
+            over = order.take(&mut result, limit);
+            if over {
+                break;
+            }
+        }
+        drop(work);
+        while !over && order.next < order.issued {
+            over = !wait(&mut order) || order.take(&mut result, limit);
+        }
+        if order.next < order.issued && !result.truncated {
+            // Out of time waiting for a file.
+            result.truncated = true;
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    Ok(result)
+}
+
+/// Files [`grep_local`] searches on the calling thread before it starts others.
+const INLINE_FILES: usize = 16;
+
+/// What the threads of [`grep_local`] found, put back in the walk's order.
+#[derive(Default)]
+struct InOrder {
+    ready: std::collections::BTreeMap<usize, Searched>,
+    /// Entries numbered so far.
+    issued: usize,
+    /// The first one not yet taken.
+    next: usize,
+}
+
+impl InOrder {
+    /// Takes into `result` what is ready, in order; `true` once the search is over.
+    fn take(&mut self, result: &mut GrepResult, limit: usize) -> bool {
+        while let Some(searched) = self.ready.remove(&self.next) {
+            self.next += 1;
+            if result.take(searched, limit) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Numbers an entry known without a thread, and takes what is ready.
+    fn put(&mut self, searched: Searched, result: &mut GrepResult, limit: usize) -> bool {
+        self.ready.insert(self.issued, searched);
+        self.issued += 1;
+        self.take(result, limit)
+    }
+}
+
+/// What one walked entry gave [`grep_local`], searched on a thread of its own.
+enum Searched {
+    /// It could not be walked to or read.
+    Unreadable,
+    /// The search ran out of time before it.
+    TimedOut,
+    /// Nothing to show: grown too large since, binary, or no line matches.
+    Nothing,
+    /// A line matches, but the path isn't UTF-8 (it can't be opened by name).
+    Unnamed,
+    /// Its first hits, at most one more than the search's limit.
+    Hits(Vec<GrepHit>),
+}
+
+/// One file's lines, searched with `matcher` as [`grep_local`] does.
+fn search_file(path: &Path, base: &Path, matcher: &regex::Regex, limit: usize) -> Searched {
+    // It may have grown since: never more than the limit is read.
+    let bytes = match read_at_most(path, GREP_FILE_MAX) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Searched::Nothing,
+        Err(_) => return Searched::Unreadable,
+    };
+    if bytes[..bytes.len().min(8 << 10)].contains(&0) {
+        return Searched::Nothing;
+    }
+    // Not UTF-8 throughout: searched as shown, each bad byte a U+FFFD
+    // (as rg's lines are).
+    let text = String::from_utf8_lossy(&bytes);
+    let Ok(rel) = path.strip_prefix(base) else {
+        return Searched::Nothing;
+    };
+    let name = utf8_path(rel);
+    let mut hits = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim_end_matches('\r');
+        // A pattern that matches only an empty spot (`^`, `\b`) still
+        // makes a hit, as with ripgrep; there is just nothing to mark.
+        let matches = matcher.find_iter(line).map(|m| (m.start(), m.end()));
+        let Some((column, ranges)) = marks(|b| char_offset(line, b), matches) else {
             continue;
         };
-        if std::time::Instant::now() >= deadline {
-            result.truncated = true;
+        let Some(name) = &name else {
+            return Searched::Unnamed;
+        };
+        hits.push(GrepHit {
+            path: name.clone(),
+            line: number as u64 + 1,
+            column,
+            text: line.chars().take(TEXT_CHARS).collect(),
+            ranges,
+        });
+        if hits.len() > limit {
             break;
         }
-        if !entry.file_type().is_some_and(|t| t.is_file())
-            || entry.metadata().map_or(true, |m| m.len() > GREP_FILE_MAX)
-        {
-            continue;
-        }
-        // It may have grown since: never more than the limit is read.
-        let bytes = match read_at_most(entry.path(), GREP_FILE_MAX) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => continue,
-            Err(_) => {
-                result.skipped = true;
-                continue;
-            }
-        };
-        if bytes[..bytes.len().min(8 << 10)].contains(&0) {
-            continue;
-        }
-        // Not UTF-8 throughout: searched as shown, each bad byte a U+FFFD
-        // (as rg's lines are).
-        let text = String::from_utf8_lossy(&bytes);
-        let Ok(rel) = entry.path().strip_prefix(base) else {
-            continue;
-        };
-        let path = utf8_path(rel);
-        let mut found = false;
-        for (number, line) in text.lines().enumerate() {
-            let line = line.trim_end_matches('\r');
-            // A pattern that matches only an empty spot (`^`, `\b`) still
-            // makes a hit, as with ripgrep; there is just nothing to mark.
-            let matches = matcher.find_iter(line).map(|m| (m.start(), m.end()));
-            let Some((column, ranges)) = marks(|b| char_offset(line, b), matches) else {
-                continue;
-            };
-            let Some(path) = &path else {
-                result.skipped = true;
-                break;
-            };
-            if result.hits.len() >= limit {
-                result.truncated = true;
-                result.files += usize::from(found);
-                return Ok(result);
-            }
-            found = true;
-            result.hits.push(GrepHit {
-                path: path.clone(),
-                line: number as u64 + 1,
-                column,
-                text: line.chars().take(TEXT_CHARS).collect(),
-                ranges,
-            });
-        }
-        result.files += usize::from(found);
     }
-    Ok(result)
+    if hits.is_empty() {
+        Searched::Nothing
+    } else {
+        Searched::Hits(hits)
+    }
+}
+
+impl GrepResult {
+    /// Takes the next entry of the walk into the result; `true` when the
+    /// search is over (the limit is reached and there is more, or the time is up).
+    fn take(&mut self, searched: Searched, limit: usize) -> bool {
+        match searched {
+            Searched::Unreadable | Searched::Unnamed => self.skipped = true,
+            Searched::Nothing => {}
+            Searched::TimedOut => {
+                self.truncated = true;
+                return true;
+            }
+            Searched::Hits(hits) => {
+                let mut found = false;
+                for hit in hits {
+                    if self.hits.len() >= limit {
+                        self.truncated = true;
+                        self.files += usize::from(found);
+                        return true;
+                    }
+                    found = true;
+                    self.hits.push(hit);
+                }
+                self.files += usize::from(found);
+            }
+        }
+        false
+    }
 }
 
 /// Reads `rg --json` output: one hit per matching line, at most `limit`. A
@@ -1424,6 +1579,180 @@ mod tests {
             let cut = list_local(&root.to_string_lossy(), hidden, all - 1).unwrap();
             assert_eq!(cut, walk_in_order(root, hidden, all - 1));
             assert!(cut.truncated && cut.files[..] == ordered.files[..all - 1]);
+        }
+    }
+
+    /// The built-in search as it was, one file after another on one thread.
+    fn grep_in_turn(
+        root: &str,
+        query: &str,
+        regex: bool,
+        case_sensitive: bool,
+        hidden: bool,
+        limit: usize,
+    ) -> Result<GrepResult, String> {
+        let mut result = GrepResult {
+            hits: Vec::new(),
+            truncated: false,
+            files: 0,
+            skipped: false,
+        };
+        if query.is_empty() {
+            return Ok(result);
+        }
+        let pattern = if regex {
+            query.to_owned()
+        } else {
+            regex::escape(query)
+        };
+        let insensitive = !case_sensitive && !query.chars().any(char::is_uppercase);
+        let matcher = regex::RegexBuilder::new(&pattern)
+            .case_insensitive(insensitive)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let base = Path::new(root);
+        if !base.is_dir() {
+            return Err(format!("cannot read {root}: not a folder"));
+        }
+        let walk = ignore::WalkBuilder::new(base)
+            .hidden(!hidden)
+            .require_git(false)
+            .follow_links(false)
+            .sort_by_file_path(|a, b| a.cmp(b))
+            .filter_entry(|e| e.file_name() != ".git")
+            .build();
+        let deadline = std::time::Instant::now() + GREP_TIMEOUT;
+        for entry in walk {
+            let Ok(entry) = entry else {
+                result.skipped = true;
+                continue;
+            };
+            if std::time::Instant::now() >= deadline {
+                result.truncated = true;
+                break;
+            }
+            if !entry.file_type().is_some_and(|t| t.is_file())
+                || entry.metadata().map_or(true, |m| m.len() > GREP_FILE_MAX)
+            {
+                continue;
+            }
+            // It may have grown since: never more than the limit is read.
+            let bytes = match read_at_most(entry.path(), GREP_FILE_MAX) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => continue,
+                Err(_) => {
+                    result.skipped = true;
+                    continue;
+                }
+            };
+            if bytes[..bytes.len().min(8 << 10)].contains(&0) {
+                continue;
+            }
+            // Not UTF-8 throughout: searched as shown, each bad byte a U+FFFD
+            // (as rg's lines are).
+            let text = String::from_utf8_lossy(&bytes);
+            let Ok(rel) = entry.path().strip_prefix(base) else {
+                continue;
+            };
+            let path = utf8_path(rel);
+            let mut found = false;
+            for (number, line) in text.lines().enumerate() {
+                let line = line.trim_end_matches('\r');
+                // A pattern that matches only an empty spot (`^`, `\b`) still
+                // makes a hit, as with ripgrep; there is just nothing to mark.
+                let matches = matcher.find_iter(line).map(|m| (m.start(), m.end()));
+                let Some((column, ranges)) = marks(|b| char_offset(line, b), matches) else {
+                    continue;
+                };
+                let Some(path) = &path else {
+                    result.skipped = true;
+                    break;
+                };
+                if result.hits.len() >= limit {
+                    result.truncated = true;
+                    result.files += usize::from(found);
+                    return Ok(result);
+                }
+                found = true;
+                result.hits.push(GrepHit {
+                    path: path.clone(),
+                    line: number as u64 + 1,
+                    column,
+                    text: line.chars().take(TEXT_CHARS).collect(),
+                    ranges,
+                });
+            }
+            result.files += usize::from(found);
+        }
+        Ok(result)
+    }
+
+    #[test]
+    fn the_built_in_search_answers_as_one_thread_did() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        // Enough files that most are searched on other threads, hits spread
+        // unevenly, and some files that count without a hit.
+        for k in 0..120 {
+            let dir = root.join(format!("d{}", k % 7));
+            std::fs::create_dir_all(&dir).unwrap();
+            let body: String = (0..k % 13)
+                .map(|n| match (k + n) % 5 {
+                    0 => format!("needle {n} Needle\r\n"),
+                    1 => format!("no match here {n}\n"),
+                    2 => "\u{4f60}\u{597d} needle\u{e9}\n".to_owned(),
+                    3 => format!("{}needle\n", "x".repeat(400)),
+                    _ => "\n".to_owned(),
+                })
+                .collect();
+            std::fs::write(dir.join(format!("f{k:03}.txt")), body).unwrap();
+        }
+        std::fs::write(root.join("d3/binary.bin"), b"needle\0needle").unwrap();
+        std::fs::write(root.join("d4/latin1.txt"), b"needle \xff\xfe\n").unwrap();
+        std::fs::write(root.join("d5/big.txt"), "needle\n".repeat(300_000)).unwrap();
+        let shut = root.join("d2/shut.txt");
+        std::fs::write(&shut, "needle\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+            std::fs::create_dir_all(root.join("d6/locked")).unwrap();
+            std::fs::write(root.join("d6/locked/needle.txt"), "needle\n").unwrap();
+            std::fs::set_permissions(
+                root.join("d6/locked"),
+                std::fs::Permissions::from_mode(0o000),
+            )
+            .unwrap();
+        }
+        let root_str = root.to_string_lossy().into_owned();
+        let mut checked = 0;
+        for (query, regex, case) in [
+            ("needle", false, false),
+            ("Needle", false, false),
+            ("needle", false, true),
+            (r"\d+ needle", true, false),
+            ("^", true, false),
+            ("not anywhere", false, false),
+        ] {
+            for limit in [1, 2, 7, 16, 17, 40, 100, 500] {
+                let ours = grep_local(&root_str, query, regex, case, false, limit).unwrap();
+                let theirs = grep_in_turn(&root_str, query, regex, case, false, limit).unwrap();
+                assert_eq!(
+                    ours, theirs,
+                    "{query:?} regex {regex} case {case} limit {limit}"
+                );
+                checked += ours.hits.len();
+            }
+        }
+        assert!(checked > 1000, "{checked} hits compared");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(
+                root.join("d6/locked"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
         }
     }
 
