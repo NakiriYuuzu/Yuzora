@@ -2,6 +2,25 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.5] - 2026-12-08
+
+### New
+- **An ACP view for agent panes.** A pane running Claude Code, Codex, Gemini or OpenCode in a Space on this computer has an ACP button in its header, next to split, zoom and close. It switches the pane to the agent's ACP (Agent Client Protocol) session, drawn by Yuzora: replies and thoughts as they stream in, each tool call with its diff, the plan, and permission requests with their options. Write in the box below and press Enter to send. The button in the header switches back to the TUI, which kept running, and the ACP session stays for the next switch. Closing the ACP pane ends its session. The view starts the agent's ACP adapter in the pane's folder through your login shell: `npx -y @agentclientprotocol/claude-agent-acp` for Claude Code, `npx -y @zed-industries/codex-acp` for Codex, `gemini --acp` and `opencode acp`.
+- **Files: quick open and search are faster.** Quick open matches, lists the folder and searches file contents on several threads. In a folder of 60,000 files on an M-series Mac, matching a typed name took 1.6 to 2.6 ms instead of 17 to 36 ms, listing took 180 ms instead of 640 ms, and a content search without ripgrep took 2.3 s instead of 8.7 s. The results and their order are the same as before.
+- **Up to date with Herdr 0.1.20.** Herdr's own layout (`main`, under Settings › Mods & Templates › Layouts) has Herdr's new look: tab, header and program are one surface whose color follows the program. It has no status bar, so it shows no performance chip. Pane gaps, Sidebar button, Space marks and Helpers in Settings › Look apply to that layout only. Yuzora's layout is unchanged. Kitty images honor their placement offsets and stacking. Hebrew and Arabic read in the right order when you set `terminal_rtl` to `true` in `settings.json`. On Windows, terminals can run in WSL: pick a distro under Settings › Machines and restart Yuzora. The new `app.restart` command restarts Yuzora and asks about unsaved files first, as quitting does. If your settings file can't be saved, Setup still uses the herdr-core you picked. What's new titles say Yuzora. For layout and mod authors: layouts can declare their own options in Settings › Look, round corners and pane frames, and embed a bare Files or Changes. Mods can read terminal rows, select exact ranges, send keys and see when an agent's state changed. Herdr 0.1.19 and 0.1.20 add no default keys, so an edited `keys.json` needs nothing new.
+
+### Fixed
+- Settings › Mods & Templates offers Reset for a shipped mod you edited. Before, the row only said that the next start would put it back.
+- Settings › Mods & Templates on Windows: installing a bundle with a layout named like `nul.old` (a device name, a dot, anything) no longer hangs. The layout's first dot becomes a dash.
+- A new Space on another machine in a folder named `-` opens that folder. Before, it opened the folder you were in before.
+- Git: in a folder you haven't trusted, a `protocol.allow` line without a value in the repository's config allows no transport, as git reads it. Before, Yuzora skipped the line and allowed file, git, http, https and ssh.
+- Database: a saved password for a PostgreSQL connection through a socket folder (a host starting with `/`) goes only to that exact folder. Before, `/s` and `/S` counted as the same host.
+- SSH: Yuzora won't trust a host key for a name that `known_hosts` reads as a pattern (with `*`, `?` or `,`, or starting with `!` or `|`). Before, trusting a host named `*` trusted that key for every host.
+- A name that looks like a placeholder shows as itself in messages. Before, rebasing onto a branch named `{name}` said "Rebase 'main' onto 'main'".
+- Settings › Mods & Templates lists every template on another machine, whatever its text holds. Before, a template holding the byte 0x1e cut the list there, and on Debian or Ubuntu a template that couldn't be read made the whole list show as cut short. A hidden template (`.name.md`) is listed there as it is here, as one hc doesn't run.
+- The workspace sidebar: folding one worktree row no longer folds another.
+- Git: a changed file whose name starts with a line break keeps that name in a commit's file list.
+
 ## [0.1.4] - 2026-11-26
 
 ### New

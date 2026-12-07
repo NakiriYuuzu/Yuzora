@@ -1,6 +1,25 @@
 # Yuzora 更新說明
 
 <!-- yuzora(L7): CHANGELOG.md 裡 Yuzora 每一筆的繁體中文版，版本、### New／### Fixed 標題與項目數都要一樣（App 依標題判斷 Fixed）。這裡沒有的版本，App 會改顯示 CHANGELOG.md 的英文。 -->
+## [0.1.5] - 2026-12-08
+
+### New
+- **agent pane 的 ACP 畫面。** 在這台電腦上的 Space 裡執行 Claude Code、Codex、Gemini 或 OpenCode 的 pane，標頭的分割、放大、關閉旁邊多了一個 ACP 按鈕。按下去，pane 會切換成這個 agent 的 ACP（Agent Client Protocol）session，由 Yuzora 來畫：串流進來的回覆與思考、每一次工具呼叫與它的 diff、計畫，以及附帶選項的權限詢問。在下方的輸入框打字，按 Enter 送出。標頭的按鈕可以切回 TUI，TUI 一直在執行；ACP session 會留著，下次切換時接著用。關閉 ACP pane 會結束它的 session。這個畫面透過你的登入 shell，在 pane 的資料夾啟動 agent 的 ACP adapter：Claude Code 是 `npx -y @agentclientprotocol/claude-agent-acp`，Codex 是 `npx -y @zed-industries/codex-acp`，另外兩個是 `gemini --acp` 與 `opencode acp`。
+- **Files：快速開啟與搜尋變快了。** 快速開啟的比對、資料夾列表與檔案內容搜尋改用多個執行緒。在一台 M 系列 Mac 上、有 60,000 個檔案的資料夾裡，比對輸入的名稱從 17 到 36 ms 降到 1.6 到 2.6 ms，列出資料夾從 640 ms 降到 180 ms，沒有 ripgrep 時的內容搜尋從 8.7 秒降到 2.3 秒。結果與排列順序都和以前相同。
+- **跟上 Herdr 0.1.20。** Herdr 自己的 layout（`main`，在 Settings › Mods & Templates › Layouts）換成 Herdr 的新外觀：tab、標頭與程式是同一個平面，顏色跟著執行中的程式。它沒有狀態列，所以不會顯示效能 chip。Settings › Look 裡的 Pane gaps、Sidebar button、Space marks 與 Helpers 只對那個 layout 有效。Yuzora 的 layout 沒有改變。Kitty 圖片會照它的位置偏移與堆疊順序顯示。在 `settings.json` 把 `terminal_rtl` 設成 `true`，希伯來文與阿拉伯文就會以正確的順序顯示。在 Windows 上，終端機可以在 WSL 裡執行：在 Settings › Machines 選一個 distro，再重新啟動 Yuzora。新的 `app.restart` 指令會重新啟動 Yuzora，並和結束時一樣先詢問未儲存的檔案。設定檔存不進去時，Setup 仍然會使用你選的 herdr-core。What's new 的標題改成 Yuzora。給 layout 與 mod 作者：layout 可以在 Settings › Look 宣告自己的選項、使用圓角與 pane 外框，也可以嵌入單純的 Files 或 Changes。mod 可以讀取終端機的列、選取精確的範圍、送出按鍵，也能知道 agent 的狀態何時改變。Herdr 0.1.19 與 0.1.20 沒有新增預設按鍵，改過 `keys.json` 的人不用補任何東西。
+
+### Fixed
+- Settings › Mods & Templates 會為你改過的內建 mod 提供 Reset。以前那一列只會說下次啟動時會還原。
+- Windows 上的 Settings › Mods & Templates：安裝含有 `nul.old` 這類名稱（裝置名稱、句點、任意文字）layout 的套件，不會再卡住。layout 名稱的第一個句點會改成連字號。
+- 在其他機器上，以名為 `-` 的資料夾新增 Space，會開啟那個資料夾。以前會開啟你前一個所在的資料夾。
+- Git：在你還沒信任的資料夾，repo 設定裡沒有值的 `protocol.allow` 不允許任何傳輸方式，和 git 的讀法一樣。以前 Yuzora 會略過這一行，允許 file、git、http、https 與 ssh。
+- 資料庫：透過 socket 資料夾（以 `/` 開頭的 host）連線的 PostgreSQL，已存的密碼只會送到完全相同的資料夾。以前 `/s` 與 `/S` 會被當成同一個 host。
+- SSH：`known_hosts` 會當成樣式來讀的名稱（含有 `*`、`?` 或 `,`，或以 `!`、`|` 開頭），Yuzora 不會替它信任主機金鑰。以前信任名為 `*` 的主機，等於替所有主機信任了那把金鑰。
+- 看起來像佔位符的名稱，在訊息裡會照原樣顯示。以前 rebase 到名為 `{name}` 的 branch 時，訊息會變成「Rebase 'main' onto 'main'」。
+- Settings › Mods & Templates 會列出其他機器上的所有模板，不論內容裡有什麼。以前含有 0x1e 位元組的模板會讓清單在那裡中斷；在 Debian 或 Ubuntu 上，有一個讀不到的模板就會讓整份清單顯示成被截斷。隱藏的模板（`.name.md`）在那裡和在本機一樣會列出來，標示成 hc 不會執行的模板。
+- 工作區側欄：摺疊一個 worktree 列不會再連帶摺疊另一列。
+- Git：名稱以換行開頭的變更檔案，在 commit 的檔案清單裡會保留原本的名稱。
+
 ## [0.1.4] - 2026-11-26
 
 ### New

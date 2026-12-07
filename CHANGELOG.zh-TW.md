@@ -2,6 +2,60 @@
 
 <samp><a href="CHANGELOG.md">English</a> · 繁體中文</samp>
 
+## [0.1.5] - 2026-12-08
+
+agent 的 pane 可以切換成 ACP 畫面：同一個 agent 的 session 改由 Yuzora 來畫，包含它的回覆、工具呼叫與 diff、計畫、權限詢問，以及一個輸入框。Settings 可以 Reset 你改過的內建 mod。在大型資料夾裡，Files 的快速開啟與搜尋變快了。Yuzora 跟上了 Herdr 0.1.20。
+
+> **升級前請先看。** macOS、Linux 與 Windows 上的 0.1.0 到 0.1.4 會自己更新到 0.1.5，macOS 與 Linux 上的 beta.2 到 beta.4 也會。Windows 上的 beta 無法自己更新，Tauri 版（v0.0.19、0.1.0-beta.1）也不會提供 0.1.5，這兩種情況都請手動下載安裝程式。詳見下方〈安裝說明〉。
+
+### 新增
+
+- **agent pane 的 ACP 畫面。** 在這台電腦上的 Space 裡執行 Claude Code、Codex、Gemini 或 OpenCode 的 pane，標頭的分割、放大、關閉旁邊多了一個 ACP 按鈕。按下去，pane 會切換成這個 agent 的 ACP（Agent Client Protocol）session，由 Yuzora 來畫：串流進來的回覆與思考、每一次工具呼叫與它的 diff、計畫，以及附帶選項的權限詢問。在下方的輸入框打字，按 Enter 送出。標頭的按鈕可以切回 TUI，TUI 一直在執行；ACP session 會留著，下次切換時接著用。關閉 ACP pane 會結束它的 session。這個畫面透過你的登入 shell，在 pane 的資料夾啟動 agent 的 ACP adapter：Claude Code 是 `npx -y @agentclientprotocol/claude-agent-acp`，Codex 是 `npx -y @zed-industries/codex-acp`，另外兩個是 `gemini --acp` 與 `opencode acp`。
+
+### 變更
+
+- **Files：快速開啟與搜尋變快了。** 快速開啟的比對、資料夾列表與檔案內容搜尋改用多個執行緒。在一台 M 系列 Mac 上、有 60,000 個檔案的資料夾裡，比對輸入的名稱從 17 到 36 ms 降到 1.6 到 2.6 ms，列出資料夾從 640 ms 降到 180 ms，沒有 ripgrep 時的內容搜尋從 8.7 秒降到 2.3 秒。結果與排列順序都和以前相同。
+- **跟上 Herdr 0.1.20。** Herdr 自己的 layout（`main`，在 Settings › Mods & Templates › Layouts）換成 Herdr 的新外觀：tab、標頭與程式是同一個平面，顏色跟著執行中的程式。它沒有狀態列，所以不會顯示效能 chip。Settings › Look 裡的 Pane gaps、Sidebar button、Space marks 與 Helpers 只對那個 layout 有效。Yuzora 的 layout 沒有改變。Kitty 圖片會照它的位置偏移與堆疊順序顯示。在 `settings.json` 把 `terminal_rtl` 設成 `true`，希伯來文與阿拉伯文就會以正確的順序顯示。在 Windows 上，終端機可以在 WSL 裡執行：在 Settings › Machines 選一個 distro，再重新啟動 Yuzora。新的 `app.restart` 指令會重新啟動 Yuzora，並和結束時一樣先詢問未儲存的檔案。設定檔存不進去時，Setup 仍然會使用你選的 herdr-core。What's new 的標題改成 Yuzora。給 layout 與 mod 作者：layout 可以在 Settings › Look 宣告自己的選項、使用圓角與 pane 外框，也可以嵌入單純的 Files 或 Changes。mod 可以讀取終端機的列、選取精確的範圍、送出按鍵，也能知道 agent 的狀態何時改變。Herdr 0.1.19 與 0.1.20 沒有新增預設按鍵，改過 `keys.json` 的人不用補任何東西。
+
+### 修正
+
+- Settings › Mods & Templates 會為你改過的內建 mod 提供 Reset。以前那一列只會說下次啟動時會還原。
+- Windows 上的 Settings › Mods & Templates：安裝含有 `nul.old` 這類名稱（裝置名稱、句點、任意文字）layout 的套件，不會再卡住。layout 名稱的第一個句點會改成連字號。
+- 在其他機器上，以名為 `-` 的資料夾新增 Space，會開啟那個資料夾。以前會開啟你前一個所在的資料夾。
+- Git：在你還沒信任的資料夾，repo 設定裡沒有值的 `protocol.allow` 不允許任何傳輸方式，和 git 的讀法一樣。以前 Yuzora 會略過這一行，允許 file、git、http、https 與 ssh。
+- 資料庫：透過 socket 資料夾（以 `/` 開頭的 host）連線的 PostgreSQL，已存的密碼只會送到完全相同的資料夾。以前 `/s` 與 `/S` 會被當成同一個 host。
+- SSH：`known_hosts` 會當成樣式來讀的名稱（含有 `*`、`?` 或 `,`，或以 `!`、`|` 開頭），Yuzora 不會替它信任主機金鑰。以前信任名為 `*` 的主機，等於替所有主機信任了那把金鑰。
+- 看起來像佔位符的名稱，在訊息裡會照原樣顯示。以前 rebase 到名為 `{name}` 的 branch 時，訊息會變成「Rebase 'main' onto 'main'」。
+- Settings › Mods & Templates 會列出其他機器上的所有模板，不論內容裡有什麼。以前含有 0x1e 位元組的模板會讓清單在那裡中斷；在 Debian 或 Ubuntu 上，有一個讀不到的模板就會讓整份清單顯示成被截斷。隱藏的模板（`.name.md`）在那裡和在本機一樣會列出來，標示成 hc 不會執行的模板。
+- 工作區側欄：摺疊一個 worktree 列不會再連帶摺疊另一列。
+- Git：名稱以換行開頭的變更檔案，在 commit 的檔案清單裡會保留原本的名稱。
+- 更新：列出名為 `.` 或 `..` 檔案的 manifest 會被拒絕。App 只讀有簽章的 manifest，所以這是第二道防線。
+
+### 已知限制
+
+- ACP 畫面：它是同一個資料夾裡、這個 agent 的第二個 session。它看不到 TUI 裡的對話，TUI 也看不到它的。
+- ACP 畫面：只在這台電腦上的 Space 裡有。其他機器上的 Space 裡的 pane 沒有 ACP 按鈕。
+- ACP 畫面：只用一個會講 ACP 的替身 agent 測試過。沒有人用真的帳號透過它執行 Claude Code、Codex、Gemini 或 OpenCode，也沒有人在 Windows 上試過。
+- ACP 畫面：第一次切換到 Claude Code 或 Codex 時，會用 `npx` 下載它們的 adapter，所以需要 Node.js 與網路。Gemini 與 OpenCode 需要有 ACP 模式的版本。
+- ACP 畫面：卡在啟動中或工作中的 session 還沒有 Restart 按鈕。只有 agent 結束之後才會出現 Restart。
+- ACP 畫面：Yuzora 重新啟動後，還沒顯示過的 ACP tab 不會載入它的畫面。這時關閉它，agent 的終端機會繼續執行。關閉之前請先切到那個 tab 一次。
+- ACP 畫面：pane 顯示 ACP 畫面時，側欄的 Agents 清單不會列出這個 agent。把 pane 切回 TUI 後就會再出現。
+- 更新：安裝這次更新之前，0.1.3 與更早的版本會把 Herdr 0.1.5 的說明（拖曳 pane、偷看終端機）當成這次更新的說明。Herdr 有自己的版號。0.1.4 顯示的是 Yuzora 的說明。
+- WSL：沒有人試過在 WSL distro 裡執行終端機時，搭配 Yuzora 的 Files、Git、資料庫或 SSH 模式。
+- 0.1.4 的已知限制仍然適用。
+
+### 安裝說明
+
+- 0.1.0 到 0.1.4 會自己更新到 0.1.5，macOS 與 Linux 上的 beta.2 到 beta.4 也會。Yuzora 啟動 10 秒後檢查一次，之後每小時一次，下次重新啟動 Yuzora 時套用。0.1.3 與 0.1.4 在結束或重新啟動之前會詢問未儲存的變更。更早的版本不會，請先存好檔案，再結束或重新啟動它們。
+- **Windows 上的 0.1.0 到 0.1.4：** 如果你是在 beta 上覆蓋安裝，之後還沒重新開機過，這次更新可能會先失敗一次：beta 版啟動的背景程式（herdr-core）還握著 Yuzora 的安裝資料夾。Settings › Updates 會說明這個原因。請重新開機，或在 Yuzora 以外的終端機執行 `hc server stop`（它會結束所有終端機與裡面執行的 agent，和重新開機的損失一樣），再重新啟動 Yuzora。
+- **Windows 上還在用 beta（0.1.0-beta.2 到 beta.4）的人：** beta 版在 Windows 上無法自動更新。它可能會顯示 `Herdr 0.1.5 is ready`，但按 Restart 不會安裝。請先完全關閉 Yuzora，再從這個 release 下載 `Yuzora-windows-x64-setup.exe`，直接執行覆蓋安裝（beta 還開著時，安裝程式可能無法取代它的檔案）。裝完請重新開機一次，原因同上一條。
+- Tauri 版（v0.0.19、0.1.0-beta.1）不會提供 0.1.5，請自行下載安裝。這是另一個 App，Tauri 版的設定與資料不會搬過來：資料庫連線、SSH 主機與設定要重新設定。Tauri 版的檔案原封不動，重新安裝 Tauri 版就能回去用。新 App 沒有 Browser、Companion 與 AgentZone，編輯器也沒有 LSP。Windows 的安裝程式會詢問是否移除舊版的全機安裝。Tauri 版的原始碼在 0.1.2 之後已從本 repo 移除，留在 git 歷史裡（tag `v0.1.2`）。
+- macOS App 僅支援 Apple Silicon，請下載 `Yuzora-macos-aarch64.dmg`。App 只有 ad-hoc 簽章，沒有 Apple Developer ID 簽章或公證，所以第一次開啟會被 Gatekeeper 擋下。到「系統設定 › 隱私權與安全性」按「強制打開」，或在終端機執行 `xattr -dr com.apple.quarantine /Applications/Yuzora.app`。只對從本 repo Releases 下載的 DMG 這樣做。更新之後，macOS 可能會再詢問一次麥克風、相機或資料夾的存取權限。
+- Windows 的 `Yuzora-windows-x64-setup.exe` 是免系統管理員權限的個人安裝程式。Authenticode 尚未啟用，SmartScreen 可能出現警告，請點「其他資訊 › 仍要執行」。
+- Linux（實驗性）提供 `yuzora-0.1.5-linux-x86_64.tar.gz` 與 `yuzora-0.1.5-linux-aarch64.tar.gz`，解開其中一個後執行 `yuzora/install`。
+- 這個版本在實體 Mac 上驗收過。Windows 與 Linux 只有 CI runner 上的自動化檢查（Windows 是安裝、更新兩次與解除安裝，Linux 是執行 `install`），沒有人在實體的 Windows 或 Linux 機器上試過。
+- 需要 herdr-core 0.1.11 以上。沒有安裝時，第一次開啟的畫面會提供安裝。在其他機器上存檔需要兩邊的 herdr-core 都是 0.1.19 以上。
+
 ## [0.1.4] - 2026-11-26
 
 Files 側欄可以讀取 Windows 機器上的遠端 Space，即使那台機器沒有 `sh`。你可以替 pane 取名，Yuzora 的 pane 標頭會顯示這個名稱。編輯器與 Git 的 diff 多了 29 種語言的語法顏色，包含 C# 與 ASP.NET 的檔案。Yuzora 跟上了 Herdr 0.1.18。
