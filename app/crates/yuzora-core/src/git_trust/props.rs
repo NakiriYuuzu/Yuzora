@@ -36,7 +36,10 @@ proptest! {
         for key in ["remote.o.url", "remote.o.pushurl", "submodule.s.url", "branch.main.remote", "branch.main.pushremote", "remote.pushdefault"] {
             prop_assert_eq!(names_program(key, &url), helper, "{} = {:?}", key, url);
         }
-        prop_assert_eq!(names_program("remotes.all", &format!("origin {url}")), helper, "a group's member {:?}", url);
+        // A group's value is split at whitespace: only a URL without any stays one member.
+        if !url.contains(char::is_whitespace) {
+            prop_assert_eq!(names_program("remotes.all", &format!("origin {url}")), helper, "a group's member {:?}", url);
+        }
     }
 
     // 7a67f763: an insteadOf whose replacement some URL's rest can make into a helper URL counts. Whatever a URL
