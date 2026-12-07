@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -84,12 +85,39 @@ fn list_local(root: &str, hidden: bool, limit: usize) -> Result<FileList, String
     if !base.is_dir() {
         return Err(format!("cannot read {root}: not a folder"));
     }
-    let walk = ignore::WalkBuilder::new(base)
-        .hidden(!hidden)
+    // yuzora(perf): the folders are read on several threads and the list put
+    // in the walk's order after. A folder with more than `limit` files is
+    // walked again in order: where the list is cut, and what is skipped
+    // before the cut, depend on that order.
+    match walk_parallel(base, hidden, limit) {
+        Some(list) => Ok(list),
+        None => Ok(walk_in_order(base, hidden, limit)),
+    }
+}
+
+/// The walk [`list_local`] makes, in any order.
+fn walker(base: &Path, hidden: bool) -> ignore::WalkBuilder {
+    let mut walk = ignore::WalkBuilder::new(base);
+    walk.hidden(!hidden)
         .require_git(false)
         .follow_links(false)
+        .filter_entry(|e| e.file_name() != ".git");
+    walk
+}
+
+/// Whether a walked entry is a file: a symlink to a file counts; a link to a
+/// folder is not followed.
+fn is_file(entry: &ignore::DirEntry) -> bool {
+    entry.file_type().is_some_and(|t| {
+        t.is_file() || (t.is_symlink() && entry.path().metadata().is_ok_and(|m| m.is_file()))
+    })
+}
+
+/// The files under `base` in the walk's order (each folder's entries by
+/// name, a folder's files right after its name), the first `limit`.
+fn walk_in_order(base: &Path, hidden: bool, limit: usize) -> FileList {
+    let walk = walker(base, hidden)
         .sort_by_file_path(|a, b| a.cmp(b))
-        .filter_entry(|e| e.file_name() != ".git")
         .build();
     let mut files = Vec::new();
     let mut skipped = false;
@@ -98,10 +126,7 @@ fn list_local(root: &str, hidden: bool, limit: usize) -> Result<FileList, String
             skipped = true;
             continue;
         };
-        // A symlink to a file counts; a link to a folder is not followed.
-        let file = entry.file_type().is_some_and(|t| {
-            t.is_file() || (t.is_symlink() && entry.path().metadata().is_ok_and(|m| m.is_file()))
-        });
+        let file = is_file(&entry);
         let Ok(rel) = entry.path().strip_prefix(base) else {
             continue;
         };
@@ -109,12 +134,12 @@ fn list_local(root: &str, hidden: bool, limit: usize) -> Result<FileList, String
             continue;
         }
         if files.len() >= limit {
-            return Ok(FileList {
+            return FileList {
                 files,
                 truncated: true,
                 skipped,
                 unfiltered: false,
-            });
+            };
         }
         let Some(name) = utf8_path(rel) else {
             skipped = true;
@@ -122,11 +147,90 @@ fn list_local(root: &str, hidden: bool, limit: usize) -> Result<FileList, String
         };
         files.push(name);
     }
-    Ok(FileList {
+    FileList {
         files,
         skipped,
         ..FileList::default()
+    }
+}
+
+/// [`walk_in_order`] on several threads; `None` when there are more than
+/// `limit` files (named in UTF-8 or not). With no more, the ordered walk cuts
+/// nothing and sees every entry this one sees, so the two lists are the same.
+fn walk_parallel(base: &Path, hidden: bool, limit: usize) -> Option<FileList> {
+    /// One thread's files, handed over when the walk drops it.
+    struct Found<'a> {
+        files: Vec<String>,
+        into: &'a Mutex<Vec<String>>,
+    }
+    impl Drop for Found<'_> {
+        fn drop(&mut self) {
+            let mut all = self.into.lock().unwrap_or_else(|e| e.into_inner());
+            all.append(&mut self.files);
+        }
+    }
+    let seen = AtomicUsize::new(0);
+    let skipped = AtomicBool::new(false);
+    let all = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_THREADS);
+    walker(base, hidden)
+        .threads(threads)
+        .build_parallel()
+        .run(|| {
+            let (seen, skipped) = (&seen, &skipped);
+            let mut found = Found {
+                files: Vec::new(),
+                into: &all,
+            };
+            Box::new(move |entry| {
+                let Ok(entry) = entry else {
+                    skipped.store(true, Ordering::Relaxed);
+                    return ignore::WalkState::Continue;
+                };
+                let Ok(rel) = entry.path().strip_prefix(base) else {
+                    return ignore::WalkState::Continue;
+                };
+                if rel.as_os_str().is_empty() || !is_file(&entry) {
+                    return ignore::WalkState::Continue;
+                }
+                if seen.fetch_add(1, Ordering::Relaxed) >= limit {
+                    return ignore::WalkState::Quit;
+                }
+                match utf8_path(rel) {
+                    Some(name) => found.files.push(name),
+                    None => skipped.store(true, Ordering::Relaxed),
+                }
+                ignore::WalkState::Continue
+            })
+        });
+    if seen.into_inner() > limit {
+        return None;
+    }
+    let mut files = all.into_inner().unwrap_or_else(|e| e.into_inner());
+    files.sort_unstable_by(|a, b| walk_order(a, b));
+    Some(FileList {
+        files,
+        skipped: skipped.into_inner(),
+        ..FileList::default()
     })
+}
+
+/// The order [`walk_in_order`] lists two files in: their `/`-separated
+/// parts compared one by one, as the walk sorts a folder's entries by name and
+/// lists what's in a folder before its next entry. Bytewise, with `/` below
+/// every byte a name can have: where one path's part ends and the other's
+/// goes on, the shorter part comes first.
+fn walk_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    match a.iter().zip(b).position(|(x, y)| x != y) {
+        Some(at) => {
+            let key = |c: u8| if c == b'/' { 0 } else { c };
+            key(a[at]).cmp(&key(b[at]))
+        }
+        None => a.len().cmp(&b.len()),
+    }
 }
 
 fn list_sh(root: &str, on: Option<&str>, hidden: bool, limit: usize) -> Result<FileList, String> {
@@ -1238,6 +1342,88 @@ mod tests {
                     "{query:?}, limit {limit}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn walk_order_compares_paths_part_by_part() {
+        use std::cmp::Ordering::*;
+        // `-` is below `/` as a byte, but the folder `a` comes before `a-c`.
+        assert_eq!(walk_order("a/b", "a-c"), Less);
+        assert_eq!(walk_order("a-c", "a/b"), Greater);
+        assert_eq!(walk_order("a/b", "a b"), Less);
+        assert_eq!(walk_order("ab/c", "a/c"), Greater);
+        assert_eq!(walk_order("a/b", "a/b"), Equal);
+        assert_eq!(walk_order("a/b", "a/bc"), Less);
+        assert_eq!(walk_order("B", "a"), Less);
+        let mut paths = [
+            "a-c", "a/b", "a.b", "a b", "a/a/z", "a0", "\u{e9}", "A", "_/x",
+        ];
+        paths.sort_by(|a, b| walk_order(a, b));
+        let parts = |p: &str| p.split('/').map(str::to_owned).collect::<Vec<_>>();
+        assert!(
+            paths.windows(2).all(|w| parts(w[0]) < parts(w[1])),
+            "{paths:?}"
+        );
+    }
+
+    #[test]
+    fn the_parallel_walk_lists_as_the_ordered_one() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        // A folder's files come before its next sibling's, whatever the bytes
+        // after the shared part (`a/…` before `a-c`, `a/b/c` before `a/b-c`).
+        let names = [
+            "a/b/c",
+            "a/b-c",
+            "a/b.c",
+            "a/b c/d",
+            "a-c",
+            "a.b",
+            "a b",
+            "ab/c",
+            "B",
+            "_",
+            "\u{e9}.rs",
+            "z",
+            "deep/1/2/3/4/5/6/f",
+            ".hidden/f",
+            ".env",
+            "target/out.o",
+            "keep/target.rs",
+        ];
+        for name in names {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, name).unwrap();
+        }
+        for k in 0..300 {
+            std::fs::write(root.join(format!("deep/1/n{k:03}")), "x").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), "target/\n*.log\n").unwrap();
+        std::fs::write(root.join("deep/1/x.log"), "x").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("z"), root.join("link-to-file")).unwrap();
+            std::os::unix::fs::symlink(root.join("deep"), root.join("link-to-folder")).unwrap();
+            std::os::unix::fs::symlink(root.join("gone"), root.join("dangling")).unwrap();
+        }
+        for hidden in [false, true] {
+            let ordered = walk_in_order(root, hidden, usize::MAX);
+            assert!(!ordered.truncated && !ordered.skipped);
+            assert!(ordered.files.len() > 300, "{:?}", ordered.files);
+            assert_eq!(
+                walk_parallel(root, hidden, usize::MAX).as_ref(),
+                Some(&ordered)
+            );
+            let all = ordered.files.len();
+            // As many files as the limit: nothing to cut, the same list.
+            assert_eq!(walk_parallel(root, hidden, all).as_ref(), Some(&ordered));
+            // One more than the limit: the ordered walk cuts it.
+            assert_eq!(walk_parallel(root, hidden, all - 1), None);
+            let cut = list_local(&root.to_string_lossy(), hidden, all - 1).unwrap();
+            assert_eq!(cut, walk_in_order(root, hidden, all - 1));
+            assert!(cut.truncated && cut.files[..] == ordered.files[..all - 1]);
         }
     }
 
