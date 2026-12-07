@@ -152,6 +152,13 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_shipped_mod_can_be_reset() {
+        init_once();
+        assert!(yuzora_settings::mods::can_reset("yuzora-modebar"), "Settings › Mods offers Reset only for mods the app ships");
+        assert!(!yuzora_settings::mods::can_reset("not-shipped"));
+    }
+
+    #[test]
     fn no_downloaded_core_installer_runs_by_itself() {
         assert!(CORE_BUNDLE_SCRIPT_OFF);
         let src = include_str!("../core_bin.rs");
