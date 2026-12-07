@@ -807,4 +807,48 @@ mod tests {
         let svg = image_at(&format!("data:image/svg+xml;base64,{base64}"));
         assert_eq!(first_pixel(svg), NOTHING);
     }
+
+
+    /// `svg_with`, with the xlink namespace declared.
+    fn with_xlink(inner: &str) -> String {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="4" height="4">{inner}</svg>"#)
+    }
+
+    #[test]
+    fn no_way_of_naming_an_image_loads_one() {
+        // Bound: 6 ways an SVG names an image (<image> by href and xlink:href,
+        // <feImage> by both, an <image> in a <pattern>, <use>) × 5 targets (a
+        // red PNG by path and file: URL, a PNG data URI, an SVG data URI, a
+        // red SVG file's element). The same forms naming an element inside
+        // the SVG draw it: the control.
+        let dir = tempfile::tempdir().unwrap();
+        let png = base64::engine::general_purpose::STANDARD.decode(RED_PNG).unwrap();
+        let red = dir.path().join("red.png");
+        std::fs::write(&red, &png).unwrap();
+        let red_rect = svg_with(r#"<rect id="r" width="4" height="4" fill="red"/>"#);
+        let red_svg = dir.path().join("red.svg");
+        std::fs::write(&red_svg, &red_rect).unwrap();
+        let red = red.to_string_lossy().into_owned();
+        let forms = |h: &str| -> Vec<String> {
+            vec![
+                svg_with(&format!(r#"<image href="{h}" width="4" height="4"/>"#)),
+                with_xlink(&format!(r#"<image xlink:href="{h}" width="4" height="4"/>"#)),
+                svg_with(&format!(r##"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="4" height="4"><feImage href="{h}" x="0" y="0" width="4" height="4"/></filter><rect width="4" height="4" fill="#00f" filter="url(#f)"/>"##)),
+                with_xlink(&format!(r##"<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="4" height="4"><feImage xlink:href="{h}" x="0" y="0" width="4" height="4"/></filter><rect width="4" height="4" fill="#00f" filter="url(#f)"/>"##)),
+                svg_with(&format!(r#"<pattern id="p" patternUnits="userSpaceOnUse" width="4" height="4"><image href="{h}" width="4" height="4"/></pattern><rect width="4" height="4" fill="url(#p)"/>"#)),
+                with_xlink(&format!(r#"<use xlink:href="{h}"/>"#)),
+            ]
+        };
+        let defs = r#"<defs><rect id="r" width="4" height="4" fill="red"/></defs>"#;
+        for control in [svg_with(&format!(r##"{defs}<use href="#r"/>"##)), with_xlink(&format!(r##"{defs}<use xlink:href="#r"/>"##))] {
+            assert_eq!(first_pixel(control.clone()), RED, "{control}");
+        }
+        let svg_uri = format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(&red_rect));
+        let targets = [red.clone(), format!("file://{red}"), format!("data:image/png;base64,{RED_PNG}"), svg_uri, format!("{}#r", red_svg.to_string_lossy())];
+        for target in &targets {
+            for svg in forms(target) {
+                assert_ne!(first_pixel(svg.clone()), RED, "{svg}");
+            }
+        }
+    }
 }
