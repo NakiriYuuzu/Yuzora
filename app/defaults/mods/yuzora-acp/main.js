@@ -52,7 +52,7 @@ export default class AcpPane extends View {
     this.animate(cx);
     cx.spawn(async (cx) => {
       try {
-        await open(this.terminal, this.agent, this.cwd);
+        this.root = await open(this.terminal, this.agent, this.cwd);
       } catch (e) {
         this.failed = said(e);
         cx.notify();
@@ -220,7 +220,7 @@ export default class AcpPane extends View {
     return v_flex().w_full().rounded(8).border(1).border_color(th.border).overflow_hidden()
       .child(h_flex().h(26).px(8).gap(6).items_center().bg(th.surface).text_size(11.5).text_color(th.muted)
         .child(svg(icon("file")).size(12).flex_none())
-        .child(div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_ellipsis_start().font_family(MONO).child(rel(p.path, this.cwd))))
+        .child(div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_ellipsis_start().font_family(MONO).child(rel(p.path, this.root ?? this.cwd))))
       .child(v_flex().w_full().py(4).font_family(MONO).text_size(11.5)
         .children(diffLines(p.old, p.new).slice(0, DIFF_LINES).map((l) => this.diffLine(th, tk, l))));
   }

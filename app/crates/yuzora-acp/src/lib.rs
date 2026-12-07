@@ -44,8 +44,9 @@ export interface PermissionAsk { tool: string; title: string; options: Permissio
 export interface Transcript { rev: number; phase: Phase; entries: Entry[]; permission: PermissionAsk | null }
 /** How agent (Herdr's program key: "claude", "codex", "gemini", "opencode") starts as an ACP server, or null. */
 export function launcher(agent: string | null): { label: string; argv: string[] } | null;
-/** Starts terminal's ACP session of agent in cwd (local folders), or reattaches to the one running; one that ended starts again. */
-export function open(terminal: string, agent: string, cwd: string): Promise<null>;
+/** Starts terminal's ACP session of agent in cwd (local folders), or reattaches to the one running; one that ended starts again.
+ *  Resolves with the folder it runs in, symlinks resolved: the agent reports paths from there. */
+export function open(terminal: string, agent: string, cwd: string): Promise<string>;
 /** terminal's transcript once its rev is past since (at once when the session has ended or closed). Throws [no_session]. */
 export function transcript(terminal: string, since: number): Promise<Transcript>;
 /** Sends the person's message: a turn starts. Throws [busy], [starting], [ended], [no_session]. */
@@ -86,13 +87,15 @@ pub fn host_module() -> HostModule {
             std::thread::Builder::new()
                 .name("yuzora-acp-open".into())
                 .spawn(move || {
-                    session::open(&terminal, &argv, &cwd);
-                    let _ = tx.send_blocking(());
+                    // An agent reports real paths (/private/tmp, not /tmp), so it starts in the real folder.
+                    let root = std::fs::canonicalize(&cwd).ok().and_then(|p| p.into_os_string().into_string().ok()).unwrap_or(cwd);
+                    session::open(&terminal, &argv, &root);
+                    let _ = tx.send_blocking(root);
                 })
                 .map_err(error)?;
             Ok(async move {
-                rx.recv().await.map_err(|_| error("[lost] the session start was lost"))?;
-                Ok(HostValue::Null)
+                let root = rx.recv().await.map_err(|_| error("[lost] the session start was lost"))?;
+                Ok(HostValue::Str(root))
             })
         })
         .async_function("transcript", |a| {
