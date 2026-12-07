@@ -1466,6 +1466,7 @@ fn elsewhere(view: Entity<DocView>, owner: String, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
+#[cfg(test)] #[path = "docs_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;

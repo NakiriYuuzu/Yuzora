@@ -107,6 +107,10 @@ pub fn clear(connection: &str) {
 }
 
 #[cfg(test)]
+#[path = "history_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

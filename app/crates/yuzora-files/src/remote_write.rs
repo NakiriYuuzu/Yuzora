@@ -569,6 +569,7 @@ rm -f "$in" "$out" "$err"
     }
 }
 
+#[cfg(test)] #[path = "remote_write_proptests.rs"] mod proptests;
 #[cfg(all(test, unix))]
 mod tests {
     use std::fs;

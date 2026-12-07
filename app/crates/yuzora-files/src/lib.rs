@@ -643,6 +643,7 @@ pub fn host_module() -> HostModule {
         .component("ImageView", image::image_component)
 }
 
+#[cfg(test)] #[path = "lib_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tree_state_tests;
 
