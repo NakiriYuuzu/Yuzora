@@ -164,11 +164,6 @@ impl Graph {
         self.index.get(hash).copied()
     }
 
-    /// Every row's hash, in order (for joining a refresh onto this graph).
-    pub fn hashes(&self) -> impl Iterator<Item = &[u8]> {
-        self.hashes.chunks(self.hash_len.max(1))
-    }
-
     fn is_simple(&self, r: u32) -> bool {
         self.simple[r as usize / 64] >> (r % 64) & 1 == 1
     }

@@ -159,6 +159,9 @@ fn parse_script(out: &ExecOutput) -> Option<Option<Summary>> {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};

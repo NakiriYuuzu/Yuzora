@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -84,12 +85,39 @@ fn list_local(root: &str, hidden: bool, limit: usize) -> Result<FileList, String
     if !base.is_dir() {
         return Err(format!("cannot read {root}: not a folder"));
     }
-    let walk = ignore::WalkBuilder::new(base)
-        .hidden(!hidden)
+    // yuzora(perf): the folders are read on several threads and the list put
+    // in the walk's order after. A folder with more than `limit` files is
+    // walked again in order: where the list is cut, and what is skipped
+    // before the cut, depend on that order.
+    match walk_parallel(base, hidden, limit) {
+        Some(list) => Ok(list),
+        None => Ok(walk_in_order(base, hidden, limit)),
+    }
+}
+
+/// The walk [`list_local`] makes, in any order.
+fn walker(base: &Path, hidden: bool) -> ignore::WalkBuilder {
+    let mut walk = ignore::WalkBuilder::new(base);
+    walk.hidden(!hidden)
         .require_git(false)
         .follow_links(false)
+        .filter_entry(|e| e.file_name() != ".git");
+    walk
+}
+
+/// Whether a walked entry is a file: a symlink to a file counts; a link to a
+/// folder is not followed.
+fn is_file(entry: &ignore::DirEntry) -> bool {
+    entry.file_type().is_some_and(|t| {
+        t.is_file() || (t.is_symlink() && entry.path().metadata().is_ok_and(|m| m.is_file()))
+    })
+}
+
+/// The files under `base` in the walk's order (each folder's entries by
+/// name, a folder's files right after its name), the first `limit`.
+fn walk_in_order(base: &Path, hidden: bool, limit: usize) -> FileList {
+    let walk = walker(base, hidden)
         .sort_by_file_path(|a, b| a.cmp(b))
-        .filter_entry(|e| e.file_name() != ".git")
         .build();
     let mut files = Vec::new();
     let mut skipped = false;
@@ -98,10 +126,7 @@ fn list_local(root: &str, hidden: bool, limit: usize) -> Result<FileList, String
             skipped = true;
             continue;
         };
-        // A symlink to a file counts; a link to a folder is not followed.
-        let file = entry.file_type().is_some_and(|t| {
-            t.is_file() || (t.is_symlink() && entry.path().metadata().is_ok_and(|m| m.is_file()))
-        });
+        let file = is_file(&entry);
         let Ok(rel) = entry.path().strip_prefix(base) else {
             continue;
         };
@@ -109,12 +134,12 @@ fn list_local(root: &str, hidden: bool, limit: usize) -> Result<FileList, String
             continue;
         }
         if files.len() >= limit {
-            return Ok(FileList {
+            return FileList {
                 files,
                 truncated: true,
                 skipped,
                 unfiltered: false,
-            });
+            };
         }
         let Some(name) = utf8_path(rel) else {
             skipped = true;
@@ -122,11 +147,90 @@ fn list_local(root: &str, hidden: bool, limit: usize) -> Result<FileList, String
         };
         files.push(name);
     }
-    Ok(FileList {
+    FileList {
         files,
         skipped,
         ..FileList::default()
+    }
+}
+
+/// [`walk_in_order`] on several threads; `None` when there are more than
+/// `limit` files (named in UTF-8 or not). With no more, the ordered walk cuts
+/// nothing and sees every entry this one sees, so the two lists are the same.
+fn walk_parallel(base: &Path, hidden: bool, limit: usize) -> Option<FileList> {
+    /// One thread's files, handed over when the walk drops it.
+    struct Found<'a> {
+        files: Vec<String>,
+        into: &'a Mutex<Vec<String>>,
+    }
+    impl Drop for Found<'_> {
+        fn drop(&mut self) {
+            let mut all = self.into.lock().unwrap_or_else(|e| e.into_inner());
+            all.append(&mut self.files);
+        }
+    }
+    let seen = AtomicUsize::new(0);
+    let skipped = AtomicBool::new(false);
+    let all = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_THREADS);
+    walker(base, hidden)
+        .threads(threads)
+        .build_parallel()
+        .run(|| {
+            let (seen, skipped) = (&seen, &skipped);
+            let mut found = Found {
+                files: Vec::new(),
+                into: &all,
+            };
+            Box::new(move |entry| {
+                let Ok(entry) = entry else {
+                    skipped.store(true, Ordering::Relaxed);
+                    return ignore::WalkState::Continue;
+                };
+                let Ok(rel) = entry.path().strip_prefix(base) else {
+                    return ignore::WalkState::Continue;
+                };
+                if rel.as_os_str().is_empty() || !is_file(&entry) {
+                    return ignore::WalkState::Continue;
+                }
+                if seen.fetch_add(1, Ordering::Relaxed) >= limit {
+                    return ignore::WalkState::Quit;
+                }
+                match utf8_path(rel) {
+                    Some(name) => found.files.push(name),
+                    None => skipped.store(true, Ordering::Relaxed),
+                }
+                ignore::WalkState::Continue
+            })
+        });
+    if seen.into_inner() > limit {
+        return None;
+    }
+    let mut files = all.into_inner().unwrap_or_else(|e| e.into_inner());
+    files.sort_unstable_by(|a, b| walk_order(a, b));
+    Some(FileList {
+        files,
+        skipped: skipped.into_inner(),
+        ..FileList::default()
     })
+}
+
+/// The order [`walk_in_order`] lists two files in: their `/`-separated
+/// parts compared one by one, as the walk sorts a folder's entries by name and
+/// lists what's in a folder before its next entry. Bytewise, with `/` below
+/// every byte a name can have: where one path's part ends and the other's
+/// goes on, the shorter part comes first.
+fn walk_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    match a.iter().zip(b).position(|(x, y)| x != y) {
+        Some(at) => {
+            let key = |c: u8| if c == b'/' { 0 } else { c };
+            key(a[at]).cmp(&key(b[at]))
+        }
+        None => a.len().cmp(&b.len()),
+    }
 }
 
 fn list_sh(root: &str, on: Option<&str>, hidden: bool, limit: usize) -> Result<FileList, String> {
@@ -415,24 +519,14 @@ pub fn fuzzy_filter(query: &str, paths: &[String], limit: usize) -> Vec<FuzzyMat
             })
             .collect();
     }
-    let mut hits: Vec<(i64, usize)> = paths
-        .iter()
-        .enumerate()
-        .filter_map(|(at, p)| fuzzy_match(query, p).map(|(score, _)| (score, at)))
-        .collect();
-    let order = |a: &(i64, usize), b: &(i64, usize)| {
-        let (pa, pb) = (&paths[a.1], &paths[b.1]);
-        b.0.cmp(&a.0)
-            .then_with(|| pa.chars().count().cmp(&pb.chars().count()))
-            .then_with(|| pa.cmp(pb))
-    };
-    if hits.len() > limit {
-        hits.select_nth_unstable_by(limit - 1, order);
-        hits.truncate(limit);
-    }
-    hits.sort_by(order);
+    // yuzora(perf): every path is scored with the query read once, no
+    // allocation and no way back (only the winners are matched again, for
+    // their indices), on several threads for a long list; a hit keeps its
+    // length, so the ordering counts no chars.
+    let mut hits = scored(&Pattern::new(query), paths, limit);
+    hits.sort_by(|a, b| order(paths, a, b));
     hits.into_iter()
-        .map(|(score, at)| FuzzyMatch {
+        .map(|(score, _, at)| FuzzyMatch {
             path: paths[at].clone(),
             score,
             indices: fuzzy_match(query, &paths[at])
@@ -440,6 +534,265 @@ pub fn fuzzy_filter(query: &str, paths: &[String], limit: usize) -> Vec<FuzzyMat
                 .unwrap_or_default(),
         })
         .collect()
+}
+
+/// Paths each thread of [`scored`] takes at least: below twice this the
+/// calling thread scores them all (a thread costs tens of microseconds).
+const PER_THREAD: usize = 4096;
+/// The most threads a search starts, for the match ([`scored`]) or the walk
+/// ([`walk_parallel`]).
+const MAX_THREADS: usize = 8;
+
+/// A path `pattern` matches: its score, length in chars and index.
+type Hit = (i64, usize, usize);
+
+/// [`fuzzy_filter`]'s order: the higher score, then the shorter path, then the smaller.
+fn order(paths: &[String], a: &Hit, b: &Hit) -> std::cmp::Ordering {
+    b.0.cmp(&a.0)
+        .then_with(|| a.1.cmp(&b.1))
+        .then_with(|| paths[a.2].cmp(&paths[b.2]))
+}
+
+/// The best `limit` (`> 0`) paths `pattern` matches, in no order. Each
+/// thread keeps the best `limit` of its part: the best of all are among them.
+fn scored(pattern: &Pattern, paths: &[String], limit: usize) -> Vec<Hit> {
+    let scan = |part: &[String], from: usize| -> Vec<Hit> {
+        let mut scratch = Scratch::default();
+        let mut hits: Vec<Hit> = part
+            .iter()
+            .enumerate()
+            .filter_map(|(at, p)| {
+                let score = pattern.score(p, &mut scratch)?;
+                let len = if p.is_ascii() {
+                    p.len()
+                } else {
+                    p.chars().count()
+                };
+                Some((score, len, from + at))
+            })
+            .collect();
+        if hits.len() > limit {
+            hits.select_nth_unstable_by(limit - 1, |a, b| order(paths, a, b));
+            hits.truncate(limit);
+        }
+        hits
+    };
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = (paths.len() / PER_THREAD).clamp(1, cores.clamp(1, MAX_THREADS));
+    if threads == 1 {
+        return scan(paths, 0);
+    }
+    let chunk = paths.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        let rest: Vec<_> = paths
+            .chunks(chunk)
+            .enumerate()
+            .skip(1)
+            .map(|(k, part)| s.spawn(move || scan(part, k * chunk)))
+            .collect();
+        let mut hits = scan(&paths[..chunk], 0);
+        for part in rest {
+            hits.extend(part.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        }
+        if hits.len() > limit {
+            hits.select_nth_unstable_by(limit - 1, |a, b| order(paths, a, b));
+            hits.truncate(limit);
+        }
+        hits
+    })
+}
+
+/// A query read once for all the paths it is scored against: the characters,
+/// folding and case rule of [`fuzzy_match`].
+struct Pattern {
+    q: Vec<char>,
+    qf: Vec<char>,
+    exact: Vec<bool>,
+    /// An ASCII query: the bytes each character matches in an ASCII path (an
+    /// uppercase letter only itself, a lowercase one either case).
+    ascii: Option<Vec<[u8; 2]>>,
+}
+
+/// The rows [`Pattern::score`] reuses from one path to the next.
+#[derive(Default)]
+struct Scratch {
+    chars: Vec<char>,
+    /// Where each query character is matched first, and last.
+    first: Vec<usize>,
+    last: Vec<usize>,
+    above: Vec<i64>,
+    row: Vec<i64>,
+}
+
+impl Pattern {
+    fn new(query: &str) -> Self {
+        let q: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
+        let qf: Vec<char> = q.iter().map(|&c| fold(c)).collect();
+        let exact: Vec<bool> = q.iter().map(|c| c.is_uppercase()).collect();
+        let ascii = q.iter().all(char::is_ascii).then(|| {
+            q.iter()
+                .zip(&exact)
+                .map(|(&c, &exact)| {
+                    let c = c as u8;
+                    if exact {
+                        [c, c]
+                    } else {
+                        [c.to_ascii_lowercase(), c.to_ascii_uppercase()]
+                    }
+                })
+                .collect()
+        });
+        Self {
+            q,
+            qf,
+            exact,
+            ascii,
+        }
+    }
+
+    fn same(&self, i: usize, c: char) -> bool {
+        if self.exact[i] {
+            c == self.q[i]
+        } else {
+            fold(c) == self.qf[i]
+        }
+    }
+
+    /// [`fuzzy_match`]'s score of `candidate`, `None` where it has none.
+    fn score(&self, candidate: &str, s: &mut Scratch) -> Option<i64> {
+        let m = self.q.len();
+        if m == 0 {
+            return Some(0);
+        }
+        if let Some(bytes) = &self.ascii
+            && candidate.is_ascii()
+        {
+            // An ASCII character folds as its lowercase byte; any other
+            // character (`K` the Kelvin sign) may fold to ASCII, so it takes the char path.
+            return best_score(
+                m,
+                candidate.as_bytes(),
+                |i, b| b == bytes[i][0] || b == bytes[i][1],
+                s,
+            );
+        }
+        let mut chars = std::mem::take(&mut s.chars);
+        chars.clear();
+        chars.extend(candidate.chars());
+        let score = best_score(m, &chars, |i, c| self.same(i, c), s);
+        s.chars = chars;
+        score
+    }
+}
+
+/// The top of [`fuzzy_match`]'s table for `m` query characters in `c`
+/// (a path's characters, or an ASCII path's bytes), `same` its comparison:
+/// the same cells, one row at a time. A row is only filled between the first
+/// place its character can be matched (every cell before is empty) and the
+/// last place that leaves room for the rest of the query (no cell after can
+/// reach the last row).
+fn best_score<T: Copy + Into<char>>(
+    m: usize,
+    c: &[T],
+    same: impl Fn(usize, T) -> bool,
+    s: &mut Scratch,
+) -> Option<i64> {
+    s.first.clear();
+    for (j, &ch) in c.iter().enumerate() {
+        if s.first.len() < m && same(s.first.len(), ch) {
+            s.first.push(j);
+        }
+    }
+    if s.first.len() < m {
+        return None;
+    }
+    let n = c.len();
+    if m.saturating_mul(n) > MAX_MATCH_CELLS {
+        return Some(-(n as i64));
+    }
+    s.last.clear();
+    s.last.resize(m, 0);
+    let mut j = n;
+    for i in (0..m).rev() {
+        j -= 1;
+        while !same(i, c[j]) {
+            j -= 1;
+        }
+        s.last[i] = j;
+    }
+    let basename = c
+        .iter()
+        .rposition(|&ch| matches!(ch.into(), '/' | '\\'))
+        .map_or(0, |i| i + 1);
+    let value = |i: usize, j: usize| {
+        let bonus = match j.checked_sub(1).map(|p| c[p].into()) {
+            None => BONUS_BOUNDARY,
+            Some('/' | '\\') => BONUS_SLASH,
+            Some('_' | '-' | '.' | ' ') => BONUS_BOUNDARY,
+            Some(prev) if prev.is_lowercase() && c[j].into().is_uppercase() => BONUS_CAMEL,
+            Some(_) => 0,
+        };
+        let mut v = SCORE_MATCH + if i == 0 { bonus * 2 } else { bonus };
+        if j >= basename {
+            v += BONUS_BASENAME;
+        }
+        if j == 0 {
+            v += BONUS_PREFIX;
+        }
+        v
+    };
+    let (first, last) = (&s.first, &s.last);
+    let top = if m == 1 {
+        (first[0]..=last[0])
+            .filter(|&j| same(0, c[j]))
+            .map(|j| value(0, j))
+            .max()
+            .unwrap_or(NONE)
+    } else {
+        let (above, row) = (&mut s.above, &mut s.row);
+        above.clear();
+        above.resize(n, NONE);
+        for j in first[0]..=last[0] {
+            if same(0, c[j]) {
+                above[j] = value(0, j);
+            }
+        }
+        for i in 1..m {
+            row.clear();
+            row.resize(n, NONE);
+            let mut gap = NONE;
+            for j in first[i - 1] + 1..=last[i] {
+                if gap > NONE {
+                    gap -= GAP_EXTEND;
+                }
+                if j >= 2 {
+                    let prev = above[j - 2];
+                    if prev > NONE && prev - GAP_START > gap {
+                        gap = prev - GAP_START;
+                    }
+                }
+                if !same(i, c[j]) {
+                    continue;
+                }
+                let run = above[j - 1];
+                let arrive = if run > NONE && run + BONUS_CONSECUTIVE >= gap {
+                    run + BONUS_CONSECUTIVE
+                } else {
+                    gap
+                };
+                if arrive > NONE {
+                    row[j] = arrive + value(i, j);
+                }
+            }
+            std::mem::swap(above, row);
+        }
+        above[first[m - 1]..=last[m - 1]]
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(NONE)
+    };
+    (top > NONE).then(|| top - n as i64 / 8)
 }
 
 // ---- content search ----
@@ -645,69 +998,223 @@ pub fn grep_local(
         .filter_entry(|e| e.file_name() != ".git")
         .build();
     let deadline = std::time::Instant::now() + GREP_TIMEOUT;
-    for entry in walk {
-        let Ok(entry) = entry else {
-            result.skipped = true;
+    // yuzora(perf): the walk stays in order on this thread; the files are
+    // read and searched on others, and what they find is taken in the walk's
+    // order, as if this thread had searched each file in turn.
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_THREADS);
+    // Entries handed out ahead of the next one taken: as many as threads at
+    // first, more as files are taken, so a search the first files end reads
+    // few more; past the limit, never more than this.
+    let window = threads * 8;
+    let stop = AtomicBool::new(false);
+    let (work, todo) = async_channel::unbounded::<(usize, std::path::PathBuf)>();
+    let (done, found) = std::sync::mpsc::channel::<(usize, Searched)>();
+    std::thread::scope(|s| {
+        let mut threads_to_start = Some((todo, done));
+        let mut order = InOrder::default();
+        // Waits for the next answer; `false` when the time is up.
+        let wait = |order: &mut InOrder| {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            found
+                .recv_timeout(left)
+                .map(|(seq, searched)| order.ready.insert(seq, searched))
+                .is_ok()
+        };
+        let mut over = false;
+        for entry in walk {
+            let Ok(entry) = entry else {
+                over = order.put(Searched::Unreadable, &mut result, limit);
+                if over {
+                    break;
+                }
+                continue;
+            };
+            if std::time::Instant::now() >= deadline {
+                over = order.put(Searched::TimedOut, &mut result, limit);
+                break;
+            }
+            if !entry.file_type().is_some_and(|t| t.is_file())
+                || entry.metadata().map_or(true, |m| m.len() > GREP_FILE_MAX)
+            {
+                continue;
+            }
+            // The first files on this thread: a search they end starts no thread.
+            if order.issued < INLINE_FILES {
+                let searched = search_file(entry.path(), base, &matcher, limit);
+                over = order.put(searched, &mut result, limit);
+                if over {
+                    break;
+                }
+                continue;
+            }
+            if let Some((todo, done)) = threads_to_start.take() {
+                for _ in 0..threads {
+                    let (todo, done, stop, matcher) = (todo.clone(), done.clone(), &stop, &matcher);
+                    s.spawn(move || {
+                        while let Ok((seq, path)) = todo.recv_blocking() {
+                            if stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let searched = search_file(&path, base, matcher, limit);
+                            if done.send((seq, searched)).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            }
+            while !over && order.issued - order.next >= order.next.clamp(threads, window) {
+                over = !wait(&mut order) || order.take(&mut result, limit);
+            }
+            if over || work.try_send((order.issued, entry.into_path())).is_err() {
+                break;
+            }
+            order.issued += 1;
+            while let Ok((seq, searched)) = found.try_recv() {
+                order.ready.insert(seq, searched);
+            }
+            over = order.take(&mut result, limit);
+            if over {
+                break;
+            }
+        }
+        drop(work);
+        while !over && order.next < order.issued {
+            over = !wait(&mut order) || order.take(&mut result, limit);
+        }
+        if order.next < order.issued && !result.truncated {
+            // Out of time waiting for a file.
+            result.truncated = true;
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    Ok(result)
+}
+
+/// Files [`grep_local`] searches on the calling thread before it starts others.
+const INLINE_FILES: usize = 16;
+
+/// What the threads of [`grep_local`] found, put back in the walk's order.
+#[derive(Default)]
+struct InOrder {
+    ready: std::collections::BTreeMap<usize, Searched>,
+    /// Entries numbered so far.
+    issued: usize,
+    /// The first one not yet taken.
+    next: usize,
+}
+
+impl InOrder {
+    /// Takes into `result` what is ready, in order; `true` once the search is over.
+    fn take(&mut self, result: &mut GrepResult, limit: usize) -> bool {
+        while let Some(searched) = self.ready.remove(&self.next) {
+            self.next += 1;
+            if result.take(searched, limit) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Numbers an entry known without a thread, and takes what is ready.
+    fn put(&mut self, searched: Searched, result: &mut GrepResult, limit: usize) -> bool {
+        self.ready.insert(self.issued, searched);
+        self.issued += 1;
+        self.take(result, limit)
+    }
+}
+
+/// What one walked entry gave [`grep_local`], searched on a thread of its own.
+enum Searched {
+    /// It could not be walked to or read.
+    Unreadable,
+    /// The search ran out of time before it.
+    TimedOut,
+    /// Nothing to show: grown too large since, binary, or no line matches.
+    Nothing,
+    /// A line matches, but the path isn't UTF-8 (it can't be opened by name).
+    Unnamed,
+    /// Its first hits, at most one more than the search's limit.
+    Hits(Vec<GrepHit>),
+}
+
+/// One file's lines, searched with `matcher` as [`grep_local`] does.
+fn search_file(path: &Path, base: &Path, matcher: &regex::Regex, limit: usize) -> Searched {
+    // It may have grown since: never more than the limit is read.
+    let bytes = match read_at_most(path, GREP_FILE_MAX) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Searched::Nothing,
+        Err(_) => return Searched::Unreadable,
+    };
+    if bytes[..bytes.len().min(8 << 10)].contains(&0) {
+        return Searched::Nothing;
+    }
+    // Not UTF-8 throughout: searched as shown, each bad byte a U+FFFD
+    // (as rg's lines are).
+    let text = String::from_utf8_lossy(&bytes);
+    let Ok(rel) = path.strip_prefix(base) else {
+        return Searched::Nothing;
+    };
+    let name = utf8_path(rel);
+    let mut hits = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim_end_matches('\r');
+        // A pattern that matches only an empty spot (`^`, `\b`) still
+        // makes a hit, as with ripgrep; there is just nothing to mark.
+        let matches = matcher.find_iter(line).map(|m| (m.start(), m.end()));
+        let Some((column, ranges)) = marks(|b| char_offset(line, b), matches) else {
             continue;
         };
-        if std::time::Instant::now() >= deadline {
-            result.truncated = true;
+        let Some(name) = &name else {
+            return Searched::Unnamed;
+        };
+        hits.push(GrepHit {
+            path: name.clone(),
+            line: number as u64 + 1,
+            column,
+            text: line.chars().take(TEXT_CHARS).collect(),
+            ranges,
+        });
+        if hits.len() > limit {
             break;
         }
-        if !entry.file_type().is_some_and(|t| t.is_file())
-            || entry.metadata().map_or(true, |m| m.len() > GREP_FILE_MAX)
-        {
-            continue;
-        }
-        // It may have grown since: never more than the limit is read.
-        let bytes = match read_at_most(entry.path(), GREP_FILE_MAX) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => continue,
-            Err(_) => {
-                result.skipped = true;
-                continue;
-            }
-        };
-        if bytes[..bytes.len().min(8 << 10)].contains(&0) {
-            continue;
-        }
-        // Not UTF-8 throughout: searched as shown, each bad byte a U+FFFD
-        // (as rg's lines are).
-        let text = String::from_utf8_lossy(&bytes);
-        let Ok(rel) = entry.path().strip_prefix(base) else {
-            continue;
-        };
-        let path = utf8_path(rel);
-        let mut found = false;
-        for (number, line) in text.lines().enumerate() {
-            let line = line.trim_end_matches('\r');
-            // A pattern that matches only an empty spot (`^`, `\b`) still
-            // makes a hit, as with ripgrep; there is just nothing to mark.
-            let matches = matcher.find_iter(line).map(|m| (m.start(), m.end()));
-            let Some((column, ranges)) = marks(|b| char_offset(line, b), matches) else {
-                continue;
-            };
-            let Some(path) = &path else {
-                result.skipped = true;
-                break;
-            };
-            if result.hits.len() >= limit {
-                result.truncated = true;
-                result.files += usize::from(found);
-                return Ok(result);
-            }
-            found = true;
-            result.hits.push(GrepHit {
-                path: path.clone(),
-                line: number as u64 + 1,
-                column,
-                text: line.chars().take(TEXT_CHARS).collect(),
-                ranges,
-            });
-        }
-        result.files += usize::from(found);
     }
-    Ok(result)
+    if hits.is_empty() {
+        Searched::Nothing
+    } else {
+        Searched::Hits(hits)
+    }
+}
+
+impl GrepResult {
+    /// Takes the next entry of the walk into the result; `true` when the
+    /// search is over (the limit is reached and there is more, or the time is up).
+    fn take(&mut self, searched: Searched, limit: usize) -> bool {
+        match searched {
+            Searched::Unreadable | Searched::Unnamed => self.skipped = true,
+            Searched::Nothing => {}
+            Searched::TimedOut => {
+                self.truncated = true;
+                return true;
+            }
+            Searched::Hits(hits) => {
+                let mut found = false;
+                for hit in hits {
+                    if self.hits.len() >= limit {
+                        self.truncated = true;
+                        self.files += usize::from(found);
+                        return true;
+                    }
+                    found = true;
+                    self.hits.push(hit);
+                }
+                self.files += usize::from(found);
+            }
+        }
+        false
+    }
 }
 
 /// Reads `rg --json` output: one hit per matching line, at most `limit`. A
@@ -862,6 +1369,391 @@ mod tests {
 
     fn score(query: &str, path: &str) -> i64 {
         fuzzy_match(query, path).unwrap().0
+    }
+
+    /// xorshift64*: the same cases on every run, no crate for it.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
+        }
+
+        fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+            of[self.below(of.len())]
+        }
+    }
+
+    /// Characters that make the cases hard: separators and word breaks,
+    /// both cases, and non-ASCII ones that fold to ASCII (`İ` to `i`, the
+    /// Kelvin sign to `k`) or not at all.
+    const CHARS: &[char] = &[
+        'a', 'b', 'i', 'k', 'm', 'o', 'd', 's', 'A', 'B', 'I', 'K', 'M', 'D', '/', '/', '\\', '_',
+        '-', '.', ' ', '0', '\u{e9}', '\u{c9}', '\u{130}', '\u{212a}', '\u{17f}', '\u{df}',
+        '\u{6a94}', '\u{3a3}', '\u{3c2}',
+    ];
+
+    fn random_path(rng: &mut Rng, ascii: bool) -> String {
+        let len = 1 + rng.below(40);
+        (0..len)
+            .map(|_| {
+                loop {
+                    let c = rng.pick(CHARS);
+                    if !ascii || c.is_ascii() {
+                        break c;
+                    }
+                }
+            })
+            .collect()
+    }
+
+    fn random_query(rng: &mut Rng, paths: &[String]) -> String {
+        if rng.below(3) == 0 {
+            (0..1 + rng.below(5)).map(|_| rng.pick(CHARS)).collect()
+        } else {
+            // Some of a path's characters, in order: usually a match.
+            let path: Vec<char> = paths[rng.below(paths.len())].chars().collect();
+            path.into_iter()
+                .filter(|_| rng.below(3) == 0)
+                .take(6)
+                .collect()
+        }
+    }
+
+    /// The filter as it was before paths were scored without [`fuzzy_match`].
+    fn filter_by_fuzzy_match(query: &str, paths: &[String], limit: usize) -> Vec<FuzzyMatch> {
+        let mut hits: Vec<(i64, usize)> = paths
+            .iter()
+            .enumerate()
+            .filter_map(|(at, p)| fuzzy_match(query, p).map(|(score, _)| (score, at)))
+            .collect();
+        hits.sort_by(|a, b| {
+            let (pa, pb) = (&paths[a.1], &paths[b.1]);
+            b.0.cmp(&a.0)
+                .then_with(|| pa.chars().count().cmp(&pb.chars().count()))
+                .then_with(|| pa.cmp(pb))
+        });
+        hits.truncate(limit);
+        hits.into_iter()
+            .map(|(score, at)| FuzzyMatch {
+                path: paths[at].clone(),
+                score,
+                indices: fuzzy_match(query, &paths[at])
+                    .map(|(_, i)| i)
+                    .unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_prepared_query_scores_as_fuzzy_match_does() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut scratch = Scratch::default();
+        for round in 0..4000 {
+            let paths: Vec<String> = (0..8)
+                .map(|_| random_path(&mut rng, round % 2 == 0))
+                .collect();
+            let query = random_query(&mut rng, &paths);
+            let pattern = Pattern::new(&query);
+            for path in &paths {
+                assert_eq!(
+                    pattern.score(path, &mut scratch),
+                    fuzzy_match(&query, path).map(|(score, _)| score),
+                    "{query:?} in {path:?}"
+                );
+            }
+        }
+        // Past the table's cap: the cheap answer, the same way.
+        let (query, path) = ("a".repeat(2000), "a".repeat(3000));
+        assert_eq!(
+            Pattern::new(&query).score(&path, &mut scratch),
+            fuzzy_match(&query, &path).map(|(score, _)| score)
+        );
+    }
+
+    #[test]
+    fn the_filter_ranks_as_it_did_on_one_thread_or_many() {
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        // Past two threads' worth, with repeats, so ties and duplicates are common.
+        let mut paths: Vec<String> = (0..PER_THREAD * 2 + 300)
+            .map(|k| random_path(&mut rng, k % 4 != 0))
+            .collect();
+        for k in 0..200 {
+            let copy = paths[k * 7].clone();
+            paths.push(copy);
+        }
+        for limit in [1, 7, 201] {
+            for _ in 0..4 {
+                let query = random_query(&mut rng, &paths);
+                if query.chars().all(char::is_whitespace) {
+                    continue;
+                }
+                assert_eq!(
+                    fuzzy_filter(&query, &paths, limit),
+                    filter_by_fuzzy_match(&query, &paths, limit),
+                    "{query:?}, limit {limit}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn walk_order_compares_paths_part_by_part() {
+        use std::cmp::Ordering::*;
+        // `-` is below `/` as a byte, but the folder `a` comes before `a-c`.
+        assert_eq!(walk_order("a/b", "a-c"), Less);
+        assert_eq!(walk_order("a-c", "a/b"), Greater);
+        assert_eq!(walk_order("a/b", "a b"), Less);
+        assert_eq!(walk_order("ab/c", "a/c"), Greater);
+        assert_eq!(walk_order("a/b", "a/b"), Equal);
+        assert_eq!(walk_order("a/b", "a/bc"), Less);
+        assert_eq!(walk_order("B", "a"), Less);
+        let mut paths = [
+            "a-c", "a/b", "a.b", "a b", "a/a/z", "a0", "\u{e9}", "A", "_/x",
+        ];
+        paths.sort_by(|a, b| walk_order(a, b));
+        let parts = |p: &str| p.split('/').map(str::to_owned).collect::<Vec<_>>();
+        assert!(
+            paths.windows(2).all(|w| parts(w[0]) < parts(w[1])),
+            "{paths:?}"
+        );
+    }
+
+    #[test]
+    fn the_parallel_walk_lists_as_the_ordered_one() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        // A folder's files come before its next sibling's, whatever the bytes
+        // after the shared part (`a/…` before `a-c`, `a/b/c` before `a/b-c`).
+        let names = [
+            "a/b/c",
+            "a/b-c",
+            "a/b.c",
+            "a/b c/d",
+            "a-c",
+            "a.b",
+            "a b",
+            "ab/c",
+            "B",
+            "_",
+            "\u{e9}.rs",
+            "z",
+            "deep/1/2/3/4/5/6/f",
+            ".hidden/f",
+            ".env",
+            "target/out.o",
+            "keep/target.rs",
+        ];
+        for name in names {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, name).unwrap();
+        }
+        for k in 0..300 {
+            std::fs::write(root.join(format!("deep/1/n{k:03}")), "x").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), "target/\n*.log\n").unwrap();
+        std::fs::write(root.join("deep/1/x.log"), "x").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("z"), root.join("link-to-file")).unwrap();
+            std::os::unix::fs::symlink(root.join("deep"), root.join("link-to-folder")).unwrap();
+            std::os::unix::fs::symlink(root.join("gone"), root.join("dangling")).unwrap();
+        }
+        for hidden in [false, true] {
+            let ordered = walk_in_order(root, hidden, usize::MAX);
+            assert!(!ordered.truncated && !ordered.skipped);
+            assert!(ordered.files.len() > 300, "{:?}", ordered.files);
+            assert_eq!(
+                walk_parallel(root, hidden, usize::MAX).as_ref(),
+                Some(&ordered)
+            );
+            let all = ordered.files.len();
+            // As many files as the limit: nothing to cut, the same list.
+            assert_eq!(walk_parallel(root, hidden, all).as_ref(), Some(&ordered));
+            // One more than the limit: the ordered walk cuts it.
+            assert_eq!(walk_parallel(root, hidden, all - 1), None);
+            let cut = list_local(&root.to_string_lossy(), hidden, all - 1).unwrap();
+            assert_eq!(cut, walk_in_order(root, hidden, all - 1));
+            assert!(cut.truncated && cut.files[..] == ordered.files[..all - 1]);
+        }
+    }
+
+    /// The built-in search as it was, one file after another on one thread.
+    fn grep_in_turn(
+        root: &str,
+        query: &str,
+        regex: bool,
+        case_sensitive: bool,
+        hidden: bool,
+        limit: usize,
+    ) -> Result<GrepResult, String> {
+        let mut result = GrepResult {
+            hits: Vec::new(),
+            truncated: false,
+            files: 0,
+            skipped: false,
+        };
+        if query.is_empty() {
+            return Ok(result);
+        }
+        let pattern = if regex {
+            query.to_owned()
+        } else {
+            regex::escape(query)
+        };
+        let insensitive = !case_sensitive && !query.chars().any(char::is_uppercase);
+        let matcher = regex::RegexBuilder::new(&pattern)
+            .case_insensitive(insensitive)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let base = Path::new(root);
+        if !base.is_dir() {
+            return Err(format!("cannot read {root}: not a folder"));
+        }
+        let walk = ignore::WalkBuilder::new(base)
+            .hidden(!hidden)
+            .require_git(false)
+            .follow_links(false)
+            .sort_by_file_path(|a, b| a.cmp(b))
+            .filter_entry(|e| e.file_name() != ".git")
+            .build();
+        let deadline = std::time::Instant::now() + GREP_TIMEOUT;
+        for entry in walk {
+            let Ok(entry) = entry else {
+                result.skipped = true;
+                continue;
+            };
+            if std::time::Instant::now() >= deadline {
+                result.truncated = true;
+                break;
+            }
+            if !entry.file_type().is_some_and(|t| t.is_file())
+                || entry.metadata().map_or(true, |m| m.len() > GREP_FILE_MAX)
+            {
+                continue;
+            }
+            // It may have grown since: never more than the limit is read.
+            let bytes = match read_at_most(entry.path(), GREP_FILE_MAX) {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => continue,
+                Err(_) => {
+                    result.skipped = true;
+                    continue;
+                }
+            };
+            if bytes[..bytes.len().min(8 << 10)].contains(&0) {
+                continue;
+            }
+            // Not UTF-8 throughout: searched as shown, each bad byte a U+FFFD
+            // (as rg's lines are).
+            let text = String::from_utf8_lossy(&bytes);
+            let Ok(rel) = entry.path().strip_prefix(base) else {
+                continue;
+            };
+            let path = utf8_path(rel);
+            let mut found = false;
+            for (number, line) in text.lines().enumerate() {
+                let line = line.trim_end_matches('\r');
+                // A pattern that matches only an empty spot (`^`, `\b`) still
+                // makes a hit, as with ripgrep; there is just nothing to mark.
+                let matches = matcher.find_iter(line).map(|m| (m.start(), m.end()));
+                let Some((column, ranges)) = marks(|b| char_offset(line, b), matches) else {
+                    continue;
+                };
+                let Some(path) = &path else {
+                    result.skipped = true;
+                    break;
+                };
+                if result.hits.len() >= limit {
+                    result.truncated = true;
+                    result.files += usize::from(found);
+                    return Ok(result);
+                }
+                found = true;
+                result.hits.push(GrepHit {
+                    path: path.clone(),
+                    line: number as u64 + 1,
+                    column,
+                    text: line.chars().take(TEXT_CHARS).collect(),
+                    ranges,
+                });
+            }
+            result.files += usize::from(found);
+        }
+        Ok(result)
+    }
+
+    #[test]
+    fn the_built_in_search_answers_as_one_thread_did() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        // Enough files that most are searched on other threads, hits spread
+        // unevenly, and some files that count without a hit.
+        for k in 0..120 {
+            let dir = root.join(format!("d{}", k % 7));
+            std::fs::create_dir_all(&dir).unwrap();
+            let body: String = (0..k % 13)
+                .map(|n| match (k + n) % 5 {
+                    0 => format!("needle {n} Needle\r\n"),
+                    1 => format!("no match here {n}\n"),
+                    2 => "\u{4f60}\u{597d} needle\u{e9}\n".to_owned(),
+                    3 => format!("{}needle\n", "x".repeat(400)),
+                    _ => "\n".to_owned(),
+                })
+                .collect();
+            std::fs::write(dir.join(format!("f{k:03}.txt")), body).unwrap();
+        }
+        std::fs::write(root.join("d3/binary.bin"), b"needle\0needle").unwrap();
+        std::fs::write(root.join("d4/latin1.txt"), b"needle \xff\xfe\n").unwrap();
+        std::fs::write(root.join("d5/big.txt"), "needle\n".repeat(300_000)).unwrap();
+        let shut = root.join("d2/shut.txt");
+        std::fs::write(&shut, "needle\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+            std::fs::create_dir_all(root.join("d6/locked")).unwrap();
+            std::fs::write(root.join("d6/locked/needle.txt"), "needle\n").unwrap();
+            std::fs::set_permissions(
+                root.join("d6/locked"),
+                std::fs::Permissions::from_mode(0o000),
+            )
+            .unwrap();
+        }
+        let root_str = root.to_string_lossy().into_owned();
+        let mut checked = 0;
+        for (query, regex, case) in [
+            ("needle", false, false),
+            ("Needle", false, false),
+            ("needle", false, true),
+            (r"\d+ needle", true, false),
+            ("^", true, false),
+            ("not anywhere", false, false),
+        ] {
+            for limit in [1, 2, 7, 16, 17, 40, 100, 500] {
+                let ours = grep_local(&root_str, query, regex, case, false, limit).unwrap();
+                let theirs = grep_in_turn(&root_str, query, regex, case, false, limit).unwrap();
+                assert_eq!(
+                    ours, theirs,
+                    "{query:?} regex {regex} case {case} limit {limit}"
+                );
+                checked += ours.hits.len();
+            }
+        }
+        assert!(checked > 1000, "{checked} hits compared");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(
+                root.join("d6/locked"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+        }
     }
 
     #[test]

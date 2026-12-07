@@ -1,0 +1,88 @@
+# Yuzora: the formal checks. Kani proves what app/scripts/yuzora/proofs claims
+# about the pure parts of the yuzora-* crates; TLC checks every TLA+ model in
+# docs/beta2/research/tla. Both run through app/scripts/yuzora/formal, the
+# same command a person runs locally, so this file only installs the tools.
+#
+# Kani builds the proofs workspace, not app/: app/'s crates pull in gpui,
+# which doesn't compile under Kani (the script says more). That workspace
+# needs neither the ghostty submodule nor any system package, and the jobs
+# keep no cache: each installs a pinned Kani and a checked tla2tools.jar.
+name: Formal
+
+on:
+  push:
+    branches: [main]
+    paths: &formal-paths
+      # The proofs take these files in with #[path].
+      - 'app/crates/yuzora-*/src/**'
+      - 'app/src/yuzora/**'
+      - 'app/scripts/yuzora/proofs/**'
+      - 'app/scripts/yuzora/formal'
+      - 'docs/beta2/research/tla/**'
+      - '.github/workflows/formal.yml'
+  pull_request:
+    branches: [main]
+    paths: *formal-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: 1.95.0
+  KANI_VERSION: 0.68.0
+  TLA_VERSION: v1.7.4
+  TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+jobs:
+  kani:
+    name: Formal kani
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install Kani
+        timeout-minutes: 15
+        run: |
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup
+      - name: Kani proofs
+        run: app/scripts/yuzora/formal kani
+
+  tla:
+    name: Formal tla
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the TLA+ tools
+        timeout-minutes: 5
+        run: |
+          jar="$RUNNER_TEMP/tla2tools.jar"
+          curl -fsSL --retry 3 -o "$jar" "https://github.com/tlaplus/tlaplus/releases/download/$TLA_VERSION/tla2tools.jar"
+          echo "$TLA_SHA256  $jar" | sha256sum -c -
+          echo "TLA2TOOLS=$jar" >> "$GITHUB_ENV"
+          echo "JAVA=$JAVA_HOME_17_X64/bin/java" >> "$GITHUB_ENV"
+      - name: TLA+ models
+        run: app/scripts/yuzora/formal tla
+
+  # One stable name for both.
+  formal:
+    name: Formal (kani · tla)
+    needs: [kani, tla]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: '[ "${{ needs.kani.result }}" = success ] && [ "${{ needs.tla.result }}" = success ]'

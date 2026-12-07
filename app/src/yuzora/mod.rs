@@ -62,6 +62,8 @@ fn init_once() {
         yuzora_core::js::set_refresh_hook(|| crate::mods::request(crate::mods::Request::Refresh));
         // tokens() follows the theme showing (yuzora-light's darker text and status colors).
         yuzora_core::tokens::set_light(|| crate::settings::theme().get("background").is_some_and(|c| yuzora_core::tokens::is_light(c)));
+        // Settings › Mods puts an edited shipped mod back from these files.
+        yuzora_settings::mods::set_shipped_mods(crate::mods::DEFAULT_MODS);
     });
 }
 
@@ -150,6 +152,13 @@ mod tests {
         assert_eq!(names.len(), 9);
         let d = declarations();
         assert!(d.contains("declare module \"yuzora:core\"") && d.contains("declare module \"yuzora:git\""));
+    }
+
+    #[test]
+    fn an_edited_shipped_mod_can_be_reset() {
+        init_once();
+        assert!(yuzora_settings::mods::can_reset("yuzora-modebar"), "Settings › Mods offers Reset only for mods the app ships");
+        assert!(!yuzora_settings::mods::can_reset("not-shipped"));
     }
 
     #[test]

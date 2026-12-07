@@ -339,10 +339,6 @@ impl TreeSitterHighlighter {
         }
     }
 
-    pub fn lang(&self) -> Lang {
-        self.syntax.lang
-    }
-
     fn sync(&mut self, edits: &[InputEdit], text: &Rope) {
         if text.len() > MAX_HIGHLIGHT_BYTES {
             self.syntax.disable(text.len());

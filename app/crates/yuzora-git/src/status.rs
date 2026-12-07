@@ -667,6 +667,9 @@ pub fn snapshot(repo: &Repo) -> Value {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::repo::testing::scratch;

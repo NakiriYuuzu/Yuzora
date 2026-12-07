@@ -1,0 +1,67 @@
+#!/bin/bash
+# yuzora: the formal checks, run the same way here and in CI
+# (.github/workflows/formal.yml):
+#
+#   app/scripts/yuzora/formal          # both
+#   app/scripts/yuzora/formal kani     # every Kani proof in app/scripts/yuzora/proofs
+#   app/scripts/yuzora/formal tla      # TLC on every model in docs/beta2/research/tla
+#
+# Kani can't build app/'s own crates (yuzora-core pulls in gpui, whose
+# backtrace dependency fails under Kani's toolchain), so proofs live in the
+# proofs workspace and include the files they prove with #[path]; a proof
+# anywhere else fails here. A TLA+ model is a .tla with a .cfg beside it; a .tla
+# without one is a module the others extend.
+#
+# Needs cargo-kani (cargo install --locked kani-verifier, then cargo kani
+# setup) and Java 11 or later with tla2tools.jar: TLA2TOOLS names the jar
+# (default ~/.local/share/tlaplus/tla2tools.jar), JAVA the java (default: java
+# on PATH). Kani builds under $CARGO_TARGET_DIR/kani when that is set.
+set -euo pipefail
+
+app=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(dirname "$app")
+proofs=$app/scripts/yuzora/proofs
+attribute='^[[:space:]]*#\[kani::proof'
+failed=()
+
+kani() {
+  local stray
+  stray=$(cd "$app" && grep -rlE --include='*.rs' "$attribute" crates src 2>/dev/null || true)
+  if [[ -n $stray ]]; then
+    printf 'formal: Kani proofs go in app/scripts/yuzora/proofs; found some in:\n%s\n' "$stray" >&2
+    failed+=("kani (proofs outside scripts/yuzora/proofs)")
+    return
+  fi
+  if ! grep -rqE --include='*.rs' "$attribute" "$proofs/src"; then
+    echo "formal: no Kani proofs yet"
+    return
+  fi
+  echo "== kani: app/scripts/yuzora/proofs"
+  (cd "$proofs" && cargo kani) || failed+=("kani")
+}
+
+tla() {
+  local dir=$root/docs/beta2/research/tla jar=${TLA2TOOLS:-$HOME/.local/share/tlaplus/tla2tools.jar} java=${JAVA:-java} n=0 spec meta
+  for spec in "$dir"/*.tla; do
+    [[ -e $spec && -e ${spec%.tla}.cfg ]] || continue
+    n=$((n + 1))
+    meta=$(mktemp -d)
+    echo "== tla: ${spec#"$root"/}"
+    (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -metadir "$meta" -config "${spec%.tla}.cfg" "$(basename "$spec")") ||
+      failed+=("tla ${spec#"$root"/}")
+    rm -rf "$meta"
+  done
+  ((n)) || echo "formal: no TLA+ models yet"
+}
+
+case ${1:-all} in
+  all) kani; tla ;;
+  kani) kani ;;
+  tla) tla ;;
+  *) echo "usage: app/scripts/yuzora/formal [kani|tla]" >&2; exit 2 ;;
+esac
+
+if ((${#failed[@]})); then
+  printf 'formal: failed: %s\n' "${failed[@]}" >&2
+  exit 1
+fi

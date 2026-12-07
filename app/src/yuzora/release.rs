@@ -141,6 +141,9 @@ pub fn install_cli_link() {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -133,6 +133,9 @@ pub(crate) fn phase(
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
