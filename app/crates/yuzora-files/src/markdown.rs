@@ -575,46 +575,51 @@ impl MarkdownView {
     }
 
     fn style(&self, cx: &App) -> TextViewStyle {
-        let mut style = TextViewStyle::from_theme(&gpui_base::Theme::global(cx));
-        if let Some(c) = self.colors.body.or(self.colors.foreground) {
-            style = style.with_foreground(c);
-        }
-        if let Some(c) = self.colors.muted {
-            style = style.with_muted_foreground(c);
-        }
-        if let Some(c) = self.colors.link {
-            style = style.with_link(c);
-        }
-        if let Some(c) = self.colors.code {
-            style = style
-                .with_code_background(c)
-                .with_inline_code(gpui::HighlightStyle {
-                    background_color: Some(c),
-                    ..Default::default()
-                });
-        }
-        if let Some(c) = self.colors.border {
-            style = style.with_border(c);
-        }
-        let heading_color = self.colors.foreground;
-        style
-            .with_heading(move |level| {
-                let (size, weight) = match level {
-                    1 => (22., FontWeight::BOLD),
-                    2 => (17., FontWeight::BOLD),
-                    3 => (14., FontWeight::SEMIBOLD),
-                    _ => (13., FontWeight::SEMIBOLD),
-                };
-                let mut s = StyleRefinement::default()
-                    .text_size(px(size))
-                    .font_weight(weight);
-                if let Some(c) = heading_color {
-                    s = s.text_color(c);
-                }
-                s
-            })
-            .with_code_block(StyleRefinement::default().rounded(px(6.)).p(px(10.)))
+        style_of(&self.colors, cx)
     }
+}
+
+/// The preview's look in the script's colors.
+fn style_of(colors: &Colors, cx: &App) -> TextViewStyle {
+    let mut style = TextViewStyle::from_theme(&gpui_base::Theme::global(cx));
+    if let Some(c) = colors.body.or(colors.foreground) {
+        style = style.with_foreground(c);
+    }
+    if let Some(c) = colors.muted {
+        style = style.with_muted_foreground(c);
+    }
+    if let Some(c) = colors.link {
+        style = style.with_link(c);
+    }
+    if let Some(c) = colors.code {
+        style = style
+            .with_code_background(c)
+            .with_inline_code(gpui::HighlightStyle {
+                background_color: Some(c),
+                ..Default::default()
+            });
+    }
+    if let Some(c) = colors.border {
+        style = style.with_border(c);
+    }
+    let heading_color = colors.foreground;
+    style
+        .with_heading(move |level| {
+            let (size, weight) = match level {
+                1 => (22., FontWeight::BOLD),
+                2 => (17., FontWeight::BOLD),
+                3 => (14., FontWeight::SEMIBOLD),
+                _ => (13., FontWeight::SEMIBOLD),
+            };
+            let mut s = StyleRefinement::default()
+                .text_size(px(size))
+                .font_weight(weight);
+            if let Some(c) = heading_color {
+                s = s.text_color(c);
+            }
+            s
+        })
+        .with_code_block(StyleRefinement::default().rounded(px(6.)).p(px(10.)))
 }
 
 impl Render for MarkdownView {
@@ -650,13 +655,63 @@ impl Render for MarkdownView {
     }
 }
 
-/// The `Markdown` component: `Markdown.new(id, {doc, colors?})`.
+/// A `{text}` Markdown's code colors, kept across frames: code blocks keep
+/// their highlighting while the text grows.
+struct CodeColors {
+    colors: Colors,
+    highlighter: highlight::CodeBlockHighlighter,
+}
+
+/// `Markdown.new(id, {text, colors?})`: a string, as tall as its content (it
+/// scrolls with what holds it). For text from elsewhere, an agent's reply:
+/// no image is loaded, from disk or the network; links open as the preview's do.
+fn text_markdown(
+    id: &str,
+    text: &str,
+    colors: Colors,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let key = ElementId::Name(SharedString::from(format!("yuzora-md-text-{id}")));
+    let init = colors.clone();
+    let state = window.use_keyed_state(key, cx, move |_, _| CodeColors {
+        highlighter: init.highlighter(),
+        colors: init,
+    });
+    let (style, highlighter) = state.update(cx, |c, cx| {
+        if c.colors.syntax != colors.syntax {
+            c.highlighter = colors.highlighter();
+        }
+        c.colors = colors;
+        (style_of(&c.colors, cx), c.highlighter.clone())
+    });
+    TextView::markdown(
+        ElementId::Name(SharedString::from(format!("yuzora-md-{id}"))),
+        SharedString::from(text.to_owned()),
+    )
+    .style(style)
+    .shared_code_block_highlighter(highlighter)
+    .image_source(|_: &SharedUri| missing_image())
+    .on_link_click(|url, _, _, cx| {
+        if opens_outside(url) {
+            cx.open_url(url);
+        }
+    })
+    .selectable(true)
+    .into_any_element()
+}
+
+/// The `Markdown` component: `Markdown.new(id, {doc, colors?})` follows a
+/// document, `Markdown.new(id, {text, colors?})` draws a string.
 pub fn markdown_component(
     args: gpui_shell::ComponentArgs<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let props = args.props();
+    if let Some(text) = props.get("text").and_then(HostValue::as_str) {
+        return text_markdown(args.id(), text, Colors::from_props(props), window, cx);
+    }
     let Some(doc) = props
         .get("doc")
         .and_then(HostValue::as_number)
@@ -873,6 +928,43 @@ mod tests {
         assert!(matches!(at(&images, false), ImageSource::Render(_)));
         // A remote document draws nothing from this machine's disk.
         assert!(is_blank_path(at(&images, true)));
+    }
+
+    /// `Markdown.new(id, {text})` draws a string as it grows (an agent's
+    /// reply streaming in), and a change of code colors on the way.
+    #[gpui::test]
+    fn a_text_markdown_draws_as_its_text_grows(cx: &mut gpui::TestAppContext) {
+        struct Host {
+            text: String,
+            syntax: &'static str,
+            frames: usize,
+        }
+        impl Render for Host {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.frames += 1;
+                let syntax = HostValue::Object(
+                    [("keyword".to_owned(), HostValue::Str(self.syntax.into()))].into_iter().collect(),
+                );
+                let props = HostValue::Object([("syntax".to_owned(), syntax)].into_iter().collect());
+                let md = text_markdown("t", &self.text, Colors::from_props(&props), window, cx);
+                div().size_full().child(md)
+            }
+        }
+        cx.update(|cx| gpui_base::init(cx));
+        let window = cx.add_window(|_, _| Host { text: "## Done\n\n".into(), syntax: "#ff0000", frames: 0 });
+        cx.run_until_parked();
+        for (more, syntax) in [("Some **bold** text ", "#ff0000"), ("and ```rust\nfn main() {}\n```\n", "#0000ff")] {
+            window
+                .update(cx, |host, _, cx| {
+                    host.text.push_str(more);
+                    host.syntax = syntax;
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+        }
+        let frames = window.update(cx, |host, _, _| host.frames).unwrap();
+        assert!(frames >= 3, "drawn {frames} times");
     }
 
     #[gpui::test]
