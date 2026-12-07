@@ -91,7 +91,8 @@ fn checks(m: &Manifest, version: &str, downloads: &str) -> Result<(), String> {
     let localized = m.localized_notes.iter().map(|(locale, a)| (format!("notes {locale}"), a));
     for (what, asset) in m.targets.iter().map(|(t, a)| (t.clone(), a)).chain(notes).chain(localized) {
         let name = asset.url.strip_prefix(&prefix).ok_or_else(|| format!("{MANIFEST}: {what} is not in this release: {}", asset.url))?;
-        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+        // Dots alone (`.`, `..`) would be the release's folder, or the one above it, once the URL is read.
+        if name.is_empty() || name.bytes().all(|b| b == b'.') || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
             return Err(format!("{MANIFEST}: {what}: odd file name {name:?}"));
         }
         if asset.sha256.len() != 64 || !asset.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
@@ -127,6 +128,10 @@ fn decode_signature(raw: &[u8]) -> Result<minisign_verify::Signature, String> {
     };
     minisign_verify::Signature::decode(&text).map_err(|e| format!("{SIGNATURE}: {e}"))
 }
+
+#[cfg(test)]
+#[path = "manifest_invariants.rs"]
+mod invariants;
 
 #[cfg(test)]
 mod tests {

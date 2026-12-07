@@ -136,6 +136,10 @@ fn encode(s: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "outbound_invariants.rs"]
+mod outbound_invariants;
+
+#[cfg(test)]
 mod contract_tests;
 
 #[cfg(test)]
