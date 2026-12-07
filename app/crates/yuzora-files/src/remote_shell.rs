@@ -389,6 +389,7 @@ if ($failed) { exit 1 }
 exit 0"#
 );
 
+#[cfg(test)] #[path = "remote_shell_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;

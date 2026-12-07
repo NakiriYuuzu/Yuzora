@@ -2309,6 +2309,7 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
+#[cfg(test)] #[path = "fsops_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;

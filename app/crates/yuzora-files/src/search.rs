@@ -847,6 +847,7 @@ fn relative(root: &str, path: &str) -> String {
     }
 }
 
+#[cfg(test)] #[path = "search_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;
