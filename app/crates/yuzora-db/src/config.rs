@@ -369,6 +369,10 @@ pub fn secrets() -> Arc<dyn SecretStore> {
 }
 
 #[cfg(test)]
+#[path = "config_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

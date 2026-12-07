@@ -278,6 +278,7 @@ fn parse_branch(header: &str, status: &mut GitStatus) {
     }
 }
 
+#[cfg(test)] #[path = "git_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;

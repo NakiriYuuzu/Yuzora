@@ -56,6 +56,7 @@ yuzora-ssh = { path = "crates/yuzora-ssh" }
 yuzora-files = { path = "crates/yuzora-files" }
 yuzora-settings = { path = "crates/yuzora-settings" }
 yuzora-perf = { path = "crates/yuzora-perf" }
+yuzora-acp = { path = "crates/yuzora-acp" }
 # yuzora(L7): checks the update manifest's signature (src/yuzora/release/manifest.rs).
 # L7 has no crate of its own; zero dependencies, MIT.
 minisign-verify = "0.3"
@@ -69,6 +70,8 @@ harness = false
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
 herdr-shell = { path = "crates/herdr-shell", features = ["render-test-support"] }
+# yuzora: property tests for src/yuzora (already in the lock through gpui-pre).
+proptest = "1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_wgpu = { package = "gpui-pre-wgpu", path = "vendor/gpui-pre-wgpu", features = ["test-support"] }

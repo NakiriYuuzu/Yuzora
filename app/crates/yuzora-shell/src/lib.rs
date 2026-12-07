@@ -14,6 +14,9 @@ pub mod git;
 pub mod space;
 pub mod workspace;
 
+#[cfg(test)]
+mod invariant_tests;
+
 use yuzora_core::host::{arg, error, opt_str, to_host};
 use yuzora_core::{HostModule, HostValue};
 

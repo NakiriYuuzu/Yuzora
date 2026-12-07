@@ -34,7 +34,7 @@ export interface TemplateFields { command: string; description: string; ready: s
 export interface TemplateIssue { field: string; code: string; level: "error" | "warning" }
 export interface TemplateEntry {
   name: string; path: string; text: string; fields: TemplateFields; others: [string, string][]; body: string;
-  /** hc's verdict: why it won't run (no_frontmatter, never_closes, not_key_value, no_command, paste_gap_number). */
+  /** hc's verdict: why it won't run (unreadable, no_frontmatter, never_closes, not_key_value, no_command, paste_gap_number). */
   error: { code: string; detail: string | null } | null;
   issues: TemplateIssue[];
 }
@@ -146,7 +146,7 @@ fn list_templates(machine: Option<String>) -> Value {
             (Some(dir.to_string_lossy().into_owned()), listed)
         }
         Some(m) => match sh(m, templates::REMOTE_LIST, &[]) {
-            Ok(out) if out.code == 0 => match templates::parse_remote_list(&out.stdout_text()) {
+            Ok(out) if out.code == 0 => match templates::parse_remote_list(&out.stdout) {
                 Some((dir, entries)) => (Some(dir), Ok(entries)),
                 None => (None, Err("the list was cut short: more than exec's 8 MiB of templates".to_owned())),
             },
@@ -533,6 +533,8 @@ pub fn host_module() -> HostModule {
 pub fn call(f: &str, args: Vec<Value>) -> Result<Value, HostError> {
     host_module().call(f, &HostArguments::new(args.iter().map(to_host))).map(|v| from_host(&v))
 }
+
+#[cfg(test)] #[path = "lib_proptests.rs"] mod proptests;
 
 #[cfg(test)]
 mod tests {

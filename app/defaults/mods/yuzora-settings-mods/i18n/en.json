@@ -124,6 +124,7 @@
   "show_file": "Show the file",
   "hide_file": "Hide the file",
   "hc": {
+    "unreadable": "hc doesn't read it: the file is hidden (its name starts with a dot).",
     "no_frontmatter": "hc can't read it: the first line must be ---.",
     "never_closes": "hc can't read it: the header never ends with ---.",
     "not_key_value": "hc can't read it: a header line isn't key: value:",

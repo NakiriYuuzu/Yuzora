@@ -303,6 +303,7 @@ const HERDR_CHANGES = new Set(["setShared", "run", "openOverlay", "closeOverlay"
 // What a `yuzora:*` host function does when called in a frame: these only read. Any other that a render reaches is
 // reported (`openTable` starts a job), so a new host call has to be looked at once.
 const HOST_READS = new Set([
+  "yuzora:acp.launcher", "yuzora:acp.status",
   "yuzora:core.getSetting", "yuzora:core.motion", "yuzora:core.panes", "yuzora:core.session", "yuzora:core.settingsPages", "yuzora:core.t", "yuzora:core.tokens",
   "yuzora:db.connections", "yuzora:db.history", "yuzora:db.result",
   "yuzora:git.logInfo", "yuzora:git.logRows", "yuzora:git.settings",

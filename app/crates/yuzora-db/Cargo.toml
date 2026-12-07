@@ -33,4 +33,5 @@ chrono = "0.4"
 uuid = { version = "1", default-features = false }
 
 [dev-dependencies]
+proptest = "1"
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }

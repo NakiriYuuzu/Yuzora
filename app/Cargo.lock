@@ -3885,6 +3885,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "png 0.17.16",
+ "proptest",
  "raw-window-handle",
  "regex",
  "serde",
@@ -3901,6 +3902,7 @@ dependencies = [
  "unicode-bidi",
  "windows-sys 0.61.2",
  "winresource",
+ "yuzora-acp",
  "yuzora-core",
  "yuzora-db",
  "yuzora-files",
@@ -11470,6 +11472,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuzora-acp"
+version = "0.1.4"
+dependencies = [
+ "async-channel",
+ "serde",
+ "serde_json",
+ "yuzora-core",
+]
+
+[[package]]
 name = "yuzora-core"
 version = "0.1.4"
 dependencies = [
@@ -11478,6 +11490,7 @@ dependencies = [
  "herdr-shell",
  "keyring",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
 ]
@@ -11494,6 +11507,7 @@ dependencies = [
  "gpui-base",
  "gpui-pre",
  "herdr-shell",
+ "proptest",
  "rusqlite",
  "rustls",
  "rustls-pki-types",
@@ -11523,6 +11537,7 @@ dependencies = [
  "ignore",
  "image",
  "libc",
+ "proptest",
  "quickjs-jit",
  "regex",
  "serde",
@@ -11587,6 +11602,7 @@ dependencies = [
  "gpui-pre",
  "libc",
  "notify",
+ "proptest",
  "regex",
  "serde_json",
  "tempfile",
@@ -11602,6 +11618,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
  "sysinfo 0.37.2",
@@ -11614,6 +11631,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "flate2",
+ "proptest",
  "serde_json",
  "yuzora-core",
 ]
@@ -11624,6 +11642,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "gethostname",
+ "proptest",
  "serde",
  "serde_json",
  "yuzora-core",
@@ -11635,6 +11654,7 @@ version = "0.1.4"
 dependencies = [
  "base64",
  "hmac 0.13.0",
+ "proptest",
  "russh",
  "russh-sftp",
  "serde",

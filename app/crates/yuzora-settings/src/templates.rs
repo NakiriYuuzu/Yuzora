@@ -18,7 +18,9 @@
 //! - `command` is required; `paste_gap_ms` is a whole number of milliseconds;
 //! - unknown keys are ignored by hc and kept here as written.
 //!
-//! The filename without `.md` is the name (a `name:` field is ignored).
+//! The filename without `.md` is the name (a `name:` field is ignored). A
+//! hidden file is listed too (`.rev.md` as `.rev`), but hc doesn't read it:
+//! `unreadable` (hc 0.1.18–0.1.22, `hc templates --json`).
 
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -297,6 +299,9 @@ impl Entry {
 
     /// hc's own verdict, as `hc templates` would give it.
     pub fn error(&self) -> Option<(&'static str, Option<String>)> {
+        if self.name.starts_with('.') {
+            return Some(("unreadable", None));
+        }
         match &self.parsed {
             Err(e) => Some((e.code(), e.detail().map(str::to_owned))),
             Ok(t) if t.field("command").is_empty() => Some(("no_command", None)),
@@ -335,7 +340,7 @@ impl Entry {
 }
 
 /// Every `*.md` file directly in `dir` (as hc lists them: lower-case `.md`,
-/// no subfolders), by name. A missing folder has none.
+/// hidden ones too, no subfolders), by name. A missing folder has none.
 pub fn list(dir: &Path) -> std::io::Result<Vec<Entry>> {
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -488,16 +493,23 @@ pub fn trash(dir: &Path, name: &str) -> std::io::Result<()> {
 
 // ---- another machine, through `hc exec --on` and its sh ----------------------
 
-/// The folder (first line), then each `.md` file as `\x1e<file>\x1f<text>`.
-/// A file past MAX_FILE (1 MiB) is listed without its text, as here; `\035`
-/// ends the listing, so a listing cut at exec's output cap never reads as whole.
+/// The folder (first line), then each `.md` file (hidden ones too, as here) as
+/// `\x1e<name bytes> <text bytes>\x1f<name><text>`: counted, so a name or text
+/// may hold any byte, the separators too. A file past MAX_FILE (1 MiB) is
+/// listed without its text, as here; `\035` ends the listing, so a listing
+/// cut at exec's output cap never reads as whole.
 pub const REMOTE_LIST: &str = r#"d="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/templates"
 printf '%s\n' "$d"
 if [ -d "$d" ]; then
-  for f in "$d"/*.md; do
+  for f in "$d"/*.md "$d"/.*.md; do
     [ -f "$f" ] || continue
-    printf '\036%s\037' "${f##*/}"
-    if [ $(( $(wc -c < "$f") )) -le 1048576 ]; then cat "$f"; fi
+    b=${f##*/}
+    # One that can't be read is left out, as here (dash would stop at an empty count).
+    n=$(wc -c < "$f") || continue
+    n=$((n))
+    [ "$n" -le 1048576 ] || n=0
+    printf '\036%d %d\037%s' $(( $(printf '%s' "$b" | wc -c) )) "$n" "$b"
+    [ "$n" -eq 0 ] || cat "$f"
   done
 fi
 printf '\035'
@@ -605,23 +617,36 @@ trash_file "$f" || exit 7
 }
 
 /// Reads [`REMOTE_LIST`]'s output: the folder and the templates in it, or
-/// `None` when it doesn't end as the script ends it (cut short).
-pub fn parse_remote_list(out: &str) -> Option<(String, Vec<Entry>)> {
-    let out = out.strip_suffix('\u{1d}')?;
-    let (dir, rest) = out.split_once('\n').unwrap_or((out, ""));
-    let dir = dir.trim_end_matches('/').to_owned();
-    let mut entries: Vec<Entry> = rest
-        .split('\u{1e}')
-        .filter(|p| !p.is_empty())
-        .filter_map(|part| {
-            let (file, text) = part.split_once('\u{1f}')?;
-            let name = file.strip_suffix(".md")?.to_owned();
-            Some(Entry::new(name, format!("{dir}/{file}"), text.to_owned()))
-        })
-        .collect();
+/// `None` when it doesn't end as the script ends it (cut short). As [`list`]
+/// reads them: a name that isn't UTF-8 is left out, a text is read lossily.
+pub fn parse_remote_list(out: &[u8]) -> Option<(String, Vec<Entry>)> {
+    let out = out.strip_suffix(b"\x1d")?;
+    let (dir, mut rest) = match out.iter().position(|&b| b == b'\n') {
+        Some(i) => (&out[..i], &out[i + 1..]),
+        None => (out, &[][..]),
+    };
+    let dir = String::from_utf8_lossy(dir).trim_end_matches('/').to_owned();
+    let mut entries = Vec::new();
+    while !rest.is_empty() {
+        let head = rest.strip_prefix(b"\x1e")?;
+        let counts = head.iter().position(|&b| b == 0x1f)?;
+        let (name_len, text_len) = std::str::from_utf8(&head[..counts]).ok()?.split_once(' ')?;
+        let (name_len, text_len): (usize, usize) = (name_len.parse().ok()?, text_len.parse().ok()?);
+        let record = &head[counts + 1..];
+        let end = name_len.checked_add(text_len)?;
+        let (file, text) = (record.get(..name_len)?, record.get(name_len..end)?);
+        rest = &record[end..];
+        let Some(name) = std::str::from_utf8(file).ok().and_then(|f| f.strip_suffix(".md")) else { continue };
+        entries.push(Entry::new(name.to_owned(), format!("{dir}/{name}.md"), String::from_utf8_lossy(text).into_owned()));
+    }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Some((dir, entries))
 }
+
+#[cfg(test)] #[path = "templates_proptests.rs"] mod proptests;
+
+#[cfg(test)]
+mod invariant_tests;
 
 #[cfg(test)]
 mod tests {
@@ -664,6 +689,8 @@ mod tests {
         assert_eq!(e("---\ncommand: pi\npaste_gap_ms: 99999999999999999999\n---\n"), Some("paste_gap_number"));
         assert_eq!(e("---\ncommand: pi\npaste_gap_ms: 100\nready: bogus\n---\n"), None, "hc doesn't refuse ready");
         assert_eq!(e("no header"), Some("no_frontmatter"));
+        let hidden = Entry::new(".rev".into(), ".rev.md".into(), "---\ncommand: pi\n---\n".into());
+        assert_eq!(hidden.error(), Some(("unreadable", None)), "hc lists a hidden one but doesn't read it");
     }
 
     #[test]
@@ -820,12 +847,12 @@ mod tests {
 
     #[test]
     fn reads_another_machines_listing() {
-        let out = "/home/p/.config/herdr-core/templates\n\u{1e}rev.md\u{1f}---\ncommand: pi\n---\nhi\n\u{1e}bad.md\u{1f}oops\u{1d}";
+        let out = b"/home/p/.config/herdr-core/templates\n\x1e6 23\x1frev.md---\ncommand: pi\n---\nhi\n\x1e6 4\x1fbad.mdoops\x1d";
         let (dir, l) = parse_remote_list(out).unwrap();
         assert_eq!(dir, "/home/p/.config/herdr-core/templates");
         assert_eq!(l.iter().map(|e| (e.name.as_str(), e.ok())).collect::<Vec<_>>(), [("bad", false), ("rev", true)]);
         assert_eq!(l[1].path, "/home/p/.config/herdr-core/templates/rev.md");
-        assert_eq!(parse_remote_list("/d\n\u{1d}").unwrap().1, []);
+        assert_eq!(parse_remote_list(b"/d\n\x1d").unwrap().1, []);
         assert!(parse_remote_list(&out[..out.len() - 10]).is_none(), "a listing cut short is no listing");
         assert!(REMOTE_LIST.contains(&MAX_FILE.to_string()), "the same limit as here");
     }
@@ -873,13 +900,13 @@ mod tests {
         assert_eq!(sh(&save, &["rev", text, "old", &cksum(b"edited"), ""]).status.code(), Some(0));
         assert_eq!(mode(&rev), 0o400);
         let out = sh(REMOTE_LIST, &[]);
-        let (dir, l) = parse_remote_list(&String::from_utf8_lossy(&out.stdout)).unwrap();
+        let (dir, l) = parse_remote_list(&out.stdout).unwrap();
         assert!(dir.ends_with("config/herdr-core/templates"));
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].text, text);
         // Rename: the new file is written, the old one leaves the folder.
         assert_eq!(sh(&save, &["review", text, "old", &sum, "rev"]).status.code(), Some(0));
-        let names = |out: std::process::Output| parse_remote_list(&String::from_utf8_lossy(&out.stdout)).unwrap().1.into_iter().map(|e| e.name).collect::<Vec<_>>();
+        let names = |out: std::process::Output| parse_remote_list(&out.stdout).unwrap().1.into_iter().map(|e| e.name).collect::<Vec<_>>();
         assert_eq!(names(sh(REMOTE_LIST, &[])), ["review"]);
         assert_eq!(mode(&d.join("config/herdr-core/templates/review.md")), 0o400, "a rename keeps the mode too");
         assert_eq!(sh(&remote_trash_script(), &["review"]).status.code(), Some(0));

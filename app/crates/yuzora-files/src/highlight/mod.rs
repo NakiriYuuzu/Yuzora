@@ -10,6 +10,9 @@ mod palette;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod invariant_tests;
+
 use std::{cell::RefCell, cmp::Reverse, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{Context, HighlightStyle, SharedString, Window};
@@ -337,10 +340,6 @@ impl TreeSitterHighlighter {
             syntax: Syntax::new(lang),
             folding: false,
         }
-    }
-
-    pub fn lang(&self) -> Lang {
-        self.syntax.lang
     }
 
     fn sync(&mut self, edits: &[InputEdit], text: &Rope) {

@@ -11,3 +11,6 @@ yuzora-core = { path = "../yuzora-core" }
 async-channel = "2"
 flate2 = "1"
 serde_json = "1"
+
+[dev-dependencies]
+proptest = "1"

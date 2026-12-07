@@ -558,10 +558,6 @@ impl DocView {
         cx.notify();
     }
 
-    pub fn seq(&self) -> u64 {
-        self.seq
-    }
-
     /// Resolves once something changed after `seen`.
     pub fn wait(&mut self, seen: u64) -> oneshot::Receiver<u64> {
         let (tx, rx) = oneshot::channel();
@@ -1470,6 +1466,7 @@ fn elsewhere(view: Entity<DocView>, owner: String, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
+#[cfg(test)] #[path = "docs_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -320,6 +320,8 @@ pub fn lookup(ctx: &Context, machines: &[Machine], key: &str) -> Result<HostDef>
     Ok(HostDef { id: format!("dest:{raw}"), name: raw.to_owned(), source: Source::Direct, resolved: from_destination(ctx, &cfg, &dest), machine: None, profile: None })
 }
 
+#[cfg(test)] #[path = "hosts_proptests.rs"] mod proptests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

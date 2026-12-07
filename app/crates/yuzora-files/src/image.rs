@@ -518,6 +518,7 @@ pub(crate) fn test_gif(size: u16, frames: usize) -> Vec<u8> {
     b
 }
 
+#[cfg(test)] #[path = "image_proptests.rs"] mod proptests;
 #[cfg(test)]
 mod tests {
     use super::*;

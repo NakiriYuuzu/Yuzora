@@ -1,9 +1,9 @@
 // Pieces every Yuzora settings page draws with, in the settings dialog's look
 // (frame/settings): a scrolling page, headings, rows, buttons, notes.
-// The same file ships in each yuzora-settings-* mod: a mod imports only its own folder.
+// Each yuzora-settings-* mod keeps its own copy with the pieces it uses: a mod imports only its own folder.
 
-import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar, Input } from "gpui-base";
+import { div } from "gpui-kit";
+import { v_flex, h_flex, Scrollbar } from "gpui-base";
 import { settings } from "herdr";
 import { motion } from "yuzora:core";
 
@@ -121,42 +121,10 @@ export function segmented(th, id, choices, current, pick) {
     );
 }
 
-/** A small label: source, state. */
-export function badge(th, text, color) {
-  return div().px(6).py(1).rounded(4).border_1().border_color(color ?? th.border).text_size(11).text_color(color ?? th.muted).child(text);
-}
-
 /** tone: "error", "warning", "ok", or muted. */
 export function note(th, text, tone) {
   const color = tone === "error" ? th.ansi1 : tone === "warning" ? th.blocked : tone === "ok" ? th.ansi2 : th.dim;
   return div().text_size(12).line_height("17px").text_color(color).child(text);
-}
-
-export function spinner(th) {
-  return svg("mods/workspace-chrome/spinner.svg").size(12).text_color(th.working).spin(900);
-}
-
-/** A labeled input: the label over it, a hint (or problem) under it. */
-export function field(th, label, control, hint, tone) {
-  return v_flex()
-    .gap(4)
-    .child(div().text_size(12).text_color(th.muted).child(label))
-    .child(control)
-    .when(Boolean(hint), (el) => el.child(note(th, hint, tone)));
-}
-
-/** An Input in the dialog's frame. */
-export function input(th, state, focused, mono) {
-  return Input.new(state)
-    .h(30)
-    .px(10)
-    .rounded(7)
-    .border_1()
-    .border_color(focused ? th.accent : th.input)
-    .bg(th.background)
-    .text_size(13)
-    .text_color(th.foreground)
-    .when(Boolean(mono), (el) => el.font_family(mono));
 }
 
 /** A clickable line in a list. */

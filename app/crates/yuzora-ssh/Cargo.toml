@@ -22,3 +22,4 @@ sha1 = "0.11"
 zeroize = "1"
 
 [dev-dependencies]
+proptest = "1"

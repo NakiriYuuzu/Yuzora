@@ -412,6 +412,10 @@ pub struct RowEdit {
 }
 
 #[cfg(test)]
+#[path = "model_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

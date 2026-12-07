@@ -241,3 +241,5 @@ impl Manager {
         Ok(self.edits.get(id).map(|e| e.info()).ok_or_else(SshError::closed)?)
     }
 }
+
+#[cfg(test)] #[path = "edit_proptests.rs"] mod proptests;

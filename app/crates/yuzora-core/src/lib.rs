@@ -26,6 +26,9 @@ pub mod settings;
 pub mod spawn;
 pub mod tokens;
 
+#[cfg(test)]
+mod invariant_tests;
+
 pub use herdr_shell::{HostArguments, HostError, HostModule, HostObject, HostValue};
 
 /// Yuzora's version: the app's, and every yuzora-* crate's.
