@@ -231,7 +231,7 @@ fn panel(cx: &mut TestAppContext, staged: &Staged, link: &str, answer: Value) ->
         .unwrap()
         .with_host_module(settings)
         .unwrap();
-    gpui_shell::policy::set_default(policy);
+    herdr_shell::policy::set_default(policy);
     std::fs::write(staged.0.join("main.js"), format!(
         "import Real from './mods/yuzora-settings-mods/main.js'; import {{ InputState, v_flex }} from 'gpui-base'; \
          import {{ theme }} from 'herdr'; import {{ note }} from 'probe'; \

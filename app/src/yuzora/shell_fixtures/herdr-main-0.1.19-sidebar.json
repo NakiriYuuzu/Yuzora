@@ -1,0 +1,65 @@
+{
+  "id": "sidebar",
+  "type": "column",
+  "size": {
+    "px": 268
+  },
+  "min": 44,
+  "max": 480,
+  "background": "chrome",
+  "resizable": false,
+  "children": [
+    {
+      "id": "brand",
+      "type": "block",
+      "size": {
+        "px": 46
+      },
+      "window_drag": true,
+      "content": {
+        "mod": "workspace-chrome"
+      }
+    },
+    {
+      "id": "sidebar-lists",
+      "type": "column",
+      "children": [
+        {
+          "id": "spaces",
+          "type": "block",
+          "size": {
+            "weight": 1
+          },
+          "min": 90,
+          "content": {
+            "mod": "spaces"
+          }
+        },
+        {
+          "id": "agents",
+          "type": "block",
+          "size": {
+            "weight": 1
+          },
+          "min": 90,
+          "content": {
+            "mod": "agents"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sidebar-footer",
+      "type": "block",
+      "size": {
+        "px": 69
+      },
+      "content": {
+        "mod": "workspace-chrome",
+        "props": {
+          "footer": true
+        }
+      }
+    }
+  ]
+}

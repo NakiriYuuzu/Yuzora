@@ -6,7 +6,7 @@ v0.1.0-beta.2 以 [herdr-app](https://github.com/herdrdev/herdr-app)（Rust＋GP
 
 - 架構決策（ADR）：`docs/beta2/architecture.md`。lane 範圍、目錄所有權、共用檔規則與流程：`docs/beta2/lanes.md`。各功能的設計與限制：`docs/beta2/<lane>.md`（shell、git、db、ssh、files、settings、release、perf、herdr-compat）。研究資料：`docs/beta2/research/`。
 - `app/` 是獨立的 Cargo workspace，有自己的 `Cargo.lock` 與 target（`app/target`）。版本 `0.1.0-beta.2`，app 與所有 `yuzora-*` crate 共用。Cargo package 與執行檔維持上游名稱 `herdr-app`，打包後才叫 `Yuzora.app`／`yuzora`。
-- **三層**：herdr 殼（上游 `app/src`、上游 mods 與 frame）→ Yuzora Rust 原生層（`app/crates/yuzora-*`，各提供 gpui-shell `HostModule`：async 函式與原生元件，JS 以 `import … from "yuzora:<name>"` 使用）→ Yuzora JS mods（`app/defaults/mods/yuzora-*`，組合側欄模式與 tool pane，使用者可 `mod.clone` 後修改）。
+- **三層**：herdr 殼（上游 `app/src`、上游 mods 與 frame）→ Yuzora Rust 原生層（`app/crates/yuzora-*`，各提供 herdr-shell `HostModule`：async 函式與原生元件，JS 以 `import … from "yuzora:<name>"` 使用）→ Yuzora JS mods（`app/defaults/mods/yuzora-*`，組合側欄模式與 tool pane，使用者可 `mod.clone` 後修改）。
 - herdr-core（`hc`）執行終端機與 machines，app 只畫畫面；遠端 Space 的 Git、Files 等走 `hc exec --on <machine>`（`yuzora_core::remote`）。
 - 對上游檔只做最少改動，並以 `// yuzora:`（lane 用 `// yuzora(L<n>):`）註記。能新增檔案就不改上游檔。測試也一樣：Yuzora 的測試放自己的檔，再掛進上游的測試模組（例如 `app/src/window/yuzora_*_tests.rs` 由 `window.rs` 的 `include!` 帶入）；加在上游測試檔裡，每次同步都會和上游新增的測試衝突。
 - 上游同步：`app/scripts/yuzora/sync-pull <上游 tag>`（`git subtree pull --squash` 加上每次發版固定衝突的解法），merge commit 之後跑 `app/scripts/yuzora/sync-check`。L0 PR 與上游同步 PR 必須用 merge commit 合併，否則會弄丟 subtree metadata。
@@ -73,7 +73,7 @@ scripts/yuzora/package             # release build 並打包到 dist/（YUZORA_P
 - merge pane 的編輯與結果邏輯有 bun 測試：`bun test scripts/yuzora-git-merge.test.ts`（在 `app/` 下執行）。
 - 測試不得讀寫真實的 app home：Yuzora 自己的檔案一律經 `settings::own_dir()`（測試時指向暫存目錄）。
 - 測試：`cargo test --locked -p yuzora-git`（每個測試在暫存 repo 上跑真的 git）。大型 repo 效能：`YUZORA_GIT_PERF_REPO=<repo> cargo test -p yuzora-git --lib --config 'profile.dev.package.yuzora-git.opt-level=2' -- --ignored --nocapture perf`，只對 clone 出來的複本量。
-- mods 的 `v_virtual_list` item renderer 裡不能註冊事件（gpui-shell 會丟例外、清單整個不畫，`check-mods` 抓不到）：用清單的 `on_item_click`／`on_item_secondary_click`。
+- mods 的 `v_virtual_list` item renderer 裡不能註冊事件（herdr-shell 會丟例外、清單整個不畫，`check-mods` 抓不到）：用清單的 `on_item_click`／`on_item_secondary_click`。
 - 實機時 mods 可以熱更新：app 執行中把 `app/defaults/mods/<mod>` 複製到隔離 app home 的 `mods/<mod>`（換新 binary 重啟時，與內建版本不同的副本會被搬到 `<mod>-edited`，改裝內建版本）；`herdr-app do tab.new` 要用旗標形式（`--mod … --props '{…}'`），單一 JSON 物件會掉 `mod`。
 <!-- yuzora:lane:L2:end -->
 

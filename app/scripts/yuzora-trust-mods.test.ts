@@ -371,15 +371,17 @@ test("the default mods run git only where it was looked at", async () => {
   const seen: Record<string, number> = {};
   for (const entry of await readdir(mods, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const file = new URL(`${entry.name}/main.js`, mods);
-    if (!existsSync(file)) continue;
-    const src = await readFile(file, "utf8");
-    const n = (src.match(/exec\(\s*"git"/g) ?? []).length;
-    if (n) seen[entry.name] = n;
-    for (const [, a, b] of src.matchAll(/function\s+(\w+)\s*\([^)]*\)\s*\{\n[^\n]*exec\(\s*"git"|(\w+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*exec\(\s*"git"/g)) {
-      const name = a ?? b;
-      seen[`${entry.name} ${name}()`] = (src.match(new RegExp(`(?<![\\w.]|function )${name}\\(`, "g")) ?? []).length;
+    // Every file of a mod: sheet-side (0.1.20) runs its git in spaces.js and menus.js.
+    for (const js of (await readdir(new URL(`${entry.name}/`, mods))).filter((n) => n.endsWith(".js")).sort()) {
+      const at = js === "main.js" ? entry.name : `${entry.name}/${js}`;
+      const src = await readFile(new URL(`${entry.name}/${js}`, mods), "utf8");
+      const n = (src.match(/exec\(\s*"git"/g) ?? []).length;
+      if (n) seen[at] = n;
+      for (const [, a, b] of src.matchAll(/function\s+(\w+)\s*\([^)]*\)\s*\{\n[^\n]*exec\(\s*"git"|(\w+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>\s*exec\(\s*"git"/g)) {
+        const name = a ?? b;
+        seen[`${at} ${name}()`] = (src.match(new RegExp(`(?<![\\w.]|function )${name}\\(`, "g")) ?? []).length;
+      }
     }
   }
-  expect(seen).toEqual({ changes: 5, "changes git()": 4, files: 2, menu: 2, "menu checkout()": 1, spaces: 2, worktree: 1, "worktree git()": 16 });
+  expect(seen).toEqual({ changes: 5, "changes git()": 4, files: 2, menu: 2, "menu checkout()": 1, "sheet-side/menus.js": 2, "sheet-side/spaces.js": 2, spaces: 2, worktree: 1, "worktree git()": 16 });
 });

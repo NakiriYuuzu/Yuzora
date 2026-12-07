@@ -378,7 +378,7 @@ fn status(text: String, muted: Hsla) -> AnyElement {
 
 /// The `ImageView` component: `ImageView.new(id, {path, on?, rev?, fit?: "contain" | "actual", colors?})`.
 pub fn image_component(
-    args: gpui_shell::ComponentArgs<'_>,
+    args: herdr_shell::ComponentArgs<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {

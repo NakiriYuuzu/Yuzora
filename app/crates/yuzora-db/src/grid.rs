@@ -25,7 +25,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render,
-    ScrollWheelEvent,
+    ScrollEvent,
     ScrollHandle, ScrollStrategy, StatefulInteractiveElement, Styled, Subscription, Task,
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
@@ -492,7 +492,7 @@ impl Grid {
                 // Saving with the editor still open keeps the cell first: the
                 // same as Enter, then Write back. Not while an input method is
                 // composing: the unchosen text would be written as the cell.
-                "s" if m.secondary() => {
+                "s" if m.secondary(cx) => {
                     if !self.composing(window, cx) {
                         self.write_back(window, cx);
                         self.focus.focus(window, cx);
@@ -519,8 +519,8 @@ impl Grid {
             "right" | "tab" => Some((head.0, (head.1 + 1).min(cols - 1))),
             "pageup" => Some((head.0.saturating_sub(20), head.1)),
             "pagedown" => Some(((head.0 + 20).min(rows - 1), head.1)),
-            "home" if m.secondary() => Some((0, head.1)),
-            "end" if m.secondary() => Some((rows - 1, head.1)),
+            "home" if m.secondary(cx) => Some((0, head.1)),
+            "end" if m.secondary(cx) => Some((rows - 1, head.1)),
             _ => None,
         };
         if let Some(pos) = moved {
@@ -531,15 +531,15 @@ impl Grid {
             return;
         }
         match event.keystroke.key.as_str() {
-            "c" if m.secondary() => self.copy(cx),
-            "s" if m.secondary() => self.write_back(window, cx),
-            "a" if m.secondary() => {
+            "c" if m.secondary(cx) => self.copy(cx),
+            "s" if m.secondary(cx) => self.write_back(window, cx),
+            "a" if m.secondary(cx) => {
                 self.anchor = Some((0, 0));
                 self.head = Some((rows - 1, cols - 1));
                 cx.notify();
             }
-            "enter" if !m.secondary() => self.start_editing(head, window, cx),
-            "backspace" | "delete" if m.secondary() => self.set_null(cx),
+            "enter" if !m.secondary(cx) => self.start_editing(head, window, cx),
+            "backspace" | "delete" if m.secondary(cx) => self.set_null(cx),
             "escape" => {
                 self.anchor = None;
                 self.head = None;
@@ -890,7 +890,7 @@ impl Render for Grid {
                         .child(
                             uniform_list("rows", count, cx.processor(|this, range, _, cx| this.rows(range, cx)))
                                 .track_scroll(&self.list)
-                                .on_scroll_wheel(cx.listener(|_, _: &ScrollWheelEvent, window, cx| {
+                                .on_scroll(cx.listener(|_, _: &ScrollEvent, window, cx| {
                                     cx.on_next_frame(window, |_, _, cx| cx.notify());
                                 }))
                                 .flex_1()

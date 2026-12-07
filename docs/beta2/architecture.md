@@ -79,7 +79,7 @@ herdr-core 每台機器依名稱存一份 layout 文件（`doc.get`／`doc.set {
 ### D6. 三層架構
 
 1. **herdr 殼**：上游程式碼（`app/src`、`app/defaults` 的上游 mods／frame、`app/vendor`）。盡量不改。
-2. **Yuzora Rust 原生層**：`app/crates/yuzora-*`。每個 crate 提供一個 gpui-shell `HostModule`，JS 端以 `import { … } from "yuzora:<name>"` 使用。async 函式（DB 連線、SSH session、git、大量檔案 I/O）和重量級原生元件（資料表格、分支圖、diff／merge view、程式碼編輯器，`HostModule::component`）都放在這層。
+2. **Yuzora Rust 原生層**：`app/crates/yuzora-*`。每個 crate 提供一個 herdr-shell `HostModule`，JS 端以 `import { … } from "yuzora:<name>"` 使用。async 函式（DB 連線、SSH session、git、大量檔案 I/O）和重量級原生元件（資料表格、分支圖、diff／merge view、程式碼編輯器，`HostModule::component`）都放在這層。
 3. **Yuzora JS mods**：`app/defaults/mods/yuzora-*`。負責組合側欄模式與工具 pane。使用者可以 `mod.clone` 後修改，這就是 Yuzora 的「原生 MOD」。
 
 `yuzora-core` 是第 2 層的共用底座，lane crate 都只依賴它：
@@ -210,4 +210,4 @@ merge commit 之後執行 `app/scripts/yuzora/sync-check`，會依序做上面�
 - `docs/beta2/research/intellij-git-research.md`：IntelliJ Git 功能清單與效能架構（L2 必讀）。
 - `docs/beta2/research/design/p1-outline.txt`～`p6-outline.txt`：設計稿 6 張畫板的結構大綱（p6＝共用側欄 5 模式）。
 - 設計稿原檔（11 MB）不進 repo，位置在 `/Users/yuuzu/HanaokaYuuzu/App/Tauri/.yuzora-lanes/beta2-research/design/Yuzora ADE Redesign × GPUI Kit.html`；同目錄的 `p<N>/markup.html`、`logic.js` 是解包結果，`unpack*.py`、`outline.py` 是解包腳本。
-- herdr-app 的 mod API：`app/defaults/herdr.d.ts`、`app/defaults/AGENTS.md`；HostModule：`app/vendor/gpui-kit/crates/shell/src/host_modules.rs`。
+- herdr-app 的 mod API：`app/defaults/herdr.d.ts`、`app/defaults/AGENTS.md`；HostModule：`app/crates/herdr-shell/src/host_modules.rs`（v0.1.20 起；之前在 `app/vendor/gpui-kit/crates/shell`）。

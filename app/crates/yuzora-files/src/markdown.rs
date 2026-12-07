@@ -704,7 +704,7 @@ fn text_markdown(
 /// The `Markdown` component: `Markdown.new(id, {doc, colors?})` follows a
 /// document, `Markdown.new(id, {text, colors?})` draws a string.
 pub fn markdown_component(
-    args: gpui_shell::ComponentArgs<'_>,
+    args: herdr_shell::ComponentArgs<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {

@@ -38,13 +38,13 @@ pub struct Ask<'a> {
 
 /// What `command` would lose. Closing a pane, tab or Space loses a document
 /// one of its panes holds and no other pane does; quitting, closing the window
-/// and restarting into an update lose every unsaved document.
+/// and restarting (into an update or not, `app.restart`) lose every unsaved document.
 pub fn asks<'a>(command: &str, args: &Value, model: &Model, docs: &'a [Doc]) -> Option<Ask<'a>> {
     if !docs.iter().any(|d| d.dirty) {
         return None;
     }
     let mut lost: Vec<&Doc> = match command {
-        "app.quit" | "window.close" | "app.update" => docs.iter().filter(|d| d.dirty).collect(),
+        "app.quit" | "window.close" | "app.update" | "app.restart" => docs.iter().filter(|d| d.dirty).collect(),
         "pane.close" | "tab.close" | "space.close" => {
             let closing: HashSet<&str> = closing(command, args, model)?.into_iter().map(|n| n.id.as_str()).collect();
             let shown = Shown::new(docs);
@@ -136,7 +136,7 @@ fn open_docs(cx: &gpui::App) -> Vec<Doc> {
 /// asked only for it) fails by itself, losing nothing, so it is not asked.
 pub fn dialog(command: &str, args: &Value, model: &Model, update_ready: impl FnOnce() -> bool, cx: &gpui::App) -> Option<Value> {
     match command {
-        "pane.close" | "tab.close" | "space.close" | "app.quit" | "window.close" => {}
+        "pane.close" | "tab.close" | "space.close" | "app.quit" | "window.close" | "app.restart" => {}
         "app.update" if update_ready() => {}
         _ => return None,
     }
@@ -229,13 +229,14 @@ mod tests {
         asks(command, &args, model, docs).map(|a| a.docs.iter().map(|d| d.id).collect())
     }
 
-    const EVERY: [(&str, &str); 6] = [
+    const EVERY: [(&str, &str); 7] = [
         ("pane.close", r#"{"pane":"e1"}"#),
         ("tab.close", r#"{"id":"files"}"#),
         ("space.close", r#"{"id":"s1","confirmed":true}"#),
         ("app.quit", "{}"),
         ("window.close", "{}"),
         ("app.update", "{}"),
+        ("app.restart", "{}"),
     ];
 
     #[test]
@@ -344,7 +345,7 @@ mod tests {
         let m = world();
         let docs = [doc(1, "/elsewhere/kept.txt", true)];
         for (command, args) in EVERY {
-            let quits = matches!(command, "app.quit" | "window.close" | "app.update");
+            let quits = matches!(command, "app.quit" | "window.close" | "app.update" | "app.restart");
             let expected = quits.then(|| vec![1]);
             assert_eq!(asked(command, serde_json::from_str(args).unwrap(), &m, &docs), expected, "{command}");
         }

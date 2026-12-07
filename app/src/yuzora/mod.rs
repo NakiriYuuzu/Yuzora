@@ -9,7 +9,7 @@
 //! - [`with_modules`]: every `yuzora:*` HostModule, for each mod copy.
 //! - The default layout and the core layout document Yuzora uses.
 
-use gpui_shell::policy::Policy;
+use herdr_shell::policy::Policy;
 use std::path::{Path, PathBuf};
 
 pub mod dock;
@@ -68,7 +68,7 @@ fn init_once() {
 }
 
 /// Every Yuzora module: `yuzora:core` (for this mod's strings) and one per lane.
-pub fn host_modules(mod_name: &str) -> Vec<gpui_shell::HostModule> {
+pub fn host_modules(mod_name: &str) -> Vec<herdr_shell::HostModule> {
     vec![
         yuzora_core::host_module_for(mod_name),
         yuzora_shell::host_module(),

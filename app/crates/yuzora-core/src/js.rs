@@ -8,7 +8,7 @@
 //! reads that mod's own strings.
 
 use crate::host::{arg, error, from_host, opt_str, to_host, vars};
-use gpui_shell::{HostModule, HostObject, HostValue};
+use herdr_shell::{HostModule, HostObject, HostValue};
 use serde_json::Value;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -171,7 +171,7 @@ pub fn module(mod_name: &str) -> HostModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_shell::HostArguments;
+    use herdr_shell::HostArguments;
     use serde_json::json;
 
     #[test]

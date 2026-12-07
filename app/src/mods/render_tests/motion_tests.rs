@@ -3,10 +3,10 @@
 //! frame painted a background (`painted_quads`), not the description, which only names the target.
 use super::*;
 use gpui::{Entity, VisualTestContext};
-use gpui_shell::ShellRoot;
+use herdr_shell::ShellRoot;
 use std::ops::Deref;
 
-/// The zoom is one value for the whole process (`gpui_shell::set_pixel_scale`), and the tests beside this one read
+/// The zoom is one value for the whole process (`herdr_shell::set_pixel_scale`), and the tests beside this one read
 /// exact pixels at zoom 1. A test that changes it therefore runs alone, in a test process of its own: this returns
 /// true there, and elsewhere runs the test in that process, checks it passed and returns false.
 fn alone(name: &str) -> bool {
@@ -83,12 +83,12 @@ fn shipped(name: &str) -> String {
 impl Rig {
     fn mount(cx: &mut TestAppContext, staged: &Staged, main: &str, o: Opts) -> Self {
         if o.zoom != 1.0 {
-            gpui_shell::set_pixel_scale(o.zoom);
+            herdr_shell::set_pixel_scale(o.zoom);
         }
         let calls = Rc::new(RefCell::new(Calls::default()));
         // "When Yuzora opens" is applied once per run by the first dock: as if that was done, so what the person
         // set never reaches these copies.
-        let this_run = from_host(&yuzora_core::host_module().call("session", &gpui_shell::HostArguments::new(Vec::<HostValue>::new())).unwrap());
+        let this_run = from_host(&yuzora_core::host_module().call("session", &herdr_shell::HostArguments::new(Vec::<HostValue>::new())).unwrap());
         calls.borrow_mut().shared.insert("yuzora.startup.applied".into(), this_run);
         for (key, value) in &o.shared {
             calls.borrow_mut().shared.insert((*key).into(), value.clone());
@@ -117,7 +117,7 @@ impl Rig {
         for m in crate::yuzora::host_modules("").into_iter().filter(|m| m.name() != yuzora_perf::NAME) {
             policy = policy.with_host_module(m).unwrap();
         }
-        gpui_shell::policy::set_default(policy.with_host_module(perf_stub(perf.clone())).unwrap());
+        herdr_shell::policy::set_default(policy.with_host_module(perf_stub(perf.clone())).unwrap());
         std::fs::write(staged.0.join("main.js"), main).unwrap();
         let runtime = ShellRuntime::new_isolated().unwrap();
         let mut mounted = None;
@@ -167,7 +167,7 @@ impl Rig {
 
     /// The person changes the zoom: the pixel lengths scale and the mod, which reads `settings()`, renders again.
     fn set_zoom(&mut self, zoom: f32) {
-        gpui_shell::set_pixel_scale(zoom);
+        herdr_shell::set_pixel_scale(zoom);
         self.settings.borrow_mut()["zoom"] = json!(zoom);
         self.refresh();
     }
@@ -193,9 +193,10 @@ impl Rig {
     }
 
     /// Every quad the last frame painted that is not fully transparent, in logical pixels: x, y, width, height.
+    /// gpui 0.3.14 paints a rounded quad in parts (its middle and each edge) that share its bounds: one each.
     fn quads(&mut self) -> Vec<(f32, f32, f32, f32, gpui::Background)> {
         let scale = self.visual.update(|window, _| window.scale_factor());
-        self.visual.update(|window, _| {
+        let all: Vec<_> = self.visual.update(|window, _| {
             window
                 .painted_quads()
                 .into_iter()
@@ -205,7 +206,14 @@ impl Rig {
                     (b.origin.x.as_f32() / scale, b.origin.y.as_f32() / scale, b.size.width.as_f32() / scale, b.size.height.as_f32() / scale, q.background)
                 })
                 .collect()
-        })
+        });
+        let mut quads = Vec::new();
+        for q in all {
+            if !quads.contains(&q) {
+                quads.push(q);
+            }
+        }
+        quads
     }
 
     /// The quads that are `w`×`h`, top to bottom.
@@ -436,11 +444,21 @@ fn the_mode_bar_selection_is_painted_under_the_button(cx: &mut TestAppContext) {
     let chip: gpui::Background = gpui::rgb(u32::from_str_radix(tokens["status"]["done"]["color"].as_str().unwrap().trim_start_matches('#'), 16).unwrap()).into();
     let (selected, chips) = rig.visual.update(|window, _| {
         let quads = window.painted_quads();
-        let order = |background: gpui::Background| quads.iter().filter(|q| q.background == background).map(|q| q.order).collect::<Vec<_>>();
+        // gpui 0.3.14: a rounded quad is painted in parts with its bounds, each quad counts once (by its first part);
+        // the quads of a layer share one order and are drawn in the order of the list, which is sorted by order.
+        let order = |background: gpui::Background| {
+            let mut seen: Vec<(gpui::Bounds<gpui::ScaledPixels>, _)> = Vec::new();
+            for (i, q) in quads.iter().enumerate().filter(|(_, q)| q.background == background) {
+                if !seen.iter().any(|(b, _)| *b == q.bounds) {
+                    seen.push((q.bounds, (q.order, i)));
+                }
+            }
+            seen.into_iter().map(|(_, order)| order).collect::<Vec<_>>()
+        };
         (order(theme_color("selected")), order(chip))
     });
     assert_eq!((selected.len(), chips.len()), (1, 1), "the selection and the badge of the mode shown are painted");
-    assert!(chips[0] > selected[0], "the selection (order {}) is painted over the badge (order {})", selected[0], chips[0]);
+    assert!(chips[0] > selected[0], "the selection (order {:?}) is painted over the badge (order {:?})", selected[0], chips[0]);
     rig.done();
 }
 

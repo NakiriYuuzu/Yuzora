@@ -351,7 +351,7 @@ fn paint_text(shaped: &ShapedLine, origin: Point<Pixels>, line_height: Pixels, c
     let (ascent, descent, font_size) = (shaped.ascent, shaped.descent, shaped.font_size);
     let baseline = (line_height - ascent - descent) / 2. + ascent;
     let clip = window.content_mask().bounds;
-    window.paint_layer(Bounds { origin, size: gpui::size(shaped.width, line_height) }, |window| {
+    window.paint_layer(|window| {
         let mut parts = Parts { paints, next: 0, last: 0 };
         for run in &shaped.runs {
             let glyph = cx.text_system().bounding_box(run.font_id, font_size).size;
@@ -392,14 +392,6 @@ impl<'a> Parts<'a> {
             self.next += 1;
         }
         self.paints.get(self.next).filter(|p| p.at.start <= at)
-    }
-}
-
-impl IntoElement for DiffLine {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 
