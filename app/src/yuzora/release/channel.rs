@@ -131,6 +131,10 @@ pub fn plausible(version: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "channel_invariants.rs"]
+mod invariants;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
