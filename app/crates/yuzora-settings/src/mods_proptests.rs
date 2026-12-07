@@ -96,7 +96,6 @@ proptest! {
     /// tries `<name>-2`, `<name>-3`… until one is a Windows name, so a name
     /// none of those can be makes the install plan loop for ever.
     #[test]
-    #[ignore = "finding: a layout named like nul.old.json never gets a Windows name, so plan_for(.., true) loops for ever (counterexample: stem \"nul.old\")"]
     fn every_layout_name_has_a_windows_name_to_go_to(device in prop::sample::select(vec!["CON", "nul", "com1", "LPT³", "aux"]), rest in "[a-z]{1,4}") {
         let safe = windows_safe(&format!("{device}.{rest}"));
         prop_assert!(std::iter::once(safe.clone()).chain((2..64).map(|i| format!("{safe}-{i}"))).any(|n| crate::templates::windows_name(&n)), "{:?}", safe);
