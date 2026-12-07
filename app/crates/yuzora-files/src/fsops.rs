@@ -2311,6 +2311,10 @@ pub fn valid_name(name: &str) -> bool {
 
 #[cfg(test)] #[path = "fsops_proptests.rs"] mod proptests;
 #[cfg(test)]
+#[path = "fsops_invariants.rs"]
+mod invariants;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -152,9 +152,10 @@ pub fn reach(repo: &Repo, cmd: Git, from_user: bool) -> GitResult<Output> {
 /// Which of git's own transports the person's config allows, as git decides
 /// (`protocol.<name>.allow`, else `protocol.allow`, else its defaults:
 /// `file` only for a URL from the person, which a submodule's isn't), from
-/// `git config --get-regexp '^protocol\.'`; `:`-separated.
+/// `git config --get-regexp '^protocol\.'`; `:`-separated. A key with no
+/// value (`allow` alone) is one git dies reading: it allows nothing.
 fn transports(config: &str, from_user: bool) -> String {
-    let get = |key: &str| config.lines().rev().filter_map(|l| l.split_once(' ')).find(|(k, _)| *k == key).map(|(_, v)| v.to_ascii_lowercase());
+    let get = |key: &str| config.lines().rev().map(|l| l.split_once(' ').unwrap_or((l, ""))).find(|(k, _)| *k == key).map(|(_, v)| v.to_ascii_lowercase());
     let allowed = |t: &str| match get(&format!("protocol.{t}.allow")).or_else(|| get("protocol.allow")).as_deref() {
         Some("always") => true,
         Some("user") => from_user,
@@ -205,6 +206,10 @@ pub fn trust(repo: &Repo) -> GitResult<Value> {
     repo.invalidate(crate::status::Scope::All);
     Ok(serde_json::json!({ "ok": true }))
 }
+
+#[cfg(all(test, unix))]
+#[path = "trust_invariants.rs"]
+mod invariants;
 
 #[cfg(all(test, unix))]
 mod tests {
