@@ -1,5 +1,5 @@
 //! Helpers for a lane crate's `host_module()`: JSON in and out of the
-//! script boundary, and the module naming rule (`yuzora:<lane>`).
+//! script boundary.
 //!
 //! A HostModule's `declarations` must name every function it registers and
 //! nothing else (`HostModule::validate` refuses a mismatch at startup), so a
@@ -7,11 +7,6 @@
 
 use gpui_shell::{HostArguments, HostError, HostValue};
 use serde_json::{Map, Number, Value};
-
-/// The import specifier for a lane: `yuzora:git`, `yuzora:db`, …
-pub fn module_name(lane: &str) -> String {
-    format!("yuzora:{lane}")
-}
 
 pub fn to_host(v: &Value) -> HostValue {
     match v {
@@ -74,6 +69,5 @@ mod tests {
     fn json_round_trips_through_host_values() {
         let v = json!({ "n": 3, "f": 1.5, "s": "字", "a": [true, null], "o": { "k": -2 } });
         assert_eq!(from_host(&to_host(&v)), v);
-        assert_eq!(module_name("git"), "yuzora:git");
     }
 }

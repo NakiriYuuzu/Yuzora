@@ -558,10 +558,6 @@ impl DocView {
         cx.notify();
     }
 
-    pub fn seq(&self) -> u64 {
-        self.seq
-    }
-
     /// Resolves once something changed after `seen`.
     pub fn wait(&mut self, seen: u64) -> oneshot::Receiver<u64> {
         let (tx, rx) = oneshot::channel();
