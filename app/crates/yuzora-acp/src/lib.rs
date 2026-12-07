@@ -39,27 +39,42 @@ export type Entry =
   | { type: "user"; text: string } | { type: "agent"; text: string } | { type: "thought"; text: string }
   | ({ type: "tool" } & ToolCall) | { type: "plan"; items: PlanItem[] } | { type: "error"; text: string };
 export interface PermissionOption { id: string; name: string; kind: "allow_once" | "allow_always" | "reject_once" | "reject_always" | "other" }
-/** The agent waits for one of options, for tool call tool. */
-export interface PermissionAsk { tool: string; title: string; options: PermissionOption[] }
+/** The agent waits for one of options, for tool call tool. id: the request, which answer names. */
+export interface PermissionAsk { id: string; tool: string; title: string; options: PermissionOption[] }
+/** permission: the open request; one the agent asks meanwhile shows once this one is answered. */
 export interface Transcript { rev: number; phase: Phase; entries: Entry[]; permission: PermissionAsk | null }
 /** How agent (Herdr's program key: "claude", "codex", "gemini", "opencode") starts as an ACP server, or null. */
 export function launcher(agent: string | null): { label: string; argv: string[] } | null;
-/** Starts terminal's ACP session of agent in cwd (local folders), or reattaches to the one running; one that ended starts again.
+/** Starts terminal's ACP session of agent in cwd (local folders), or reattaches to the one running there.
+ *  One that ended, or runs another agent or in another folder, is closed (its agent stopped) and starts again.
  *  Resolves with the folder it runs in, symlinks resolved: the agent reports paths from there. */
 export function open(terminal: string, agent: string, cwd: string): Promise<string>;
 /** terminal's transcript once its rev is past since (at once when the session has ended or closed). Throws [no_session]. */
 export function transcript(terminal: string, since: number): Promise<Transcript>;
 /** Sends the person's message: a turn starts. Throws [busy], [starting], [ended], [no_session]. */
 export function send(terminal: string, text: string): Promise<null>;
-/** Asks the agent to stop the turn (an open permission request is answered as cancelled). */
+/** Asks the agent to stop the turn (every permission request waiting is answered as cancelled). */
 export function cancel(terminal: string): null;
-/** Answers the open permission request with one of its option ids, or null for cancelled. */
-export function answer(terminal: string, option: string | null): null;
+/** Answers permission request request (PermissionAsk.id) with one of its option ids, or null for cancelled.
+ *  Throws [stale] when request is not the open one (answered, withdrawn, or still waiting), [bad_option], [no_session]. */
+export function answer(terminal: string, request: string, option: string | null): null;
 /** Ends terminal's session and stops its agent. */
 export function close(terminal: string): null;
 /** terminal's session in one word, for the pane header (it redraws when this changes), or null without one. */
 export function status(terminal: string): "starting" | "ready" | "working" | "asking" | "ended" | null;
 "#;
+
+/// `cwd` with its links resolved: an agent reports real paths (/private/tmp,
+/// not /tmp), so it starts in the real folder. `cwd` itself when that fails.
+fn real_folder(cwd: &str) -> String {
+    std::fs::canonicalize(cwd).ok().and_then(|p| usual(&p)).unwrap_or_else(|| cwd.to_owned())
+}
+
+/// A resolved path as the agent gets it for its folder: on Windows
+/// `canonicalize` gives `\\?\C:\…`, which goes in its usual form, `C:\…`.
+fn usual(path: &std::path::Path) -> Option<String> {
+    path.to_str().map(yuzora_core::paths::plain_str)
+}
 
 fn session_of(a: &HostArguments) -> Result<Arc<session::Session>, HostError> {
     let terminal = a.string(0)?;
@@ -87,8 +102,7 @@ pub fn host_module() -> HostModule {
             std::thread::Builder::new()
                 .name("yuzora-acp-open".into())
                 .spawn(move || {
-                    // An agent reports real paths (/private/tmp, not /tmp), so it starts in the real folder.
-                    let root = std::fs::canonicalize(&cwd).ok().and_then(|p| p.into_os_string().into_string().ok()).unwrap_or(cwd);
+                    let root = real_folder(&cwd);
                     session::open(&terminal, &argv, &root);
                     let _ = tx.send_blocking(root);
                 })
@@ -124,8 +138,8 @@ pub fn host_module() -> HostModule {
             Ok(HostValue::Null)
         })
         .function("answer", |a| {
-            let option = a.get(1).and_then(HostValue::as_str).map(str::to_owned);
-            session_of(a)?.answer(option).map_err(error)?;
+            let option = a.get(2).and_then(HostValue::as_str).map(str::to_owned);
+            session_of(a)?.answer(a.string(1)?, option).map_err(error)?;
             Ok(HostValue::Null)
         })
         .function("close", |a| {
@@ -153,7 +167,19 @@ mod tests {
         assert_eq!(call("launcher", vec![HostValue::Str("nvim".into())]).unwrap(), HostValue::Null);
         assert_eq!(call("launcher", vec![HostValue::Null]).unwrap(), HostValue::Null);
         assert_eq!(call("status", vec![HostValue::Str("no-such-terminal".into())]).unwrap(), HostValue::Null);
-        assert!(call("answer", vec![HostValue::Str("no-such-terminal".into()), HostValue::Null]).unwrap_err().message().starts_with("[no_session]"));
+        let no_session = vec![HostValue::Str("no-such-terminal".into()), HostValue::Str("0".into()), HostValue::Null];
+        assert!(call("answer", no_session).unwrap_err().message().starts_with("[no_session]"));
         assert_eq!(call("close", vec![HostValue::Str("no-such-terminal".into())]).unwrap(), HostValue::Null);
+    }
+
+    /// Windows resolves a folder to `\\?\C:\…`; the agent gets it the usual way.
+    #[test]
+    fn the_folder_an_agent_gets_is_resolved_and_usual() {
+        assert_eq!(usual(std::path::Path::new(r"\\?\C:\work\repo")).as_deref(), Some(r"C:\work\repo"));
+        assert_eq!(usual(std::path::Path::new("/private/tmp/repo")).as_deref(), Some("/private/tmp/repo"));
+        let tmp = std::env::temp_dir();
+        let real = std::fs::canonicalize(&tmp).unwrap();
+        assert_eq!(Some(real_folder(tmp.to_str().unwrap())), usual(&real));
+        assert_eq!(real_folder("/no/such/folder"), "/no/such/folder");
     }
 }

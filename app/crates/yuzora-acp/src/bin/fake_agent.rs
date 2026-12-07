@@ -4,13 +4,16 @@
 //! Each prompt plays one turn: a thought, a plan, a read of README.md through
 //! the client (`fs/read_text_file`), an edit of hello.txt that asks for
 //! permission, then a streamed Markdown reply quoting the prompt. The prompt
-//! "/exit" makes it exit with code 3 and a line on stderr.
+//! "/exit" makes it exit with code 3 and a line on stderr; "/two" asks two
+//! questions at once and replies with what each was answered.
 //! `YUZORA_ACP_FAKE_DELAY_MS`: the pause between steps (default 0).
+//! Arguments: `--pid <file>` writes its process id there; `--fail <method>`
+//! answers that request (`initialize`, `session/new`) with an error.
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,10 +43,41 @@ impl Agent {
 
     /// Asks the client and waits for its answer (`result` or `error`).
     fn ask(&self, id: &str, method: &str, params: Value) -> Value {
+        self.ask_later(id, method, params).recv().unwrap_or(Value::Null)
+    }
+
+    /// Asks the client; the answer comes on the channel.
+    fn ask_later(&self, id: &str, method: &str, params: Value) -> Receiver<Value> {
         let (tx, rx) = channel();
         self.waiting.lock().unwrap().insert(id.to_owned(), tx);
         self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        rx.recv().unwrap_or(Value::Null)
+        rx
+    }
+
+    /// "/two": two questions out at once, then a reply with what each got.
+    fn two(&self, id: Value, n: usize) {
+        let options = json!([
+            { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "reject", "name": "Reject", "kind": "reject_once" },
+        ]);
+        let asks: Vec<(&str, Receiver<Value>)> = ["a", "b"]
+            .into_iter()
+            .map(|k| {
+                let tool = json!({ "toolCallId": format!("step-{n}-{k}"), "title": format!("Step {k}") });
+                (k, self.ask_later(&format!("perm-{n}-{k}"), "session/request_permission",
+                    json!({ "sessionId": "fake-1", "toolCall": tool, "options": options })))
+            })
+            .collect();
+        self.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Asked twice." } }));
+        let got: Vec<String> = asks
+            .into_iter()
+            .map(|(k, rx)| {
+                let outcome = rx.recv().unwrap_or(Value::Null)["result"]["outcome"].clone();
+                format!("{k}: {}", outcome["optionId"].as_str().or(outcome["outcome"].as_str()).unwrap_or("?"))
+            })
+            .collect();
+        self.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": format!("{}.", got.join(", ")) } }));
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }));
     }
 
     fn plan(&self, done: usize, working: bool) {
@@ -111,6 +145,14 @@ impl Agent {
 }
 
 fn main() {
+    let (mut fail, mut args) = (None, std::env::args().skip(1));
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--pid" => std::fs::write(args.next().expect("--pid <file>"), std::process::id().to_string()).expect("the pid file"),
+            "--fail" => fail = args.next(),
+            _ => {}
+        }
+    }
     let delay = std::env::var("YUZORA_ACP_FAKE_DELAY_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
     let agent = Agent {
         out: Arc::new(Mutex::new(std::io::stdout())),
@@ -124,7 +166,12 @@ fn main() {
         let Ok(line) = line else { break };
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
-        match msg.get("method").and_then(Value::as_str) {
+        let method = msg.get("method").and_then(Value::as_str);
+        if let Some(m) = method.filter(|m| fail.as_deref() == Some(*m)) {
+            agent.send(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": format!("fake agent: no {m} today") } }));
+            continue;
+        }
+        match method {
             Some("initialize") => agent.send(json!({ "jsonrpc": "2.0", "id": id, "result": {
                 "protocolVersion": 1,
                 "agentCapabilities": { "loadSession": false, "promptCapabilities": { "image": false, "audio": false, "embeddedContext": false } },
@@ -141,7 +188,11 @@ fn main() {
                 }
                 turns += 1;
                 let (agent, n) = (agent.clone(), turns);
-                std::thread::spawn(move || agent.turn(id, prompt, n));
+                if prompt == "/two" {
+                    std::thread::spawn(move || agent.two(id, n));
+                } else {
+                    std::thread::spawn(move || agent.turn(id, prompt, n));
+                }
             }
             Some("session/cancel") => agent.cancelled.store(true, Ordering::SeqCst),
             Some(other) => agent.send(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("no {other}") } })),

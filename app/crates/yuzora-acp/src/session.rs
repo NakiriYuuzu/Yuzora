@@ -14,6 +14,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, mpsc};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -24,6 +25,9 @@ use crate::wire::{self, Incoming, StopReason};
 pub const READ_LIMIT: u64 = 8 << 20;
 /// Lines of the agent's stderr kept to say why it ended.
 const STDERR_LINES: usize = 12;
+/// How long an agent that exited gets to finish its stderr: a program it
+/// started can hold that open long after it is gone.
+const STDERR_WAIT: Duration = Duration::from_millis(500);
 
 static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Session>>>> = LazyLock::new(Default::default);
 
@@ -31,14 +35,21 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `terminal`'s session: the one running, or a new one of `argv` in `cwd`
-/// (in place of one that ended).
+/// `terminal`'s session of `argv` in `cwd`: the one running when it was
+/// started that way, else a new one. The one it replaces (it ended, or the
+/// terminal has run another agent or moved to another folder since) is
+/// closed and its agent stopped.
 pub fn open(terminal: &str, argv: &[String], cwd: &str) -> Arc<Session> {
     let mut all = lock(&SESSIONS);
     if let Some(s) = all.get(terminal)
         && !s.ended()
+        && s.argv == argv
+        && s.cwd == cwd
     {
         return s.clone();
+    }
+    if let Some(old) = all.remove(terminal) {
+        old.close();
     }
     let s = Session::start(argv, cwd);
     all.insert(terminal.to_owned(), s.clone());
@@ -62,6 +73,8 @@ pub struct Session {
     /// Lines for the writer thread (never blocks the caller).
     out: mpsc::Sender<String>,
     stderr: Mutex<VecDeque<String>>,
+    /// What it started, and where: open() reattaches only to the same.
+    argv: Vec<String>,
     cwd: String,
 }
 
@@ -71,8 +84,9 @@ struct State {
     session_id: Option<String>,
     next_id: u64,
     pending: HashMap<u64, Pending>,
-    /// The JSON-RPC id of the permission request waiting for the person.
-    asking: Option<Value>,
+    /// The permission requests waiting for the person, by JSON-RPC id, in
+    /// the order they came: the transcript shows the first.
+    asking: VecDeque<(Value, Event)>,
     waiters: Vec<async_channel::Sender<()>>,
     child: Option<Child>,
     closed: bool,
@@ -89,10 +103,17 @@ enum Pending {
 impl Session {
     fn start(argv: &[String], cwd: &str) -> Arc<Session> {
         let (out, lines) = mpsc::channel();
-        let session = Arc::new(Session { state: Mutex::default(), out, stderr: Mutex::default(), cwd: cwd.to_owned() });
+        let session = Arc::new(Session {
+            state: Mutex::default(),
+            out,
+            stderr: Mutex::default(),
+            argv: argv.to_vec(),
+            cwd: cwd.to_owned(),
+        });
         if let Err(reason) = session.clone().run(argv, lines) {
             let mut st = lock(&session.state);
             session.apply(&mut st, Event::Ended(Some(reason)));
+            stop(&mut st);
         }
         session
     }
@@ -106,9 +127,15 @@ impl Session {
         let thread = |name: &str| std::thread::Builder::new().name(format!("yuzora-acp-{name}"));
         thread("write").spawn(move || write_lines(lines, stdin)).map_err(|e| e.to_string())?;
         let tail = self.clone();
-        let errors = thread("stderr").spawn(move || tail.keep_stderr(stderr)).map_err(|e| e.to_string())?;
+        let (done, stderr_done) = mpsc::channel::<()>();
+        thread("stderr")
+            .spawn(move || {
+                let _done = done;
+                tail.keep_stderr(stderr);
+            })
+            .map_err(|e| e.to_string())?;
         let reader = self.clone();
-        thread("read").spawn(move || reader.read(stdout, errors)).map_err(|e| e.to_string())?;
+        thread("read").spawn(move || reader.read(stdout, stderr_done)).map_err(|e| e.to_string())?;
         let mut st = lock(&self.state);
         let params = json!({
             "protocolVersion": wire::PROTOCOL_VERSION,
@@ -155,7 +182,7 @@ impl Session {
         }
     }
 
-    /// Asks the agent to stop the turn; an open permission request is
+    /// Asks the agent to stop the turn; every permission request waiting is
     /// answered as cancelled, as the protocol asks. The turn ends when the
     /// agent says so.
     pub fn cancel(&self) {
@@ -163,28 +190,29 @@ impl Session {
         if st.transcript.phase != Phase::Working {
             return;
         }
-        if let Some(id) = st.asking.take() {
+        for (id, _) in std::mem::take(&mut st.asking) {
             let _ = self.out.send(wire::response(&id, json!({ "outcome": { "outcome": "cancelled" } })));
-            self.apply(&mut st, Event::Answered);
         }
+        self.apply(&mut st, Event::Answered);
         if let Some(id) = &st.session_id {
             let _ = self.out.send(wire::notification("session/cancel", json!({ "sessionId": id })));
         }
     }
 
-    /// Answers the open permission request with one of its options, or
-    /// `None` for cancelled.
-    pub fn answer(&self, option: Option<String>) -> Result<(), String> {
+    /// Answers permission request `request` (the open one, as the transcript
+    /// shows it) with one of its options, or `None` for cancelled; the next
+    /// one waiting shows then.
+    pub fn answer(&self, request: &str, option: Option<String>) -> Result<(), String> {
         let mut st = lock(&self.state);
-        let Some(ask) = &st.transcript.permission else {
-            return Ok(());
+        let Some(ask) = st.transcript.permission.as_ref().filter(|a| a.id == request) else {
+            return Err(format!("[stale] request {request:?} is not the open one"));
         };
         if let Some(o) = &option
             && !ask.options.iter().any(|x| &x.id == o)
         {
             return Err(format!("[bad_option] {o:?} is not one of the options"));
         }
-        let Some(id) = st.asking.take() else {
+        let Some((id, _)) = st.asking.pop_front() else {
             return Ok(());
         };
         let outcome = match option {
@@ -193,22 +221,23 @@ impl Session {
         };
         let _ = self.out.send(wire::response(&id, json!({ "outcome": outcome })));
         self.apply(&mut st, Event::Answered);
+        self.ask_next(&mut st);
         Ok(())
+    }
+
+    /// Shows the first permission request waiting, if any.
+    fn ask_next(&self, st: &mut State) {
+        if let Some((_, asked)) = st.asking.front() {
+            let asked = asked.clone();
+            self.apply(st, asked);
+        }
     }
 
     fn close(&self) {
         let mut st = lock(&self.state);
         st.closed = true;
-        let child = st.child.take();
         self.apply(&mut st, Event::Ended(None));
-        drop(st);
-        if let Some(mut child) = child {
-            // Off the caller's thread: taskkill on Windows takes a while.
-            let _ = std::thread::Builder::new().name("yuzora-acp-stop".into()).spawn(move || {
-                yuzora_core::remote::kill_tree(&mut child);
-                let _ = child.wait();
-            });
-        }
+        stop(&mut st);
     }
 
     fn request(&self, st: &mut State, kind: Pending, method: &str, params: Value) {
@@ -231,7 +260,8 @@ impl Session {
         }
     }
 
-    fn read(self: Arc<Self>, stdout: impl Read, errors: std::thread::JoinHandle<()>) {
+    /// `stderr_done` disconnects when the stderr thread is done.
+    fn read(self: Arc<Self>, stdout: impl Read, stderr_done: mpsc::Receiver<()>) {
         let mut reader = BufReader::new(stdout);
         let mut line = Vec::new();
         loop {
@@ -248,7 +278,7 @@ impl Session {
         // Its output closed: the agent is gone or going.
         let child = lock(&self.state).child.take();
         let code = child.and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
-        let _ = errors.join();
+        let _ = stderr_done.recv_timeout(STDERR_WAIT);
         let said: Vec<String> = lock(&self.stderr).iter().cloned().collect();
         let mut reason = match code {
             Some(0) => "The agent exited.".to_owned(),
@@ -292,23 +322,34 @@ impl Session {
                         st.session_id = Some(id.to_owned());
                         self.apply(&mut st, Event::Ready);
                     }
-                    None => self.apply(&mut st, Event::Ended(Some("The agent started no session.".into()))),
+                    None => {
+                        self.apply(&mut st, Event::Ended(Some("The agent started no session.".into())));
+                        stop(&mut st);
+                    }
                 },
                 (Some(Pending::Prompt), Ok(r)) => {
                     let reason = serde_json::from_value(r["stopReason"].clone()).unwrap_or(StopReason::Other);
+                    // The turn is over: what it asked is moot (the transcript drops it too).
+                    st.asking.clear();
                     self.apply(&mut st, Event::TurnEnded(reason));
                 }
-                (Some(Pending::Initialize | Pending::NewSession), Err(e)) => self.apply(&mut st, Event::Ended(Some(e.message))),
-                (Some(Pending::Prompt), Err(e)) => self.apply(&mut st, Event::TurnFailed(e.message)),
+                (Some(Pending::Initialize | Pending::NewSession), Err(e)) => {
+                    self.apply(&mut st, Event::Ended(Some(e.message)));
+                    stop(&mut st);
+                }
+                (Some(Pending::Prompt), Err(e)) => {
+                    st.asking.clear();
+                    self.apply(&mut st, Event::TurnFailed(e.message));
+                }
                 (None, _) => {}
             },
             Incoming::Request { id, method, params } => match (method.as_str(), event) {
                 ("session/request_permission", Some(asked)) => {
-                    // One question at a time: an older one still open is withdrawn.
-                    if let Some(old) = st.asking.replace(id) {
-                        let _ = self.out.send(wire::response(&old, json!({ "outcome": { "outcome": "cancelled" } })));
+                    // One question at a time: a later one waits until this one is answered.
+                    st.asking.push_back((id, asked));
+                    if st.asking.len() == 1 {
+                        self.ask_next(&mut st);
                     }
-                    self.apply(&mut st, asked);
                 }
                 ("session/request_permission", None) => {
                     let _ = self.out.send(wire::error_response(&id, -32602, "Invalid params"));
@@ -332,6 +373,17 @@ impl Session {
                 }
             }
         }
+    }
+}
+
+/// Stops the agent, if it still runs, off the caller's thread (taskkill on
+/// Windows takes a while).
+fn stop(st: &mut State) {
+    if let Some(mut child) = st.child.take() {
+        let _ = std::thread::Builder::new().name("yuzora-acp-stop".into()).spawn(move || {
+            yuzora_core::remote::kill_tree(&mut child);
+            let _ = child.wait();
+        });
     }
 }
 
@@ -359,11 +411,18 @@ fn write_lines(lines: mpsc::Receiver<String>, mut stdin: ChildStdin) {
 fn read_text_file(params: &Value, cwd: &str) -> Result<String, String> {
     let path = params["path"].as_str().ok_or("no path")?;
     let path = Path::new(cwd).join(path);
-    let size = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?.len();
-    if size > READ_LIMIT {
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    // Only a file: a link in the repo can point at a device that never ends,
+    // or at a FIFO that blocks whoever opens it (this runs on the reader).
+    if !std::fs::metadata(&path).map_err(failed)?.is_file() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path).and_then(|f| f.take(READ_LIMIT + 1).read_to_end(&mut bytes)).map_err(failed)?;
+    if bytes.len() as u64 > READ_LIMIT {
         return Err(format!("{} is larger than {} MiB", path.display(), READ_LIMIT >> 20));
     }
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", path.display()))?;
     let (line, limit) = (params["line"].as_u64(), params["limit"].as_u64());
     if line.is_none() && limit.is_none() {
         return Ok(text);
@@ -392,6 +451,45 @@ mod tests {
         assert_eq!(read(json!({ "path": "a.txt", "line": 3 })).unwrap(), "three\n");
         assert!(read(json!({ "path": "missing.txt" })).is_err());
         assert!(read(json!({})).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_text_file_stops_at_its_limit() {
+        let dir = std::env::temp_dir().join(format!("yuzora-acp-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("full.txt"), "a".repeat(READ_LIMIT as usize)).unwrap();
+        std::fs::write(dir.join("over.txt"), "a".repeat(READ_LIMIT as usize + 1)).unwrap();
+        let cwd = dir.to_str().unwrap();
+        assert_eq!(read_text_file(&json!({ "path": "full.txt" }), cwd).unwrap().len(), READ_LIMIT as usize);
+        assert!(read_text_file(&json!({ "path": "over.txt" }), cwd).unwrap_err().contains("larger than 8 MiB"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A repo's file can be a link to a device that never ends, or a FIFO
+    /// that blocks whoever opens it: the reader thread must not read either.
+    #[cfg(unix)]
+    #[test]
+    fn read_text_file_refuses_what_is_not_a_file() {
+        let dir = std::env::temp_dir().join(format!("yuzora-acp-odd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero.md")).unwrap();
+        assert!(Command::new("mkfifo").arg(dir.join("fifo.md")).status().unwrap().success());
+        let (mut stuck, mut said) = (Vec::new(), Vec::new());
+        // The FIFO first: a read of the link that never stops eats memory until the test ends.
+        for name in ["fifo.md", "zero.md"] {
+            let (tx, rx) = mpsc::channel();
+            let cwd = dir.to_str().unwrap().to_owned();
+            std::thread::spawn(move || tx.send(read_text_file(&json!({ "path": name }), &cwd)));
+            match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+                Ok(got) => said.push((name, got)),
+                Err(_) => stuck.push(name),
+            }
+        }
+        assert!(stuck.is_empty(), "still reading {stuck:?}");
+        for (name, got) in said {
+            assert!(got.as_ref().is_err_and(|e| e.ends_with("is not a file")), "{name}: {got:?}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

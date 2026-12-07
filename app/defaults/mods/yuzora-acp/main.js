@@ -2,13 +2,13 @@
 // over the Agent Client Protocol (yuzora:acp), drawn natively. The pane header (yuzora-shell-pane)
 // switches between this view and the terminal in the same slot. Props: { terminal, agent, cwd, name }.
 // The session outlives this pane: switching back to the terminal keeps it, so switching here again
-// shows it as it was; closing the pane from its header ends it.
+// shows it as it was; closing the pane any other way ends it, and the parked terminal too (close).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
-import { theme, props, nextCommand } from "herdr";
+import { theme, props, nextCommand, panes, terminals, run } from "herdr";
 import { t, tokens } from "yuzora:core";
 import { Markdown } from "yuzora:files";
-import { open, transcript, send, cancel, answer, launcher } from "yuzora:acp";
+import { open, transcript, send, cancel, answer, launcher, close as closeSession } from "yuzora:acp";
 import { base, diffLines, draft, kindIcon, moving, progress, rel, rows, shimmer, syntax, thinking, unbreak } from "./model.js";
 
 const icon = (name) => `mods/yuzora-acp/icons/${name}.svg`;
@@ -43,6 +43,20 @@ export default class AcpPane extends View {
     // pane.go onto this pane (mod.json "focusable").
     cx.spawn(async (cx) => { for (;;) if ((await nextCommand()) === "focus") { this.input.focus(); cx.notify(); } });
     this.start(cx);
+  }
+
+  // The pane went (its header's close, Cmd+W, pane.close, its tab or Space closing): its terminal,
+  // parked where no pane shows it and nothing adopts it, would run on unseen, so it ends here with the
+  // session. Not when a pane shows the terminal (the switch back), or this view is still there (a
+  // reload, or the app quitting: the view comes back with the app).
+  async close(cx) {
+    const id = this.terminal;
+    if (!id) return;
+    // panes() catches up with the close on the next tick.
+    await cx.sleep(1);
+    if (panes().some((x) => x.terminal === id || (x.mod === "yuzora-acp" && x.props?.terminal === id))) return;
+    closeSession(id);
+    if (terminals().some((x) => x.id === id || x.address === id)) run("terminal.kill", { terminal: id });
   }
 
   // Opens (or reattaches to) the session and follows its transcript until it ends.
@@ -264,15 +278,23 @@ export default class AcpPane extends View {
         .child(h_flex().gap(8).items_center().text_size(12.5)
           .child(svg(icon("alert")).size(14).flex_none().text_color(blocked.mark))
           .child(div().flex_1().min_w(0).child(t("permission.ask", { agent: this.label, tool: ask.title || t("tool.untitled") }))))
-        .child(h_flex().gap(6).flex_wrap().children(ask.options.map((o) => this.option(th, o)))));
+        .child(h_flex().gap(6).flex_wrap().children(ask.options.map((o) => this.option(th, ask, o)))));
   }
 
-  option(th, o) {
+  // An answer names the question its card is for: a late click never answers the next one.
+  option(th, ask, o) {
     const primary = o.kind === "allow_once" || o.kind === "allow_always";
     return div().id(`acp-opt-${o.id}`).h(28).px(12).flex().items_center().rounded(14).text_size(12.5).cursor_pointer()
       .when(primary, (el) => el.bg(th.foreground).text_color(th.background))
       .when(!primary, (el) => el.border(1).border_color(th.border).hover((s) => s.bg(th.hover)))
-      .on_click((_e, cx) => { answer(this.terminal, o.id); cx.notify(); })
+      .on_click((_e, cx) => {
+        try {
+          answer(this.terminal, ask.id, o.id);
+        } catch (e) {
+          this.notice = said(e);
+        }
+        cx.notify();
+      })
       .child(o.name);
   }
 

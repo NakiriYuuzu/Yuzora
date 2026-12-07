@@ -75,6 +75,9 @@ pub struct PlanItem {
 /// The agent waits for the person to pick one of `options` for tool call `tool`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PermissionAsk {
+    /// The request's JSON-RPC id: an answer names it, so a click on a card
+    /// that was already answered can't answer the one after it.
+    pub id: String,
     pub tool: String,
     pub title: String,
     pub options: Vec<PermissionOption>,
@@ -94,7 +97,8 @@ pub enum Event {
     /// The person sent a message: a turn starts.
     Sent(String),
     Update(SessionUpdate),
-    Asked(PermissionRequest),
+    /// A permission request, by its JSON-RPC id.
+    Asked { id: String, ask: PermissionRequest },
     /// The open permission request was answered (or cancelled).
     Answered,
     TurnEnded(StopReason),
@@ -112,8 +116,12 @@ pub fn event_of(incoming: &Incoming) -> Option<Event> {
         Incoming::Notification { method, params } if method == "session/update" => {
             serde_json::from_value(params.get("update")?.clone()).ok().map(Event::Update)
         }
-        Incoming::Request { method, params, .. } if method == "session/request_permission" => {
-            serde_json::from_value(params.clone()).ok().map(Event::Asked)
+        Incoming::Request { id, method, params } if method == "session/request_permission" => {
+            let id = match id {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            serde_json::from_value(params.clone()).ok().map(|ask| Event::Asked { id, ask })
         }
         _ => None,
     }
@@ -152,7 +160,7 @@ pub fn apply(t: &mut Transcript, event: Event) -> bool {
             ready
         }
         Event::Update(update) => update_entries(&mut t.entries, update),
-        Event::Asked(ask) => {
+        Event::Asked { id, ask } => {
             let tool = ask.tool_call.tool_call_id.clone();
             patch_tool(&mut t.entries, &ask.tool_call);
             let title = t
@@ -169,7 +177,7 @@ pub fn apply(t: &mut Transcript, event: Event) -> bool {
                 .into_iter()
                 .map(|o| PermissionOption { id: o.option_id, name: o.name, kind: o.kind })
                 .collect();
-            t.permission = Some(PermissionAsk { tool, title, options });
+            t.permission = Some(PermissionAsk { id, tool, title, options });
             true
         }
         Event::Answered => t.permission.take().is_some(),

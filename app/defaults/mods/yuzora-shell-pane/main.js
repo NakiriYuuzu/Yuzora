@@ -167,14 +167,8 @@ export default class PaneHeader extends View {
         .child(this.button(th, `ph-r-${pane}`, "mods/pane/split-right.svg", t("split_right"), "pane.split", { direction: "right", pane }))
         .child(this.button(th, `ph-d-${pane}`, "mods/pane/split-down.svg", t("split_down"), "pane.split", { direction: "down", pane }))
         .child(this.button(th, `ph-z-${pane}`, `mods/pane/${p.zoomed ? "unzoom" : "zoom"}.svg`, t(p.zoomed ? "unzoom" : "zoom"), "pane.zoom", { pane })))
-      .child(isAcp ? this.toggle(th, `ph-x-${pane}`, "mods/pane/close.svg", t("acp.close"), () => this.closeAcp(p))
+      // One pane, two views: the ACP view ends its session and its parked terminal as it closes (its close()).
+      .child(isAcp ? this.toggle(th, `ph-x-${pane}`, "mods/pane/close.svg", t("acp.close"), () => run("pane.close", { pane }))
         : this.button(th, `ph-x-${pane}`, "mods/pane/close.svg", t("close"), "pane.close", { pane }, p.terminal));
-  }
-
-  // One pane, two views: closing the ACP view ends its session and its terminal too.
-  closeAcp(p) {
-    acpClose(p.props.terminal);
-    if (running(p.props.terminal)) run("terminal.kill", { terminal: p.props.terminal });
-    run("pane.close", { pane: p.pane });
   }
 }

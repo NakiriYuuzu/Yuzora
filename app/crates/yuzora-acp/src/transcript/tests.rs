@@ -52,7 +52,7 @@ fn recorded_turns_fold_into_what_the_view_draws() {
             json!({
                 "phase": { "type": "working" },
                 "permission": {
-                    "tool": "toolu_02", "title": "Edit src/main.rs",
+                    "id": "0", "tool": "toolu_02", "title": "Edit src/main.rs",
                     "options": [
                         { "id": "allow", "name": "Allow", "kind": "allow_once" },
                         { "id": "allow_always", "name": "Always Allow", "kind": "allow_always" },
