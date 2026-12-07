@@ -339,6 +339,8 @@ fn open_in_notepad(path: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)] #[path = "js_proptests.rs"] mod proptests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -428,7 +428,10 @@ fn real_file(path: &Path) -> bool {
 fn windows_safe(name: &str) -> String {
     let safe: String = name.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*' | '/' | '\\') || c.is_control() { '-' } else { c }).collect();
     let safe = safe.trim_end_matches([' ', '.']);
-    if safe.is_empty() { "layout".to_owned() } else { safe.to_owned() }
+    let safe = if safe.is_empty() { "layout".to_owned() } else { safe.to_owned() };
+    // Windows reads `nul.old` as the NUL device whatever follows the first dot, so
+    // no `nul.old-<n>` would ever be free: the dot goes.
+    if crate::templates::windows_name(&safe) { safe } else { safe.replacen('.', "-", 1) }
 }
 
 /// Reads a folder and decides where each piece goes, without writing anything.
@@ -568,6 +571,8 @@ pub fn install(source: &Path, home: &Path) -> Result<Plan, InstallError> {
     write(&plan, home)?;
     Ok(plan)
 }
+
+#[cfg(test)] #[path = "mods_proptests.rs"] mod proptests;
 
 #[cfg(test)]
 mod tests {

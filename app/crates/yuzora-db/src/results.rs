@@ -517,6 +517,10 @@ fn typed_value(original: &Cell, initial: &str, value: String, meant: bool, empty
 }
 
 #[cfg(test)]
+#[path = "results_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

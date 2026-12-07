@@ -623,6 +623,8 @@ pub fn parse_remote_list(out: &str) -> Option<(String, Vec<Entry>)> {
     Some((dir, entries))
 }
 
+#[cfg(test)] #[path = "templates_proptests.rs"] mod proptests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -31,6 +31,9 @@ pub fn yuzoras(text: &str) -> Vec<Note> {
 pub const CACHE_FILE: &str = "update-notes-cache.md";
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

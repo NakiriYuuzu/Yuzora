@@ -554,6 +554,10 @@ fn value(cell: &Cell) -> Value {
 }
 
 #[cfg(test)]
+#[path = "sqlite_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

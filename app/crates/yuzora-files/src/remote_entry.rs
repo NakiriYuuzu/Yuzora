@@ -519,6 +519,7 @@ fn never_sent(message: &str) -> bool {
         || message.starts_with("unknown machine ")
 }
 
+#[cfg(test)] #[path = "remote_entry_proptests.rs"] mod proptests;
 #[cfg(all(test, unix))]
 mod tests {
     use std::fs;

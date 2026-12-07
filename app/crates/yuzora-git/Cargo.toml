@@ -29,3 +29,5 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 tempfile = "3"
+# Property tests: a fixed bug as a rule over generated inputs.
+proptest = "1"

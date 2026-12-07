@@ -184,6 +184,10 @@ fn number(part: &str, digits: std::ops::RangeInclusive<usize>) -> Option<u32> {
 }
 
 #[cfg(test)]
+#[path = "date_text_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

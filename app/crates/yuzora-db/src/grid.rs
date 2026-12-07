@@ -995,6 +995,10 @@ fn without_marked(text: &str, marked: Option<Range<usize>>) -> String {
 }
 
 #[cfg(test)]
+#[path = "grid_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

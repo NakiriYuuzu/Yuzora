@@ -191,6 +191,10 @@ impl ServerCertVerifier for ChainOnly {
 }
 
 #[cfg(test)]
+#[path = "tls_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

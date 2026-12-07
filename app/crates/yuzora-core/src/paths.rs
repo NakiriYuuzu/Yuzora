@@ -94,6 +94,9 @@ pub fn plain(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

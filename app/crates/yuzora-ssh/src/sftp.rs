@@ -296,6 +296,8 @@ impl Manager {
     }
 }
 
+#[cfg(test)] #[path = "sftp_proptests.rs"] mod proptests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

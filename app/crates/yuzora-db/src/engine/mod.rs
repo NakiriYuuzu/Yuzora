@@ -382,6 +382,10 @@ pub fn count_sql(engine: Engine, database: Option<&str>, table: &ObjectRef) -> S
 }
 
 #[cfg(test)]
+#[path = "mod_proptests.rs"]
+mod proptests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
