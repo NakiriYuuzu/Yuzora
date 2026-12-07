@@ -90,11 +90,6 @@ fn version_of(release: &Value) -> Option<&str> {
     release["tag_name"].as_str().and_then(|t| t.strip_prefix('v')).filter(|v| plausible(v))
 }
 
-/// [`pick_in`] for one page of GitHub's JSON list.
-pub fn pick(releases: &[u8], channel: Channel, running: &str) -> Result<Option<Candidate>, String> {
-    Ok(pick_in(&self::releases(releases)?, channel, running))
-}
-
 /// The newest release in `list` on `channel` that is newer than `running`
 /// and has both the manifest and its signature. None: nothing newer. Drafts
 /// and tags that aren't `v<version>` never count.
@@ -151,7 +146,7 @@ mod tests {
     }
 
     fn pick_from(list: Vec<Value>, channel: Channel, running: &str) -> Option<String> {
-        pick(serde_json::to_vec(&list).unwrap().as_slice(), channel, running).unwrap().map(|c| c.version)
+        pick_in(&releases(serde_json::to_vec(&list).unwrap().as_slice()).unwrap(), channel, running).map(|c| c.version)
     }
 
     #[test]
@@ -214,9 +209,9 @@ mod tests {
     fn odd_tags_and_lists_never_count() {
         let list = vec![release("0.2.0", false, false, true), release("v0.2", false, false, true), release("v0.2.0/../x", false, false, true), release("v0.2.0-beta.1?x", true, false, true)];
         assert_eq!(pick_from(list, Channel::Beta, "0.1.0"), None);
-        assert!(pick(b"{\"message\":\"API rate limit exceeded\"}", Channel::Beta, "0.1.0").is_err());
-        assert!(pick(b"<html>", Channel::Beta, "0.1.0").is_err());
-        let found = pick(serde_json::to_vec(&vec![release("v0.1.0-beta.3", true, false, true)]).unwrap().as_slice(), Channel::Beta, "0.1.0-beta.2").unwrap().unwrap();
+        assert!(releases(b"{\"message\":\"API rate limit exceeded\"}").is_err());
+        assert!(releases(b"<html>").is_err());
+        let found = pick_in(&[release("v0.1.0-beta.3", true, false, true)], Channel::Beta, "0.1.0-beta.2").unwrap();
         assert_eq!(found.manifest_url, format!("https://github.com/NakiriYuuzu/Yuzora/releases/download/v0.1.0-beta.3/{MANIFEST}"));
         assert_eq!(found.signature_url, format!("https://github.com/NakiriYuuzu/Yuzora/releases/download/v0.1.0-beta.3/{SIGNATURE}"));
     }

@@ -266,10 +266,6 @@ impl Repo {
         format!("{}/{rel}", self.git_dir.trim_end_matches('/'))
     }
 
-    pub fn common_path(&self, rel: &str) -> String {
-        format!("{}/{rel}", self.common_dir.trim_end_matches('/'))
-    }
-
     /// A file's bytes (under `.git` or the work tree), here or on the machine.
     pub fn read_file(&self, path: &str) -> Option<Vec<u8>> {
         read_file(&self.place, path)

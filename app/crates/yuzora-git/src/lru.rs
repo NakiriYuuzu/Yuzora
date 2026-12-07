@@ -38,14 +38,6 @@ impl<K: Hash + Eq + Clone, V: Clone> Lru<K, V> {
     pub fn clear(&mut self) {
         self.map.clear();
     }
-
-    pub fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
-    }
 }
 
 #[cfg(test)]
@@ -60,7 +52,7 @@ mod tests {
         }
         assert_eq!(c.get(&0), Some(0));
         c.put(8, 80);
-        assert!(c.len() <= 8);
+        assert!(c.map.len() <= 8);
         assert_eq!(c.get(&0), Some(0), "recently read survives");
         assert_eq!(c.get(&1), None, "oldest is gone");
         assert_eq!(c.get(&8), Some(80));
