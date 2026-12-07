@@ -415,24 +415,14 @@ pub fn fuzzy_filter(query: &str, paths: &[String], limit: usize) -> Vec<FuzzyMat
             })
             .collect();
     }
-    let mut hits: Vec<(i64, usize)> = paths
-        .iter()
-        .enumerate()
-        .filter_map(|(at, p)| fuzzy_match(query, p).map(|(score, _)| (score, at)))
-        .collect();
-    let order = |a: &(i64, usize), b: &(i64, usize)| {
-        let (pa, pb) = (&paths[a.1], &paths[b.1]);
-        b.0.cmp(&a.0)
-            .then_with(|| pa.chars().count().cmp(&pb.chars().count()))
-            .then_with(|| pa.cmp(pb))
-    };
-    if hits.len() > limit {
-        hits.select_nth_unstable_by(limit - 1, order);
-        hits.truncate(limit);
-    }
-    hits.sort_by(order);
+    // yuzora(perf): every path is scored with the query read once, no
+    // allocation and no way back (only the winners are matched again, for
+    // their indices), on several threads for a long list; a hit keeps its
+    // length, so the ordering counts no chars.
+    let mut hits = scored(&Pattern::new(query), paths, limit);
+    hits.sort_by(|a, b| order(paths, a, b));
     hits.into_iter()
-        .map(|(score, at)| FuzzyMatch {
+        .map(|(score, _, at)| FuzzyMatch {
             path: paths[at].clone(),
             score,
             indices: fuzzy_match(query, &paths[at])
@@ -440,6 +430,264 @@ pub fn fuzzy_filter(query: &str, paths: &[String], limit: usize) -> Vec<FuzzyMat
                 .unwrap_or_default(),
         })
         .collect()
+}
+
+/// Paths each thread of [`scored`] takes at least: below twice this the
+/// calling thread scores them all (a thread costs tens of microseconds).
+const PER_THREAD: usize = 4096;
+/// The most threads [`scored`] starts.
+const MAX_THREADS: usize = 8;
+
+/// A path `pattern` matches: its score, length in chars and index.
+type Hit = (i64, usize, usize);
+
+/// [`fuzzy_filter`]'s order: the higher score, then the shorter path, then the smaller.
+fn order(paths: &[String], a: &Hit, b: &Hit) -> std::cmp::Ordering {
+    b.0.cmp(&a.0)
+        .then_with(|| a.1.cmp(&b.1))
+        .then_with(|| paths[a.2].cmp(&paths[b.2]))
+}
+
+/// The best `limit` (`> 0`) paths `pattern` matches, in no order. Each
+/// thread keeps the best `limit` of its part: the best of all are among them.
+fn scored(pattern: &Pattern, paths: &[String], limit: usize) -> Vec<Hit> {
+    let scan = |part: &[String], from: usize| -> Vec<Hit> {
+        let mut scratch = Scratch::default();
+        let mut hits: Vec<Hit> = part
+            .iter()
+            .enumerate()
+            .filter_map(|(at, p)| {
+                let score = pattern.score(p, &mut scratch)?;
+                let len = if p.is_ascii() {
+                    p.len()
+                } else {
+                    p.chars().count()
+                };
+                Some((score, len, from + at))
+            })
+            .collect();
+        if hits.len() > limit {
+            hits.select_nth_unstable_by(limit - 1, |a, b| order(paths, a, b));
+            hits.truncate(limit);
+        }
+        hits
+    };
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = (paths.len() / PER_THREAD).clamp(1, cores.clamp(1, MAX_THREADS));
+    if threads == 1 {
+        return scan(paths, 0);
+    }
+    let chunk = paths.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        let rest: Vec<_> = paths
+            .chunks(chunk)
+            .enumerate()
+            .skip(1)
+            .map(|(k, part)| s.spawn(move || scan(part, k * chunk)))
+            .collect();
+        let mut hits = scan(&paths[..chunk], 0);
+        for part in rest {
+            hits.extend(part.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        }
+        if hits.len() > limit {
+            hits.select_nth_unstable_by(limit - 1, |a, b| order(paths, a, b));
+            hits.truncate(limit);
+        }
+        hits
+    })
+}
+
+/// A query read once for all the paths it is scored against: the characters,
+/// folding and case rule of [`fuzzy_match`].
+struct Pattern {
+    q: Vec<char>,
+    qf: Vec<char>,
+    exact: Vec<bool>,
+    /// An ASCII query: the bytes each character matches in an ASCII path (an
+    /// uppercase letter only itself, a lowercase one either case).
+    ascii: Option<Vec<[u8; 2]>>,
+}
+
+/// The rows [`Pattern::score`] reuses from one path to the next.
+#[derive(Default)]
+struct Scratch {
+    chars: Vec<char>,
+    /// Where each query character is matched first, and last.
+    first: Vec<usize>,
+    last: Vec<usize>,
+    above: Vec<i64>,
+    row: Vec<i64>,
+}
+
+impl Pattern {
+    fn new(query: &str) -> Self {
+        let q: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).collect();
+        let qf: Vec<char> = q.iter().map(|&c| fold(c)).collect();
+        let exact: Vec<bool> = q.iter().map(|c| c.is_uppercase()).collect();
+        let ascii = q.iter().all(char::is_ascii).then(|| {
+            q.iter()
+                .zip(&exact)
+                .map(|(&c, &exact)| {
+                    let c = c as u8;
+                    if exact {
+                        [c, c]
+                    } else {
+                        [c.to_ascii_lowercase(), c.to_ascii_uppercase()]
+                    }
+                })
+                .collect()
+        });
+        Self {
+            q,
+            qf,
+            exact,
+            ascii,
+        }
+    }
+
+    fn same(&self, i: usize, c: char) -> bool {
+        if self.exact[i] {
+            c == self.q[i]
+        } else {
+            fold(c) == self.qf[i]
+        }
+    }
+
+    /// [`fuzzy_match`]'s score of `candidate`, `None` where it has none.
+    fn score(&self, candidate: &str, s: &mut Scratch) -> Option<i64> {
+        let m = self.q.len();
+        if m == 0 {
+            return Some(0);
+        }
+        if let Some(bytes) = &self.ascii
+            && candidate.is_ascii()
+        {
+            // An ASCII character folds as its lowercase byte; any other
+            // character (`K` the Kelvin sign) may fold to ASCII, so it takes the char path.
+            return best_score(
+                m,
+                candidate.as_bytes(),
+                |i, b| b == bytes[i][0] || b == bytes[i][1],
+                s,
+            );
+        }
+        let mut chars = std::mem::take(&mut s.chars);
+        chars.clear();
+        chars.extend(candidate.chars());
+        let score = best_score(m, &chars, |i, c| self.same(i, c), s);
+        s.chars = chars;
+        score
+    }
+}
+
+/// The top of [`fuzzy_match`]'s table for `m` query characters in `c`
+/// (a path's characters, or an ASCII path's bytes), `same` its comparison:
+/// the same cells, one row at a time. A row is only filled between the first
+/// place its character can be matched (every cell before is empty) and the
+/// last place that leaves room for the rest of the query (no cell after can
+/// reach the last row).
+fn best_score<T: Copy + Into<char>>(
+    m: usize,
+    c: &[T],
+    same: impl Fn(usize, T) -> bool,
+    s: &mut Scratch,
+) -> Option<i64> {
+    s.first.clear();
+    for (j, &ch) in c.iter().enumerate() {
+        if s.first.len() < m && same(s.first.len(), ch) {
+            s.first.push(j);
+        }
+    }
+    if s.first.len() < m {
+        return None;
+    }
+    let n = c.len();
+    if m.saturating_mul(n) > MAX_MATCH_CELLS {
+        return Some(-(n as i64));
+    }
+    s.last.clear();
+    s.last.resize(m, 0);
+    let mut j = n;
+    for i in (0..m).rev() {
+        j -= 1;
+        while !same(i, c[j]) {
+            j -= 1;
+        }
+        s.last[i] = j;
+    }
+    let basename = c
+        .iter()
+        .rposition(|&ch| matches!(ch.into(), '/' | '\\'))
+        .map_or(0, |i| i + 1);
+    let value = |i: usize, j: usize| {
+        let bonus = match j.checked_sub(1).map(|p| c[p].into()) {
+            None => BONUS_BOUNDARY,
+            Some('/' | '\\') => BONUS_SLASH,
+            Some('_' | '-' | '.' | ' ') => BONUS_BOUNDARY,
+            Some(prev) if prev.is_lowercase() && c[j].into().is_uppercase() => BONUS_CAMEL,
+            Some(_) => 0,
+        };
+        let mut v = SCORE_MATCH + if i == 0 { bonus * 2 } else { bonus };
+        if j >= basename {
+            v += BONUS_BASENAME;
+        }
+        if j == 0 {
+            v += BONUS_PREFIX;
+        }
+        v
+    };
+    let (first, last) = (&s.first, &s.last);
+    let top = if m == 1 {
+        (first[0]..=last[0])
+            .filter(|&j| same(0, c[j]))
+            .map(|j| value(0, j))
+            .max()
+            .unwrap_or(NONE)
+    } else {
+        let (above, row) = (&mut s.above, &mut s.row);
+        above.clear();
+        above.resize(n, NONE);
+        for j in first[0]..=last[0] {
+            if same(0, c[j]) {
+                above[j] = value(0, j);
+            }
+        }
+        for i in 1..m {
+            row.clear();
+            row.resize(n, NONE);
+            let mut gap = NONE;
+            for j in first[i - 1] + 1..=last[i] {
+                if gap > NONE {
+                    gap -= GAP_EXTEND;
+                }
+                if j >= 2 {
+                    let prev = above[j - 2];
+                    if prev > NONE && prev - GAP_START > gap {
+                        gap = prev - GAP_START;
+                    }
+                }
+                if !same(i, c[j]) {
+                    continue;
+                }
+                let run = above[j - 1];
+                let arrive = if run > NONE && run + BONUS_CONSECUTIVE >= gap {
+                    run + BONUS_CONSECUTIVE
+                } else {
+                    gap
+                };
+                if arrive > NONE {
+                    row[j] = arrive + value(i, j);
+                }
+            }
+            std::mem::swap(above, row);
+        }
+        above[first[m - 1]..=last[m - 1]]
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(NONE)
+    };
+    (top > NONE).then(|| top - n as i64 / 8)
 }
 
 // ---- content search ----
@@ -862,6 +1110,135 @@ mod tests {
 
     fn score(query: &str, path: &str) -> i64 {
         fuzzy_match(query, path).unwrap().0
+    }
+
+    /// xorshift64*: the same cases on every run, no crate for it.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
+        }
+
+        fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+            of[self.below(of.len())]
+        }
+    }
+
+    /// Characters that make the cases hard: separators and word breaks,
+    /// both cases, and non-ASCII ones that fold to ASCII (`İ` to `i`, the
+    /// Kelvin sign to `k`) or not at all.
+    const CHARS: &[char] = &[
+        'a', 'b', 'i', 'k', 'm', 'o', 'd', 's', 'A', 'B', 'I', 'K', 'M', 'D', '/', '/', '\\', '_',
+        '-', '.', ' ', '0', '\u{e9}', '\u{c9}', '\u{130}', '\u{212a}', '\u{17f}', '\u{df}',
+        '\u{6a94}', '\u{3a3}', '\u{3c2}',
+    ];
+
+    fn random_path(rng: &mut Rng, ascii: bool) -> String {
+        let len = 1 + rng.below(40);
+        (0..len)
+            .map(|_| {
+                loop {
+                    let c = rng.pick(CHARS);
+                    if !ascii || c.is_ascii() {
+                        break c;
+                    }
+                }
+            })
+            .collect()
+    }
+
+    fn random_query(rng: &mut Rng, paths: &[String]) -> String {
+        if rng.below(3) == 0 {
+            (0..1 + rng.below(5)).map(|_| rng.pick(CHARS)).collect()
+        } else {
+            // Some of a path's characters, in order: usually a match.
+            let path: Vec<char> = paths[rng.below(paths.len())].chars().collect();
+            path.into_iter()
+                .filter(|_| rng.below(3) == 0)
+                .take(6)
+                .collect()
+        }
+    }
+
+    /// The filter as it was before paths were scored without [`fuzzy_match`].
+    fn filter_by_fuzzy_match(query: &str, paths: &[String], limit: usize) -> Vec<FuzzyMatch> {
+        let mut hits: Vec<(i64, usize)> = paths
+            .iter()
+            .enumerate()
+            .filter_map(|(at, p)| fuzzy_match(query, p).map(|(score, _)| (score, at)))
+            .collect();
+        hits.sort_by(|a, b| {
+            let (pa, pb) = (&paths[a.1], &paths[b.1]);
+            b.0.cmp(&a.0)
+                .then_with(|| pa.chars().count().cmp(&pb.chars().count()))
+                .then_with(|| pa.cmp(pb))
+        });
+        hits.truncate(limit);
+        hits.into_iter()
+            .map(|(score, at)| FuzzyMatch {
+                path: paths[at].clone(),
+                score,
+                indices: fuzzy_match(query, &paths[at])
+                    .map(|(_, i)| i)
+                    .unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_prepared_query_scores_as_fuzzy_match_does() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut scratch = Scratch::default();
+        for round in 0..4000 {
+            let paths: Vec<String> = (0..8)
+                .map(|_| random_path(&mut rng, round % 2 == 0))
+                .collect();
+            let query = random_query(&mut rng, &paths);
+            let pattern = Pattern::new(&query);
+            for path in &paths {
+                assert_eq!(
+                    pattern.score(path, &mut scratch),
+                    fuzzy_match(&query, path).map(|(score, _)| score),
+                    "{query:?} in {path:?}"
+                );
+            }
+        }
+        // Past the table's cap: the cheap answer, the same way.
+        let (query, path) = ("a".repeat(2000), "a".repeat(3000));
+        assert_eq!(
+            Pattern::new(&query).score(&path, &mut scratch),
+            fuzzy_match(&query, &path).map(|(score, _)| score)
+        );
+    }
+
+    #[test]
+    fn the_filter_ranks_as_it_did_on_one_thread_or_many() {
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        // Past two threads' worth, with repeats, so ties and duplicates are common.
+        let mut paths: Vec<String> = (0..PER_THREAD * 2 + 300)
+            .map(|k| random_path(&mut rng, k % 4 != 0))
+            .collect();
+        for k in 0..200 {
+            let copy = paths[k * 7].clone();
+            paths.push(copy);
+        }
+        for limit in [1, 7, 201] {
+            for _ in 0..4 {
+                let query = random_query(&mut rng, &paths);
+                if query.chars().all(char::is_whitespace) {
+                    continue;
+                }
+                assert_eq!(
+                    fuzzy_filter(&query, &paths, limit),
+                    filter_by_fuzzy_match(&query, &paths, limit),
+                    "{query:?}, limit {limit}"
+                );
+            }
+        }
     }
 
     #[test]
