@@ -62,6 +62,8 @@ fn init_once() {
         yuzora_core::js::set_refresh_hook(|| crate::mods::request(crate::mods::Request::Refresh));
         // tokens() follows the theme showing (yuzora-light's darker text and status colors).
         yuzora_core::tokens::set_light(|| crate::settings::theme().get("background").is_some_and(|c| yuzora_core::tokens::is_light(c)));
+        // Settings › Mods puts an edited shipped mod back from these files.
+        yuzora_settings::mods::set_shipped_mods(crate::mods::DEFAULT_MODS);
     });
 }
 
