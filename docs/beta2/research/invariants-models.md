@@ -82,7 +82,7 @@
 | G1 | myers 在預算內給出最短的 edit script（n + m − 2·LCS）；patience 給出合法的 script | `diff.rs` 文件 | `diff::myers`、`patience` | proved-bounded(4 行內、3 種行：121² = 14,641 組) |
 | G2 | merge3 的 chunk 依序蓋滿三份、不為空；每種 kind 與內容相符；交換兩邊只交換 ours／theirs；沒改的一邊或兩邊改得一樣，合出另一邊 | `merge.rs` 文件 | `merge::merge3` | proved-bounded(3 行內、3 種行：40³ = 64,000 組) |
 | G3 | 只有一邊改（或兩邊改得一樣），word 層合併取那個改動 | 同上 | `auto_resolve` | property-tested(4,096) |
-| G4 | `--name-status -z` 的每一筆都照順序讀到 | `parse_name_status` 文件 | `log::parse_name_status` | property-tested(4,096)；**counterexample**(`a_name_starting_with_a_newline_reads_back`)：每個 token 都 trim 開頭換行，檔名 `"\nx"` 讀成 `"x"` |
+| G4 | `--name-status -z` 的每一筆都照順序讀到 | `parse_name_status` 文件 | `log::parse_name_status` | property-tested(4,096)；**counterexample → 已修**（`fix(git): a changed file whose name starts with a newline keeps it`）：原本每個 token 都 trim 開頭換行，檔名 `"\nx"` 讀成 `"x"`。現在照 git 寫的樣子讀：只跳過 `git log -z` 記錄後的 `\0` 與 log 和 diff 之間的 `\n`（各一次），其餘不 trim；`a_name_starting_with_a_newline_reads_back` 與真的 git 的 `log::tests::name_status_from_git_log_keeps_a_leading_newline` 通過 |
 | G5 | topo_sort：子在父前，可放的裡面最新的先、同時間先列出的先 | `topo_sort` 文件 | `graph::topo_sort` | property-tested(4,096，最多 8 個 commit) |
 | G6 | Lru 等於最近使用清單模型；滿了丟最舊的 1/8（至少 1 個），不超過容量 | `lru.rs` | `Lru::get`、`put` | property-tested(4,096) |
 | G7 | `hex(to_hex(b)) == b`（大小寫都可） | `log.rs` | `hex`、`to_hex` | proved-bounded(65,536 組兩個 byte) |
@@ -114,7 +114,6 @@ scripts/yuzora/test-isolated -p yuzora-files --lib highlight::invariant_tests
 scripts/yuzora/test-isolated -p herdr-app --bin herdr-app yuzora::contract_tests
 # 反例（預期失敗）：
 scripts/yuzora/test-isolated -p yuzora-settings --lib -- --ignored templates::invariant_tests
-scripts/yuzora/test-isolated -p yuzora-git --lib -- --ignored a_name_starting
 ```
 
 TLA+（CI 的 `formal.yml` 跑同一個腳本，只跑與 `.tla` 同名的 `.cfg`）：

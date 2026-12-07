@@ -244,11 +244,10 @@ fn hex_round_trips_exhaustively() {
     }
 }
 
-/// Counterexample: a file whose name starts with a newline loses it: git
-/// writes \`M\\0\\nx\\0\` for "\\nx" and parse_name_status reads "x" (it trims
+/// Was a counterexample: a file whose name starts with a newline lost it: git
+/// writes \`M\\0\\nx\\0\` for "\\nx" and parse_name_status read "x" (it trimmed
 /// newlines off every token, meant for the one that ends a log record).
 #[test]
-#[ignore = "counterexample: parse_name_status drops leading newlines from file names"]
 fn a_name_starting_with_a_newline_reads_back() {
     assert_eq!(parse_name_status("M\0\nx\0"), vec![json!({ "kind": "M", "path": "\nx" })]);
 }
