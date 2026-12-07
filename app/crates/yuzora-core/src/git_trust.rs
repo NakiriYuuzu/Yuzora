@@ -1114,11 +1114,6 @@ fn lock_file(file: &Path) -> PathBuf {
     PathBuf::from(lock)
 }
 
-/// Whether the person trusted the folder at `top` (here or on `machine`).
-pub fn is_trusted(machine: Option<&str>, top: &str) -> bool {
-    trusted_from(&trusted_file()).contains(&folder_id(machine.filter(|m| !m.is_empty()), top))
-}
-
 /// What keeps git from running on its own in the folder at `top`: its
 /// repository's program keys, unless the person trusted it. Empty: `status`,
 /// `diff` and the like may run. Err: count it as not safe.
