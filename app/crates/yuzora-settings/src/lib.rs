@@ -534,6 +534,8 @@ pub fn call(f: &str, args: Vec<Value>) -> Result<Value, HostError> {
     host_module().call(f, &HostArguments::new(args.iter().map(to_host))).map(|v| from_host(&v))
 }
 
+#[cfg(test)] #[path = "lib_proptests.rs"] mod proptests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

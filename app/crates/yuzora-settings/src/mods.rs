@@ -569,6 +569,8 @@ pub fn install(source: &Path, home: &Path) -> Result<Plan, InstallError> {
     Ok(plan)
 }
 
+#[cfg(test)] #[path = "mods_proptests.rs"] mod proptests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

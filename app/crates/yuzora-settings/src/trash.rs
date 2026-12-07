@@ -159,6 +159,8 @@ fn deletion_date(t: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+#[cfg(test)] #[path = "trash_proptests.rs"] mod proptests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
