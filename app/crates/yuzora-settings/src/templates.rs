@@ -624,6 +624,9 @@ pub fn parse_remote_list(out: &str) -> Option<(String, Vec<Entry>)> {
 }
 
 #[cfg(test)]
+mod invariant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
