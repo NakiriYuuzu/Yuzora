@@ -11,5 +11,16 @@
   "zoom": "Zoom",
   "unzoom": "Unzoom",
   "close": "Close pane",
-  "shell": "Terminal"
+  "shell": "Terminal",
+  "acp": {
+    "view": "ACP view",
+    "terminal_view": "Terminal view",
+    "terminal_gone": "The terminal has exited",
+    "close": "Close pane (ends the agent's terminal and ACP session)",
+    "starting": "Starting",
+    "ready": "Ready",
+    "working": "Working",
+    "asking": "Needs reply",
+    "ended": "Ended"
+  }
 }

@@ -1,0 +1,32 @@
+{
+  "composer": {
+    "placeholder": "Message {agent}…",
+    "send": "Send (Enter; Shift+Enter for a new line)",
+    "stop": "Stop"
+  },
+  "starting": "Starting {agent}…",
+  "working": "Working…",
+  "thinking": "Thinking…",
+  "thought": "Thought",
+  "tool": {
+    "untitled": "Tool",
+    "more": "{count} more lines"
+  },
+  "diff": {
+    "gap": "{count} unchanged lines"
+  },
+  "plan": {
+    "title": "Plan"
+  },
+  "permission": {
+    "ask": "{agent} asks to go ahead: {tool}"
+  },
+  "ended": {
+    "title": "The ACP session ended",
+    "restart": "Restart"
+  },
+  "failed": {
+    "title": "The ACP session couldn't start",
+    "no_terminal": "This pane has no agent terminal to follow."
+  }
+}

@@ -357,7 +357,7 @@ fn wait_for_exit(child: &mut std::process::Child, timeout: Duration) -> std::io:
 /// kill by a bare id then lands on whatever got it, possibly another git of this app. While
 /// `child` is alive here its id is ours: `taskkill /PID` and `child.kill()` (TerminateProcess on
 /// the handle) cannot hit anything else.
-fn kill_tree(child: &mut std::process::Child) {
+pub fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     if let Ok(group) = libc::pid_t::try_from(child.id()) {
         // SAFETY: a plain syscall on the group this call created for the child.
