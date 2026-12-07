@@ -3,6 +3,7 @@
 | 檔案 | 內容 |
 | --- | --- |
 | `intellij-git-research.md` | IntelliJ IDEA Community 的 Git 功能清單與效能架構調查，附原始碼路徑。L2 必讀 |
+| `invariants-models.md` | 資料模型與跨層契約的不變式目錄：每條的出處、守著的函式、驗證狀態（窮舉、proptest、TLA+、反例）與重跑指令；TLA+ 模型在 `tla/` |
 | `design/p1-outline.txt`～`p6-outline.txt` | 設計稿 6 張畫板的結構大綱：p1 工作區、p2 檔案、p3 Git、p4 資料庫、p5 SSH／SFTP、p6 共用側欄 5 模式 |
 
 不在 repo 內的原始資料（11 MB 以上，只在本機）：
