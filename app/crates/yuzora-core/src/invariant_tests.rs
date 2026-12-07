@@ -23,11 +23,10 @@ fn catalog(text: &str) -> Catalog {
     Catalog::from_json(&json!({ "k": text }).to_string())
 }
 
-/// Counterexample: a value is filled in, then read again as a placeholder.
-/// A branch may be named \`{name}\` (git check-ref-format allows braces), and
+/// Was a counterexample (a value filled in, then read again as a
+/// placeholder), fixed by filling in one pass. A branch may be named \`{name}\` (git check-ref-format allows braces), and
 /// yuzora-git-branches labels its rebase with t("b.rebase", { cur, name }).
 #[test]
-#[ignore = "counterexample: Catalog::t expands placeholders inside the values it fills in"]
 fn a_value_is_never_read_as_a_placeholder() {
     let c = Catalog::from_json(r#"{ "b": { "rebase": "Rebase '{cur}' onto '{name}'" } }"#);
     assert_eq!(c.t("b.rebase", &[("cur", "{name}".into()), ("name", "main".into())]), "Rebase '{name}' onto 'main'");
