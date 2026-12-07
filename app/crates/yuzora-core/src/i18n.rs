@@ -72,12 +72,28 @@ impl Catalog {
     }
 
     /// The text for `key` with `{name}` filled from `vars`; the key itself when missing.
+    /// One pass over the text: a value is never read as a placeholder (a
+    /// branch may be named `{name}`).
     pub fn t(&self, key: &str, vars: &[(&str, String)]) -> String {
-        let mut text = self.get(key).unwrap_or(key).to_owned();
-        for (name, value) in vars {
-            text = text.replace(&format!("{{{name}}}"), value);
+        let mut rest = self.get(key).unwrap_or(key);
+        let mut out = String::with_capacity(rest.len());
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            let after = &rest[open + 1..];
+            let filled = after.find('}').and_then(|close| vars.iter().find(|(name, _)| *name == &after[..close]).map(|(_, value)| (close, value)));
+            match filled {
+                Some((close, value)) => {
+                    out.push_str(value);
+                    rest = &after[close + 1..];
+                }
+                None => {
+                    out.push('{');
+                    rest = after;
+                }
+            }
         }
-        text
+        out.push_str(rest);
+        out
     }
 
     pub fn len(&self) -> usize {

@@ -11680,6 +11680,7 @@ version = "0.1.4"
 dependencies = [
  "async-channel",
  "libc",
+ "proptest",
  "serde",
  "serde_json",
  "sysinfo 0.37.2",

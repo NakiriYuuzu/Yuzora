@@ -394,4 +394,136 @@ mod tests {
         assert_eq!(u.tools.count, 1);
         assert_conserved(&u);
     }
+    // ---- invariants (docs/beta2/research/invariants-models.md, "perf") ----
+
+    use proptest::prelude::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// Who lands where, by sets instead of a walk: the core is everything
+    /// reachable from the core roots without entering the app; the tools are
+    /// everything reachable from the app's children without entering the app
+    /// or the core. The first row of a pid is the one that counts.
+    fn classes(rows: &[Row], app: u32, core: &[u32]) -> Option<(BTreeSet<u32>, BTreeSet<u32>)> {
+        let mut parent: BTreeMap<u32, Option<u32>> = BTreeMap::new();
+        for r in rows {
+            parent.entry(r.pid).or_insert(r.parent);
+        }
+        parent.get(&app)?;
+        let kids = |p: u32| parent.iter().filter(move |(_, q)| **q == Some(p)).map(|(c, _)| *c).collect::<Vec<_>>();
+        let close = |mut set: BTreeSet<u32>, avoid: &BTreeSet<u32>| loop {
+            let more: BTreeSet<u32> = set.iter().flat_map(|p| kids(*p)).filter(|c| !avoid.contains(c) && !set.contains(c)).collect();
+            if more.is_empty() {
+                break set;
+            }
+            set.extend(more);
+        };
+        let only_app = BTreeSet::from([app]);
+        let roots: BTreeSet<u32> = core.iter().copied().filter(|p| parent.contains_key(p) && *p != app).collect();
+        let core_set = close(roots, &only_app);
+        let mut avoid = core_set.clone();
+        avoid.insert(app);
+        let starts: BTreeSet<u32> = kids(app).into_iter().filter(|c| !avoid.contains(c)).collect();
+        let tools = close(starts, &avoid);
+        Some((core_set, tools))
+    }
+
+    fn usage_of(rows: &[Row], pids: &BTreeSet<u32>) -> (u64, u32) {
+        let mut seen = BTreeSet::new();
+        let mut memory = 0u64;
+        for r in rows {
+            if pids.contains(&r.pid) && seen.insert(r.pid) {
+                memory = memory.saturating_add(r.memory);
+            }
+        }
+        (memory, seen.len() as u32)
+    }
+
+    /// Everything the module promises about one aggregate.
+    fn check_against_reference(rows: &[Row], app: u32, core: &[u32]) {
+        let got = aggregate(rows, app, core);
+        let Some((core_set, tools_set)) = classes(rows, app, core) else {
+            assert!(got.is_none(), "no app row, no answer: {rows:?}");
+            return;
+        };
+        let u = got.expect("the app is in the table");
+        assert_eq!(u.app.count, 1, "the app is one process");
+        assert!(core_set.is_disjoint(&tools_set) && !core_set.contains(&app) && !tools_set.contains(&app));
+        assert_eq!((u.core.memory, u.core.count), usage_of(rows, &core_set), "core of {rows:?} app {app} core {core:?}");
+        assert_eq!((u.tools.memory, u.tools.count), usage_of(rows, &tools_set), "tools of {rows:?} app {app} core {core:?}");
+        // Conservation: the total is the three added up (memory and count exactly, as saturating sums).
+        assert_eq!(u.total.memory, u.app.memory.saturating_add(u.core.memory).saturating_add(u.tools.memory));
+        assert_eq!(u.total.count, u.app.count + u.core.count + u.tools.count);
+        assert_eq!(u.total.cpu.to_bits(), (u.app.cpu + u.core.cpu + u.tools.cpu).to_bits());
+        let distinct: BTreeSet<u32> = rows.iter().map(|r| r.pid).collect();
+        assert!(u.total.count as usize <= distinct.len(), "each pid once");
+    }
+
+    /// Bounded proof: every table over pids 1..=4 (each pid absent, a root,
+    /// or the child of any of the four, cycles included), every app pid and
+    /// every set of core roots: 6^4 tables x 4 apps x 16 core sets = 82,944
+    /// cases. Memory 1 << pid makes each class's memory name its exact set.
+    #[test]
+    fn exhaustive_over_four_pids() {
+        let mut cases = 0;
+        for code in 0..6u32.pow(4) {
+            let rows: Vec<Row> = (1..=4u32)
+                .filter_map(|pid| {
+                    let digit = code / 6u32.pow(pid - 1) % 6;
+                    let parent = match digit {
+                        0 => return None,
+                        1 => None,
+                        p => Some(p - 1),
+                    };
+                    Some(row(pid, parent, pid as f32, 1 << pid))
+                })
+                .collect();
+            for app in 1..=4 {
+                for mask in 0..16u32 {
+                    let core: Vec<u32> = (1..=4).filter(|p| mask & (1 << (p - 1)) != 0).collect();
+                    check_against_reference(&rows, app, &core);
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 82_944);
+    }
+
+    fn table() -> impl Strategy<Value = Vec<Row>> {
+        prop::collection::vec(
+            (1..=10u32, prop::option::of(1..=10u32), 0.0f32..400.0, prop_oneof![0..1_000_000u64, Just(u64::MAX)]).prop_map(|(pid, parent, cpu, memory)| Row { pid, parent, cpu, memory }),
+            0..14,
+        )
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        /// Random tables (duplicates, cycles, saturating memory) against the reference.
+        #[test]
+        fn random_tables_match_the_reference(rows in table(), app in 1..=10u32, core in prop::collection::vec(1..=10u32, 0..4)) {
+            check_against_reference(&rows, app, &core);
+        }
+
+        /// The order of the table doesn't matter (distinct pids): the same
+        /// classes, memory and counts; CPU up to rounding.
+        #[test]
+        fn row_order_does_not_matter(rows in table(), app in 1..=10u32, core in prop::collection::vec(1..=10u32, 0..4), seed in any::<u64>()) {
+            let mut seen = BTreeSet::new();
+            let rows: Vec<Row> = rows.into_iter().filter(|r| seen.insert(r.pid)).map(|r| Row { memory: r.memory.min(1 << 40), ..r }).collect();
+            let mut shuffled = rows.clone();
+            let mut s = seed | 1;
+            for i in (1..shuffled.len()).rev() {
+                s ^= s << 13; s ^= s >> 7; s ^= s << 17;
+                shuffled.swap(i, (s % (i as u64 + 1)) as usize);
+            }
+            let (a, b) = (aggregate(&rows, app, &core), aggregate(&shuffled, app, &core));
+            prop_assert_eq!(a.is_some(), b.is_some());
+            if let (Some(a), Some(b)) = (a, b) {
+                for (x, y) in [(a.app, b.app), (a.core, b.core), (a.tools, b.tools), (a.total, b.total)] {
+                    prop_assert_eq!((x.memory, x.count), (y.memory, y.count));
+                    prop_assert!((x.cpu - y.cpu).abs() <= 1e-3 * x.cpu.abs().max(1.0));
+                }
+            }
+        }
+    }
 }

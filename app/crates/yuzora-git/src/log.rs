@@ -940,10 +940,14 @@ pub fn not_an_option(rev: &str) -> GitResult<()> {
     if rev.starts_with('-') { Err(GitError::Other(format!("not a revision: {rev}"))) } else { Ok(()) }
 }
 
-/// `--name-status -z` entries: `M\0path\0`, `R100\0old\0new\0`.
+/// `--name-status -z` entries: `M\0path\0`, `R100\0old\0new\0`. After a
+/// `git log -z` record they follow its `\0` and the `\n` git puts between a
+/// log message and its diff; nothing else is trimmed (a path may start with `\n`).
 pub fn parse_name_status(text: &str) -> Vec<Value> {
     let mut out = Vec::new();
-    let mut it = text.split('\0').map(|s| s.trim_start_matches('\n'));
+    let text = text.strip_prefix('\0').unwrap_or(text);
+    let text = text.strip_prefix('\n').unwrap_or(text);
+    let mut it = text.split('\0');
     while let Some(status) = it.next() {
         if status.is_empty() {
             continue;
@@ -1018,6 +1022,15 @@ mod tests {
         assert_eq!(v.len(), 3);
         assert_eq!(v[1]["orig"], "old.rs");
         assert_eq!(v[2]["path"], "b c.txt");
+    }
+
+    /// As git writes it after a log record (`\0`, `\n`, then the entries).
+    #[cfg(unix)]
+    #[test]
+    fn name_status_from_git_log_keeps_a_leading_newline() {
+        let s = scratch();
+        let hash = s.commit("\nx", "1\n", "first");
+        assert_eq!(details(&s.repo, &hash).unwrap()["files"], json!([{ "kind": "A", "path": "\nx" }]));
     }
 
     fn wait_loaded(s: &Arc<LogSession>) {
