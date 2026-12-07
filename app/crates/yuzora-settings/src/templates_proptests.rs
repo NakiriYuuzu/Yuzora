@@ -134,7 +134,9 @@ proptest! {
     fn cksum_is_what_the_other_machines_cksum_prints(bytes in prop::collection::vec(any::<u8>(), 0..2048)) {
         use std::io::Write;
         let program = ["/usr/bin/cksum", "/bin/cksum"].into_iter().find(|p| Path::new(p).exists()).unwrap();
-        let mut child = std::process::Command::new(program).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut cmd = std::process::Command::new(program);
+        yuzora_core::spawn::no_window(&mut cmd);
+        let mut child = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
         child.stdin.take().unwrap().write_all(&bytes).unwrap();
         let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
         let printed = out.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
@@ -157,7 +159,9 @@ proptest! {
         let file = d.join(format!("config/herdr-core/templates/{name}.md"));
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "x").unwrap();
-        let out = std::process::Command::new("/bin/sh").arg("-c").arg(remote_trash_script()).arg("sh").arg(&name)
+        let mut cmd = std::process::Command::new("/bin/sh");
+        yuzora_core::spawn::no_window(&mut cmd);
+        let out = cmd.arg("-c").arg(remote_trash_script()).arg("sh").arg(&name)
             .env("XDG_CONFIG_HOME", d.join("config")).env("XDG_DATA_HOME", d.join("data")).env("PATH", &bin).output().unwrap();
         let info = std::fs::read_to_string(d.join(format!("data/Trash/info/{name}.md.trashinfo"))).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&d);
