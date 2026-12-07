@@ -135,6 +135,9 @@ fn encode(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod contract_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
