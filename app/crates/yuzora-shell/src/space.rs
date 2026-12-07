@@ -223,6 +223,9 @@ pub fn end(machine: &str, lease: u64) {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};

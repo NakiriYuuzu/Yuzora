@@ -395,6 +395,9 @@ pub fn build(input: &Input, palette: &[String]) -> Value {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
