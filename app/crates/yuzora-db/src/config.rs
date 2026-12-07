@@ -148,10 +148,14 @@ impl ConnectionConfig {
     /// Whether the password saved for `self` may be sent for `edited`: the
     /// same engine, server, login and tunnel, over TLS at least as strict
     /// (and checked against the same CA). Anything else needs it typed again.
+    /// A host starting with `/` is a Postgres socket's folder, a path: it
+    /// must be the same path, case and all.
     pub fn password_may_follow(&self, edited: &ConnectionConfig) -> bool {
         let verifies = matches!(self.ssl, SslMode::VerifyCa | SslMode::VerifyFull);
+        let (host, edited_host) = (self.host.trim(), edited.host.trim());
+        let same_host = if host.starts_with('/') || edited_host.starts_with('/') { host == edited_host } else { host.eq_ignore_ascii_case(edited_host) };
         self.engine == edited.engine
-            && self.host.trim().eq_ignore_ascii_case(edited.host.trim())
+            && same_host
             && self.port() == edited.port()
             && self.user == edited.user
             && self.instance.trim().eq_ignore_ascii_case(edited.instance.trim())
@@ -470,3 +474,7 @@ mod tests {
         assert_eq!(c.target(), "lab\\SQLEXPRESS");
     }
 }
+
+#[cfg(test)]
+#[path = "config_invariants.rs"]
+mod invariants;
