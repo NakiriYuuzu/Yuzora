@@ -1128,6 +1128,10 @@ pub fn pending_from(file: &Path, machine: Option<&str>, top: &str) -> Result<Vec
 }
 
 #[cfg(test)]
+#[path = "git_trust_invariants.rs"]
+mod invariants;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
