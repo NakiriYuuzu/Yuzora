@@ -52,8 +52,7 @@ proptest! {
     // too) comes back whole, and a folder that isn't there is an empty record. Run by the machine's sh as hc would.
     #[cfg(unix)]
     #[test]
-    // A name `-` alone is left out: `cd -- -` goes to $OLDPWD (reported separately, not this fix).
-    fn each_folder_comes_back_whole(names in proptest::collection::vec((name().prop_filter("not -", |n| n != "-"), any::<bool>()), 1..5)) {
+    fn each_folder_comes_back_whole(names in proptest::collection::vec((prop_oneof![Just("-".to_owned()), name()], any::<bool>()), 1..5)) {
         static RUN: AtomicUsize = AtomicUsize::new(0);
         let home = std::env::temp_dir().join(format!("yuzora-shell-props-{}-{}", std::process::id(), RUN.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&home).unwrap();

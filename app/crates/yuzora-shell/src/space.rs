@@ -19,7 +19,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// relative paths start. The paths are arguments, never code.
 pub const RESOLVE: &str = r#"cd -- "$HOME" 2>/dev/null
 for p do
-  case $p in "" | "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"} ;; esac
+  case $p in "" | "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"} ;; -) p=./- ;; esac
   r=$(CDPATH= cd -- "$p" 2>/dev/null && pwd -P && echo .) && r=${r%??} || r=
   printf '%s\0' "$r"
 done"#;
