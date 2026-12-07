@@ -26,7 +26,7 @@
 | S3 | `attention`＝blocked 與 done，blocked 在前、新的在前 | 同上 | `build` | 同 S1 |
 | S4 | 各機器 scope 加總＝totals；counts 只算範圍內；本機在第一個 | 同上 | `build` | 同 S1 |
 | S5 | folding 只隱藏 row，不改 order、counts、scopes、attention | 同上 | `build` | 同 S1 |
-| S6 | row id 唯一（folding 用 id） | 隱含：`folded` 以 id 比對 | `build` 的 worktree id | **counterexample**(`invariant_tests::worktree_ids_stay_unique_when_a_cwd_is_empty`)：一個 agent 的 pane 不在清單（cwd None），另一個 pane 的 cwd 是 `""`，兩個 worktree row 都是 `w:s1\u{1f}\u{1f}`，fold 一個會 fold 兩個 |
+| S6 | row id 唯一（folding 用 id） | 隱含：`folded` 以 id 比對 | `build` 的 worktree id | **counterexample → 已修**（`fix(shell): folding one worktree row no longer folds another`）：一個 agent 的 pane 不在清單（cwd None），另一個 pane 的 cwd 是 `""`，兩個 worktree row 原本都是 `w:s1\u{1f}\u{1f}`，fold 一個會 fold 兩個。現在 pane 不在清單的 row 不帶資料夾那一段（`w:s1\u{1f}`），有資料夾的 row id 不變，存下來的 fold 狀態照舊有效；`invariant_tests::worktree_ids_stay_unique_when_a_cwd_is_empty` 現在通過，有空 cwd 的 proptest 也檢查 id 唯一 |
 | S7 | `spaceBadges`：已保存的顏色不變（含不在畫面上的 Space）；每個 Space 一個 badge；changed ⇔ 有 Space 拿到新顏色；寫回後再算是不動點 | `badges.rs` 文件 | `badges::badges`、`assign` | proved-bounded(16 種清單 × 625 種 kept × 3 種 palette = 30,000) |
 | S8 | 從零開始，n 個 Space 分 k 色，每色用量差 ≤ 1 | `assign`（取最少用的） | `assign` | proved-bounded(n ≤ 12、k ≤ 6：72) |
 | S9 | initial＝第一個字母或數字轉大寫（`ß` 會得到 `SS`，兩個字元） | `badges.rs` | `initial` | property-tested(4,096) |
@@ -113,7 +113,6 @@ scripts/yuzora/test-isolated -p yuzora-git --lib invariant_tests
 scripts/yuzora/test-isolated -p yuzora-files --lib highlight::invariant_tests
 scripts/yuzora/test-isolated -p herdr-app --bin herdr-app yuzora::contract_tests
 # 反例（預期失敗）：
-scripts/yuzora/test-isolated -p yuzora-shell --lib -- --ignored worktree_ids
 scripts/yuzora/test-isolated -p yuzora-settings --lib -- --ignored templates::invariant_tests
 scripts/yuzora/test-isolated -p yuzora-git --lib -- --ignored a_name_starting
 ```

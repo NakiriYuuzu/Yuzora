@@ -342,7 +342,12 @@ pub fn build(input: &Input, palette: &[String]) -> Value {
                 if !open {
                     continue;
                 }
-                let id = format!("w:{}\u{1f}{key}\u{1f}{}", s.id, cwd.as_deref().unwrap_or_default());
+                // An agent whose pane isn't listed has no folder; its id leaves the folder out
+                // rather than reading as one with an empty folder.
+                let id = match cwd {
+                    Some(cwd) => format!("w:{}\u{1f}{key}\u{1f}{cwd}", s.id),
+                    None => format!("w:{}\u{1f}{key}", s.id),
+                };
                 let wt_open = cx.open(&id);
                 // Told apart by the folder's name (the whole path when that is the label already).
                 let detail = shared.contains(key.as_str()).then(|| cwd.as_deref().map(|c| if *is_branch { base(c) } else { c })).flatten();

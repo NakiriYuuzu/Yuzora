@@ -286,11 +286,11 @@ proptest! {
         check_folding(&w, seed);
     }
 
-    /// With empty cwds about, everything but unique row ids still holds.
+    /// With empty cwds about too.
     #[test]
     fn the_model_keeps_its_contract_with_empty_cwds(seed in any::<u64>()) {
         let w = world(seed, true);
-        check_world(&w, false);
+        check_world(&w, true);
         check_folding(&w, seed);
     }
 
@@ -306,11 +306,10 @@ proptest! {
     }
 }
 
-/// Counterexample: two worktree rows share an id when one agent's pane is
-/// unknown (no cwd) and another's reports an empty cwd: both are
-/// `w:<space>\u{1f}\u{1f}`, so folding one folds the other.
+/// Was a counterexample: two worktree rows shared an id when one agent's
+/// pane was unknown (no cwd) and another's reported an empty cwd: both were
+/// `w:<space>\u{1f}\u{1f}`, so folding one folded the other.
 #[test]
-#[ignore = "counterexample: worktree row ids collide for an unknown pane and a pane with an empty cwd"]
 fn worktree_ids_stay_unique_when_a_cwd_is_empty() {
     let w = json!({
         "spaces": [{ "id": "s1", "name": "x", "tabs": [{ "id": "t1" }] }],
