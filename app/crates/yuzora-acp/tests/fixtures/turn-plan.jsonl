@@ -1,5 +1,0 @@
-{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"plan","entries":[{"content":"Read the README","priority":"high","status":"pending"},{"content":"Fix main","priority":"medium","status":"pending"},{"content":"Run the tests","priority":"low","status":"pending"}]}}}
-{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"plan","entries":[{"content":"Read the README","priority":"high","status":"completed"},{"content":"Fix main","priority":"medium","status":"in_progress"},{"content":"Run the tests","priority":"low","status":"pending"}]}}}
-{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working on it."}}}}
-{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"plan","entries":[{"content":"Read the README","priority":"high","status":"completed"},{"content":"Fix main","priority":"medium","status":"completed"},{"content":"Run the tests","priority":"low","status":"completed"}]}}}
-{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}

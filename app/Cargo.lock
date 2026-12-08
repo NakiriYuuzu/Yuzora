@@ -3902,7 +3902,6 @@ dependencies = [
  "unicode-bidi",
  "windows-sys 0.61.2",
  "winresource",
- "yuzora-acp",
  "yuzora-core",
  "yuzora-db",
  "yuzora-files",
@@ -11469,16 +11468,6 @@ dependencies = [
  "quote",
  "syn 3.0.4",
  "synstructure 0.14.0",
-]
-
-[[package]]
-name = "yuzora-acp"
-version = "0.1.5"
-dependencies = [
- "async-channel",
- "serde",
- "serde_json",
- "yuzora-core",
 ]
 
 [[package]]
