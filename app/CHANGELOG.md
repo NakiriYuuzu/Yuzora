@@ -2,6 +2,11 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.6] - 2026-12-09
+
+### Removed
+- **The ACP view is gone.** Agent panes have no ACP button in their header any more. The view started a second session of the agent next to its TUI, so it never showed the conversation you were having in the TUI. The header is back to what it was in 0.1.4. If you edited the shipped `yuzora-acp` mod, your copy stays in your app home and fails to load: delete the `yuzora-acp` folder from the `mods` folder of your app home.
+
 ## [0.1.5] - 2026-12-08
 
 ### New

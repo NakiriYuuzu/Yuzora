@@ -1,6 +1,11 @@
 # Yuzora 更新說明
 
 <!-- yuzora(L7): CHANGELOG.md 裡 Yuzora 每一筆的繁體中文版，版本、### New／### Fixed 標題與項目數都要一樣（App 依標題判斷 Fixed）。這裡沒有的版本，App 會改顯示 CHANGELOG.md 的英文。 -->
+## [0.1.6] - 2026-12-09
+
+### Removed
+- **ACP 畫面已移除。** agent pane 的標頭不再有 ACP 按鈕。這個畫面會在 TUI 旁邊另外啟動一個 agent 的 session，所以從來看不到你在 TUI 裡進行的對話。標頭回到 0.1.4 的樣子。如果你改過內建的 `yuzora-acp` mod，你的那份會留在 app home 而且無法載入：請把 app home 的 `mods` 資料夾裡的 `yuzora-acp` 刪掉。
+
 ## [0.1.5] - 2026-12-08
 
 ### New
