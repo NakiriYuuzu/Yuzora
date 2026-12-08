@@ -2,6 +2,35 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
+## [0.1.6] - 2026-12-09
+
+The ACP view that 0.1.5 added to agent panes is gone. It started a second session of the agent next to its TUI, so it never showed the conversation you were having in the TUI.
+
+> **Before you upgrade.** 0.1.0 to 0.1.5 update to 0.1.6 by themselves on macOS, Linux and Windows. So do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself, and the Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.6. In both cases, download the installer by hand. See the installation notes below.
+
+### Removed
+
+- **The ACP view.** Agent panes have no ACP button in their header any more. The header is back to what it was in 0.1.4: the pane's name, its folder, the agent's state, and split, zoom and close. The `yuzora-acp` mod and the `yuzora:acp` module are gone, and so is the `text` prop of the `Markdown` element in `yuzora:files`, which only the ACP view used. If you didn't edit `yuzora-acp`, the update removes it from your app home.
+
+### Known limitations
+
+- If you edited the shipped `yuzora-acp` mod, your copy stays in your app home and fails to load, because `yuzora:acp` is gone. Delete the `yuzora-acp` folder from the `mods` folder of your app home.
+- A pane that showed its ACP view when you quit 0.1.5 may leave the agent's terminal running in herdr-core with no pane. `hc ls` lists it, and `hc kill <terminal>` ends it. Nobody tried this.
+- Updates: before you install this update, 0.1.3 and older show Herdr 0.1.6's notes (a welcome for people coming from herdr, updates at a glance) as this update's. Herdr numbers its own releases. 0.1.4 and 0.1.5 show Yuzora's.
+- The known limitations of 0.1.5 still apply, except the ones about the ACP view.
+
+### Installation notes
+
+- Installs of 0.1.0 to 0.1.5 update themselves to 0.1.6, and so do beta.2 to beta.4 on macOS and Linux. They check 10 seconds after Yuzora starts and then every hour, and apply the update the next time Yuzora restarts. 0.1.3 to 0.1.5 ask about unsaved changes before they quit or restart. Older versions don't, so save your files before you quit or restart them.
+- **Windows, on 0.1.0 to 0.1.5:** if you installed it over a beta and haven't restarted your PC since, the update can fail once: the beta started a background program (herdr-core) that still holds Yuzora's install folder. Settings › Updates says so. Restart your PC, or run `hc server stop` in a terminal outside Yuzora (it ends every terminal and the agents running in them, the same as a restart would), then start Yuzora again.
+- **Windows, if you are still on a beta (0.1.0-beta.2 to beta.4):** the beta cannot update itself on Windows. It may show `Herdr 0.1.6 is ready`, but Restart doesn't install it. Close Yuzora, download `Yuzora-windows-x64-setup.exe` from this release and run it over your install. (With the beta still open, the installer may not be able to replace its files.) Then restart your PC once, for the reason above.
+- The Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.6. Download and install 0.1.6 yourself. It is a different app, and the Tauri app's settings and data don't carry over: set up database connections, SSH hosts and settings again. The Tauri app's files stay where they were, so you can go back by installing it again. The new app has no Browser, Companion or AgentZone, and its editor has no LSP. On Windows, the installer offers to remove the old all-users install. The Tauri app's source code left this repository after 0.1.2 and stays in its git history (tag `v0.1.2`).
+- The macOS app supports only Apple Silicon. Download `Yuzora-macos-aarch64.dmg`. The app has only an ad-hoc signature, with no Apple Developer ID signature or notarization, so Gatekeeper blocks the first open. Go to "System Settings › Privacy & Security" and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
+- On Windows, `Yuzora-windows-x64-setup.exe` is a per-user installer that needs no admin rights. Authenticode isn't enabled, so SmartScreen may show a warning. Choose More info › Run anyway.
+- Linux (experimental) gets `yuzora-0.1.6-linux-x86_64.tar.gz` and `yuzora-0.1.6-linux-aarch64.tar.gz`. Unpack one and run `yuzora/install`.
+- This release was checked on a real Mac. On Windows and Linux, it was checked only by automated runs on CI runners (on Windows, installing, updating twice and uninstalling; on Linux, running `install`). Nobody tried it on a real Windows or Linux machine.
+- Requires herdr-core 0.1.11 or newer. If it isn't installed, the first screen offers to install it. Saving a file on another machine needs herdr-core 0.1.19 or newer on both machines.
+
 ## [0.1.5] - 2026-12-08
 
 An agent's pane can switch to an ACP view: the same agent's session drawn by Yuzora, with its replies, tool calls and their diffs, its plan and its permission requests, and a box to write in. Settings offers Reset for a shipped mod you edited. Quick open and search in Files are faster in large folders. Yuzora is up to date with Herdr 0.1.20.
