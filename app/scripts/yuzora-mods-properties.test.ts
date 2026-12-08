@@ -303,7 +303,7 @@ test("a remote rename's answers say no rename, a copy, or a name left behind, wh
 // --- 936c7f63: a pane someone named shows that name in its header, whatever runs in it.
 test("a named pane's header shows its name, whatever runs in it", () => {
   const src = read("yuzora-shell-pane/main.js");
-  const describe = new Function(grab(src, /^const base = .*;$/m) + "\n" + grab(src, /^export function describe\(p, tools, acp\) \{[\s\S]*?\n\}/m).replace(/^export /, "") + "\nreturn describe;")();
+  const describe = new Function(grab(src, /^const base = .*;$/m) + "\n" + grab(src, /^export function describe\(p, tools\) \{[\s\S]*?\n\}/m).replace(/^export /, "") + "\nreturn describe;")();
   const tools = [{ mod: "yuzora-editor", label: "Editor", icon: "e.svg" }];
   forAll(3000, (r) => {
     const named = r.bool();

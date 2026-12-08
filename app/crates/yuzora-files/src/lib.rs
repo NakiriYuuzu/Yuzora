@@ -152,9 +152,8 @@ export function replaceAll(doc: number, replacement: string): Promise<null>;
 /** The code editor for a document. One pane at a time edits it (`owner`, any stable string per pane copy);
  *  others show "edit here". Give it a sized parent. `status`: the Ln/Col bar (default true); `theme`: its right-hand label. */
 export const Editor: { new: (id: string, props: EditorLook & { doc: number; owner: string; status?: boolean; theme?: string }) => import("gpui-kit").NativeElement };
-/** A document rendered as Markdown (GFM), live with its editor; relative images load from its folder. Or a string ({text}):
- *  as tall as its content, no images loaded (for text from elsewhere, an agent's reply). */
-export const Markdown: { new: (id: string, props: ({ doc: number } | { text: string }) & { colors?: { foreground?: string; body?: string; muted?: string; link?: string; code?: string; border?: string } }) => import("gpui-kit").NativeElement };
+/** A document rendered as Markdown (GFM), live with its editor. Relative images load from its folder. */
+export const Markdown: { new: (id: string, props: { doc: number; colors?: { foreground?: string; body?: string; muted?: string; link?: string; code?: string; border?: string } }) => import("gpui-kit").NativeElement };
 /** An image (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, SVG). Bump `rev` to show a new version of the file. */
 export const ImageView: { new: (id: string, props: { path: string; on?: string | null; rev?: number; fit?: "contain" | "actual"; colors?: { muted?: string; checker?: string } }) => import("gpui-kit").NativeElement };
 "##;

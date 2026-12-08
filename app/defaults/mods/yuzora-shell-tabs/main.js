@@ -12,7 +12,6 @@ import { h_flex, v_flex } from "gpui-base";
 import { spaces, panes, focused, knownAgents, run, openOverlay, closeOverlay, props, theme, window, layout, settings, shared, setShared, nextCommand } from "herdr";
 import { t, tokens, panes as toolPanes } from "yuzora:core";
 import { spaceBadges } from "yuzora:shell";
-import { launcher } from "yuzora:acp";
 import { fileIcon } from "./icons.js"; // yuzora-sidebar-files/icons.js, kept the same (a mod imports only its own folder)
 import { leadOf, tabFile } from "./lead.js";
 
@@ -78,8 +77,6 @@ function find(node, id) {
 export function tabName(tab, mine) {
   if (tab.named) return tab.name;
   const lead = leadOf(mine);
-  // An agent's ACP view (yuzora-acp) goes by its agent's name.
-  if (lead?.mod === "yuzora-acp") return launcher(lead.props?.agent)?.label ?? lead.title;
   const p = lead?.program;
   return ((p?.agent || p?.shell) && p.name) || lead?.title || p?.name || tab.name;
 }
