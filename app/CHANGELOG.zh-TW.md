@@ -1,6 +1,12 @@
 # Yuzora 更新說明
 
 <!-- yuzora(L7): CHANGELOG.md 裡 Yuzora 每一筆的繁體中文版，版本、### New／### Fixed 標題與項目數都要一樣（App 依標題判斷 Fixed）。這裡沒有的版本，App 會改顯示 CHANGELOG.md 的英文。 -->
+## [0.1.7] - 2026-12-09
+
+### New
+- **聊天 layout。** 在 Settings › Mods & Templates › Layouts 選 `yuzora-chat`。Antigravity、Claude Code、Codex 或 pi 的 pane 標頭會多一個 Chat | Terminal 切換：聊天畫面把 agent 自己的 session 顯示成對話，包含 Markdown、程式碼與 Mermaid 圖、工具呼叫，以及輸入框。只適用於這台電腦上的 agent，Windows 尚未支援。
+- **聊天畫面會顯示 agent 正在工作。** 送出訊息後，下方會顯示 Thinking，工具執行時顯示 Working，直到回覆出現。長回覆送進來時、切換 tab 時，以及輸入框變高時，對話串都會停在原位。
+
 ## [0.1.6] - 2026-12-09
 
 ### Removed

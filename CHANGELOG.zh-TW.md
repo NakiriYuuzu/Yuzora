@@ -2,6 +2,37 @@
 
 <samp><a href="CHANGELOG.md">English</a> · 繁體中文</samp>
 
+## [0.1.7] - 2026-12-09
+
+Yuzora 內建了聊天 layout。在這個 layout 裡，agent 的 pane 可以把 agent 的 session 顯示成對話，並提供輸入框，也能從 pane 的標頭切回它的終端機。
+
+> **升級前請先看。** macOS、Linux 與 Windows 上的 0.1.0 到 0.1.6 會自己更新到 0.1.7，macOS 與 Linux 上的 beta.2 到 beta.4 也會。Windows 上的 beta 無法自己更新，Tauri 版（v0.0.19、0.1.0-beta.1）也不會提供 0.1.7，這兩種情況都請手動下載安裝程式。詳見下方〈安裝說明〉。
+
+### 新增
+
+- **聊天 layout。** 在 Settings › Mods & Templates › Layouts 選 `yuzora-chat`。它的配置和 Herdr 的 main layout 相同，每個 Antigravity、Claude Code、Codex 或 pi 的 pane 標頭會多一個 Chat | Terminal 切換。聊天畫面讀取 agent 自己的 session，顯示它的回覆（包含 Markdown、程式碼與 Mermaid 圖）、思考過程與工具呼叫。在輸入框寫的內容會送進 agent 的終端機，就像你在那裡打字一樣。每個 tab 顯示該 tab 裡 agent 的對話。新安裝的預設仍是 Yuzora layout。
+- **聊天畫面會顯示 agent 正在工作。** 送出訊息後，下方會顯示 Thinking，工具執行時顯示 Working，直到回覆出現。長回覆送進來時、切換 tab 或在 Chat 與 Terminal 之間切換時，以及輸入框變高時，對話串都會停在原位。
+
+### 已知限制
+
+- 聊天畫面讀的是這台電腦磁碟上的 session，所以其他機器上 Space 裡的 agent 沒有 Chat 切換。
+- Windows 尚未支援聊天畫面，因為那裡的 herdr-core 在 WSL 裡執行。這個 layout 會顯示這項說明，而不是聊天畫面。
+- 如果你之前把獨立的 `yuzora-chat` 套件複製進 app home，這次更新會把你的那份放到一旁：mod 變成 `yuzora-chat-edited` 與 `yuzora-chat-pane-edited`（會跳出通知），layout 變成 `yuzora-chat.json.before-0.1.7`，由內建的版本取代。不需要時，請刪掉這些副本，以及 app home 裡那個套件的 `yuzora-chat/bin` 資料夾。
+- 更新：安裝這次更新之前，0.1.3 與更早的版本會把 Herdr 0.1.7 的說明（Herdr 遇到較舊的 Nerd Font 圖示不再當住）當成這次更新的說明。Herdr 有自己的版號。0.1.4 到 0.1.6 顯示的是 Yuzora 的說明。
+- 0.1.6 的已知限制仍然適用。
+
+### 安裝說明
+
+- 0.1.0 到 0.1.6 會自己更新到 0.1.7，macOS 與 Linux 上的 beta.2 到 beta.4 也會。Yuzora 啟動 10 秒後檢查一次，之後每小時一次，下次重新啟動 Yuzora 時套用。0.1.3 到 0.1.6 在結束或重新啟動之前會詢問未儲存的變更。更早的版本不會，請先存好檔案，再結束或重新啟動它們。
+- **Windows 上的 0.1.0 到 0.1.6：** 如果你是在 beta 上覆蓋安裝，之後還沒重新開機過，這次更新可能會先失敗一次：beta 版啟動的背景程式（herdr-core）還握著 Yuzora 的安裝資料夾。Settings › Updates 會說明這個原因。請重新開機，或在 Yuzora 以外的終端機執行 `hc server stop`（它會結束所有終端機與裡面執行的 agent，和重新開機的損失一樣），再重新啟動 Yuzora。
+- **Windows 上還在用 beta（0.1.0-beta.2 到 beta.4）的人：** beta 版在 Windows 上無法自動更新。它可能會顯示 `Herdr 0.1.7 is ready`，但按 Restart 不會安裝。請先完全關閉 Yuzora，再從這個 release 下載 `Yuzora-windows-x64-setup.exe`，直接執行覆蓋安裝（beta 還開著時，安裝程式可能無法取代它的檔案）。裝完請重新開機一次，原因同上一條。
+- Tauri 版（v0.0.19、0.1.0-beta.1）不會提供 0.1.7，請自行下載安裝。這是另一個 App，Tauri 版的設定與資料不會搬過來：資料庫連線、SSH 主機與設定要重新設定。Tauri 版的檔案原封不動，重新安裝 Tauri 版就能回去用。新 App 沒有 Browser、Companion 與 AgentZone，編輯器也沒有 LSP。Windows 的安裝程式會詢問是否移除舊版的全機安裝。Tauri 版的原始碼在 0.1.2 之後已從本 repo 移除，留在 git 歷史裡（tag `v0.1.2`）。
+- macOS App 僅支援 Apple Silicon，請下載 `Yuzora-macos-aarch64.dmg`。App 只有 ad-hoc 簽章，沒有 Apple Developer ID 簽章或公證，所以第一次開啟會被 Gatekeeper 擋下。到「系統設定 › 隱私權與安全性」按「強制打開」，或在終端機執行 `xattr -dr com.apple.quarantine /Applications/Yuzora.app`。只對從本 repo Releases 下載的 DMG 這樣做。更新之後，macOS 可能會再詢問一次麥克風、相機或資料夾的存取權限。
+- Windows 的 `Yuzora-windows-x64-setup.exe` 是免系統管理員權限的個人安裝程式。Authenticode 尚未啟用，SmartScreen 可能出現警告，請點「其他資訊 › 仍要執行」。
+- Linux（實驗性）提供 `yuzora-0.1.7-linux-x86_64.tar.gz` 與 `yuzora-0.1.7-linux-aarch64.tar.gz`，解開其中一個後執行 `yuzora/install`。
+- 這個版本在實體 Mac 上驗收過。Windows 與 Linux 只有 CI runner 上的自動化檢查（Windows 是安裝、更新兩次與解除安裝，Linux 是執行 `install`），沒有人在實體的 Windows 或 Linux 機器上試過。
+- 需要 herdr-core 0.1.11 以上。沒有安裝時，第一次開啟的畫面會提供安裝。在其他機器上存檔需要兩邊的 herdr-core 都是 0.1.19 以上。
+
 ## [0.1.6] - 2026-12-09
 
 0.1.5 替 agent pane 加上的 ACP 畫面已經移除。它會在 TUI 旁邊另外啟動一個 agent 的 session，所以從來看不到你在 TUI 裡進行的對話。

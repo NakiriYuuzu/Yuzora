@@ -2,6 +2,12 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.7] - 2026-12-09
+
+### New
+- **A chat layout.** Pick `yuzora-chat` in Settings › Mods & Templates › Layouts. An Antigravity, Claude Code, Codex or pi pane gets a Chat | Terminal switch in its header: the chat shows the agent's own session as a conversation, with Markdown, code and Mermaid diagrams, its tool calls, and a box to write in. Only for agents on this computer, and not on Windows yet.
+- **The chat shows the agent at work.** After you send a message, a line under it says Thinking, or Working while a tool runs, until the reply comes. The thread keeps its place while a long reply comes in, when you switch tabs and while the message box grows.
+
 ## [0.1.6] - 2026-12-09
 
 ### Removed

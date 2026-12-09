@@ -41,6 +41,9 @@ the same window.
   (Herdr's own Spaces and agents lists) groups Spaces by machine, nests worktrees under their repo and shows each agent's state, with the agents that need you first.
 - **Mixed splits.** The new-pane menu (command `yuzora-shell-tabs.new-pane`) puts a tool pane (Git, editor, database, SFTP…), a terminal or an agent right of or
   below the focused pane, in the same tab.
+- **A chat layout.** With `yuzora-chat` picked in Settings › Mods & Templates › Layouts, a pane running Antigravity, Claude Code,
+  Codex or pi switches, from its header, between the agent's TUI and a chat drawn from the agent's own session: replies with
+  Markdown, code and Mermaid diagrams, tool calls, and a box to write in. For agents on this computer; not on Windows yet.
 - **Git** modeled on IntelliJ IDEA Community, with the staging area: changes and commits in the right-hand dock, a diff pane
   that stages hunks and lines, the log with its branch graph, branches, push, three-way merge, interactive rebase
   and annotate. Folders whose own Git config runs programs ask for your trust first.
@@ -72,7 +75,7 @@ Not in the new app: the Browser, Companion and AgentZone of the Tauri app.
 
 ## Download and install
 
-Download v0.1.6 from [GitHub Releases](https://github.com/NakiriYuuzu/Yuzora/releases) or from the website. Installs of 0.1.0 to 0.1.5 update themselves to it, and so do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself: close Yuzora, download the installer, run it over your install, and read the Windows note in the [release notes](CHANGELOG.md).
+Download v0.1.7 from [GitHub Releases](https://github.com/NakiriYuuzu/Yuzora/releases) or from the website. Installs of 0.1.0 to 0.1.6 update themselves to it, and so do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself: close Yuzora, download the installer, run it over your install, and read the Windows note in the [release notes](CHANGELOG.md).
 
 | Platform | File | Installs to |
 |:--|:--|:--|
@@ -89,7 +92,7 @@ v0.0.19, the last stable Tauri release, stays on its own release page.
   `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this
   repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
 - **Windows: no Authenticode signature.** SmartScreen may warn; choose More info › Run anyway.
-- **Windows and Linux have only passed CI.** Nobody has tried 0.1.6 on a real Windows or Linux machine. Linux is experimental.
+- **Windows and Linux have only passed CI.** Nobody has tried 0.1.7 on a real Windows or Linux machine. Linux is experimental.
 - **herdr-core.** Terminals and agents run in herdr-core (`hc`), version 0.1.11 or newer. If it isn't installed, the
   first screen offers to install it with herdr-core's own installer.
 - Starting with v0.0.9, the macOS app requires Apple Silicon. Intel Macs remain supported as remote hosts.
@@ -209,7 +212,7 @@ Native side: `app/crates/yuzora-settings` (`yuzora:settings`). Design and decisi
 The packages in [Download and install](#download-and-install) are made by `app/scripts/yuzora/package` and checked on all four targets by `.github/workflows/app-package.yml`.
 
 - **Updates.** An installed Yuzora checks this repository's GitHub Releases every hour, downloads a newer version next to itself and switches to it when it restarts. The update manifest must be signed with the release key and every file must match its SHA-256, or nothing is installed. A beta build only updates to a stable release (0.1.0 and later), never to another beta: download betas by hand. A stable build follows stable releases; `"update": {"channel": "beta"}` in `~/.config/yuzora/yuzora/settings.json` makes it take pre-releases too.
-- **Coming from 0.0.x or 0.1.0-beta.1.** Download and install 0.1.6 yourself (see [Download and install](#download-and-install)): the old app's updater doesn't offer it. The old app's data stays where it was. Connections and settings aren't brought over, so set them up again. On Windows, the installer offers to remove the old all-users install.
+- **Coming from 0.0.x or 0.1.0-beta.1.** Download and install 0.1.7 yourself (see [Download and install](#download-and-install)): the old app's updater doesn't offer it. The old app's data stays where it was. Connections and settings aren't brought over, so set them up again. On Windows, the installer offers to remove the old all-users install.
 - **The command line program is `yuzora`** (the same commands as `herdr-app`: `yuzora status`, `yuzora do …`). Yuzora never puts `herdr-app` on your PATH, so an official Herdr install keeps its own.
 
 Design, keys and the release steps: [docs/beta2/release.md](docs/beta2/release.md).
