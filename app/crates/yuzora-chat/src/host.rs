@@ -383,11 +383,6 @@ pub fn filetime(ticks: u64) -> Option<SystemTime> {
     UNIX_EPOCH.checked_add(Duration::from_secs(since / 10_000_000) + Duration::from_nanos(since % 10_000_000 * 100))
 }
 
-/// Whether a path is written the Windows way: a drive ("C:…") or a UNC or `\\?\` path.
-pub fn windows_path(s: &str) -> bool {
-    s.as_bytes().get(1) == Some(&b':') || s.starts_with(r"\\")
-}
-
 /// A path as it compares: a Windows one without `\\?\`, with "\\", in lower case and without a
 /// trailing separator, as canonicalize and the file watcher may each write it; another without a
 /// trailing "/".
@@ -417,15 +412,6 @@ pub fn under(path: &Path, dir: &Path) -> bool {
     }
     let sep = if windows_path(&d) { '\\' } else { '/' };
     p.strip_prefix(d.as_str()).is_some_and(|rest| d.ends_with(sep) || rest.starts_with(sep))
-}
-
-/// A Windows path without the `\\?\` that canonicalize puts in front of it.
-pub fn plain(p: &str) -> String {
-    if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else {
-        p.strip_prefix(r"\\?\").unwrap_or(p).to_string()
-    }
 }
 
 /// Whether two folders are the same: Windows paths with either slash and in any case.
@@ -828,6 +814,8 @@ fn parse_index(out: &str) -> Vec<String> {
         .collect()
 }
 
+mod paths;
+pub use paths::{plain, windows_path};
 mod ps;
 #[cfg(windows)]
 mod win;

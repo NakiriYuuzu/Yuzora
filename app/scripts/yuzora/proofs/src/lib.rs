@@ -13,6 +13,9 @@
 
 #[path = "../../../../crates/yuzora-chat/src/chat.rs"]
 mod chat;
+// chat.rs reads paths through crate::host; of host, only how a path is written comes in.
+#[path = "../../../../crates/yuzora-chat/src/host/paths.rs"]
+mod host;
 #[path = "../../../../crates/yuzora-chat/src/screen.rs"]
 mod chat_screen;
 #[path = "../../../../crates/yuzora-chat/src/token.rs"]

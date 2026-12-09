@@ -249,13 +249,14 @@ jobs:
       - name: yuzora-files (syntax colors)
         if: ${{ !cancelled() }}
         run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat highlight:: -- --test-threads=1'
-      # connection:: the chat sidecar's loopback connection, win::tests the
+      # connection:: the chat sidecar's loopback connection, host::win::tests the
       # processes and held files it asks Windows about, and the parsers and path rules
-      # (parse_tests::, ps::tests::, agent::tests::windows_programs, hub::tests::changed_paths)
-      # of Windows' answers.
+      # (host::parse_tests::, host::ps::tests::, agent::tests::windows_programs,
+      # hub::tests::changed_paths) of Windows' answers. Filters match anywhere in a test's
+      # path: a bare ps::tests:: also ran yuzora-files' fsops::tests, which fail on Windows.
       - name: yuzora-chat (connection, processes, paths)
         if: ${{ !cancelled() }}
-        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat -- connection:: win::tests:: parse_tests:: ps::tests:: agent::tests::windows_programs hub::tests::changed_paths --test-threads=1'
+        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat -- connection:: host::win::tests:: host::parse_tests:: host::ps::tests:: agent::tests::windows_programs hub::tests::changed_paths --test-threads=1'
 
   # The PostgreSQL and SQL Server tests of yuzora-db skip without a fixture, which
   # the jobs above don't have. This one starts the fixtures in
