@@ -56,7 +56,9 @@ markers() { git show "$1:app/$2" 2>/dev/null | grep -oE '(//|#|/\*) ?yuzora.*|<!
 RETIRED='vendor/gpui-kit/crates/shell/src/engine/quickjs/entity_api.rs // yuzora(git-copy)
 vendor/gpui-kit/crates/shell/src/engine/quickjs/mod.rs // yuzora(git-copy)
 vendor/gpui-kit/crates/shell/src/typings.rs // yuzora(git-copy)
-src/mods/lifecycle_tests.rs // yuzora(v010-git-diff-fu): the list reports how far it is scrolled in window pixels'
+src/mods/lifecycle_tests.rs // yuzora(v010-git-diff-fu): the list reports how far it is scrolled in window pixels
+src/update.rs // yuzora(L7): split out, Yuzora
+src/update.rs // yuzora(L7): pub(crate), Yuzora'
 # The markers of a file at a commit that are not retired.
 kept() {
   local starts

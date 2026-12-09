@@ -1,8 +1,8 @@
 //! Looking for an update: the newest release on this install's channel
-//! ([`super::channel`]), its signed manifest ([`super::manifest`]), then
-//! upstream's download, check and stage beside the install
-//! (`crate::update::stage`). Upstream's clock, "Restart" and swap stay as
-//! they are (src/update.rs).
+//! ([`super::channel`]), its signed manifest ([`super::manifest`]), handed
+//! to upstream's updater in place of herdr.dev's release (`latest`, which
+//! src/update.rs `latest_app` calls). Upstream's clock, update modes,
+//! download, "Restart" and swap stay as they are (src/update.rs).
 //!
 //! Only an installed release build looks (`HERDR_APP_RELEASE` at build time,
 //! scripts/yuzora/package), or any build pointed at a test release server
@@ -11,7 +11,7 @@
 
 use super::channel::{self, Channel};
 use super::manifest::{self, Manifest};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 
 /// A test release server standing in for github.com and api.github.com: it
@@ -95,7 +95,8 @@ pub fn note_swap_failure(e: &std::io::Error) {
     note_swap_failure_of(crate::update::ready(), e);
 }
 
-fn note_swap_failure_of(of: Option<String>, e: &std::io::Error) {
+/// [`note_swap_failure`] for a caller that holds the updater's lock, with the version waiting.
+pub(crate) fn note_swap_failure_of(of: Option<String>, e: &std::io::Error) {
     *failure_slot() = Some(SwapFailure {
         busy: cfg!(windows) && busy_code(e.raw_os_error()),
         error: e.to_string(),
@@ -169,11 +170,10 @@ pub(crate) fn swap_failure_text(busy: bool, error: &str) -> String {
     }
 }
 
-/// Upstream's `check`, for Yuzora: Ok(Some(version)) once a newer version is
-/// downloaded, checked and staged beside `root`.
-pub fn check(root: &Path) -> Result<Option<String>, String> {
-    // Drops a stage that's off the channel now, and its "Restart" with it.
-    let _ = crate::update::staged_version(root);
+/// Upstream's `latest_app`, for Yuzora: the newest release on this install's
+/// channel as (version, download, sha256), from its signed manifest. The
+/// manifest's notes are kept on the way: they never come from upstream's feed.
+pub fn latest() -> Result<Option<(String, String, String)>, String> {
     let Some(found) = find(&Source::from_env(), Channel::chosen(), env!("CARGO_PKG_VERSION"), &keys())? else {
         return Ok(None);
     };
@@ -181,7 +181,7 @@ pub fn check(root: &Path) -> Result<Option<String>, String> {
     // update.
     if let Some(notes) = notes_to_fetch(&found, crate::update_notes::has) {
         match fetch_asset(notes) {
-            Ok(text) => crate::update_notes::cache(&String::from_utf8_lossy(&text)),
+            Ok(text) => crate::update_notes::cache(&String::from_utf8_lossy(&text), false),
             Err(e) => tracing::warn!("update notes for {}: {e}", found.version),
         }
     }
@@ -189,7 +189,7 @@ pub fn check(root: &Path) -> Result<Option<String>, String> {
         tracing::info!("Yuzora {} has no build for {}", found.version, super::target());
         return Ok(None);
     };
-    crate::update::stage(root, &found.version, &entry.url, &entry.sha256)
+    Ok(Some((found.version, entry.url.clone(), entry.sha256.clone())))
 }
 
 /// The notes to download for `found`: the English ones, unless `has(version)`
@@ -387,7 +387,7 @@ mod tests {
             "both callers of swap: Restart, and the swap as the app starts"
         );
         assert!(
-            update.contains("\"failure\": crate::yuzora::release::update::swap_failure()"),
+            update.contains("app[\"failure\"] = crate::yuzora::release::update::swap_failure()"),
             "Settings › Updates is told why (status changes redraw it)"
         );
         let window = include_str!("../../window.rs");
