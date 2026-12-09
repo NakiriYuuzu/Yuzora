@@ -140,13 +140,15 @@ mod tests {
     fn the_status_bar_of_each_shipped_layout() {
         let mut names = crate::window::shipped_layouts();
         names.sort();
-        assert_eq!(names, ["main", "terminals", "win98", "yuzora"], "a new shipped layout says here where its chip goes");
+        assert_eq!(names, ["main", "terminals", "win98", "yuzora", "yuzora-chat"], "a new shipped layout says here where its chip goes");
         for (name, text, bar) in [
             // Herdr's main has had no status bar since upstream 0.1.20 (its sheet-* mods).
             ("main", include_str!("../../defaults/layouts/main.json"), None),
             ("terminals", include_str!("../../defaults/layouts/terminals.json"), None),
             ("win98", include_str!("../../defaults/layouts/win98.json"), Some("taskbar")),
             ("yuzora", include_str!("../../defaults/layouts/yuzora.json"), None),
+            // main's with the chat beside the tabs: no status bar either.
+            ("yuzora-chat", include_str!("../../defaults/layouts/yuzora-chat.json"), None),
         ] {
             assert_eq!(found(&shown(text, name)).as_deref(), bar, "{name}");
         }

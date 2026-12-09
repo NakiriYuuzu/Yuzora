@@ -15,7 +15,7 @@
   "updates": {
     "failed": "The update could not be installed",
     "app_off": "This Yuzora doesn't update itself (a build from source, for one): new versions come from GitHub Releases.",
-    "footer": "Yuzora (on GitHub Releases) and herdr-core are checked every hour; a newer one shows in the corner, and Yuzora's applies when it restarts. herdr-core runs your terminals, so they keep running through its updates."
+    "footer": "Yuzora's updates come only from its GitHub Releases, signed with its release key. herdr-core runs your terminals, so they keep running through its updates."
   },
   "alerts": {
     "default_sound": "Built-in sound"

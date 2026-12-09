@@ -1,0 +1,434 @@
+//! Codex CLI: ~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl, kept open by
+//! the codex process, or by the app-server daemon it hands its turns to. Lines are {"timestamp","type","payload"}: response_item
+//! (the conversation as the model sees it) and event_msg (turns, token counts).
+
+use crate::agent::open_paths;
+use crate::chat::{Kind, Log, clip, detail, first_line, humanize, short};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// The rollout the process has open. A subagent's rollout (it names a parent thread)
+/// can be open beside it; the newest root thread wins. When the process holds none,
+/// a shared app-server daemon runs its turns (Codex 0.174): the rollout is then the
+/// newest root thread for the terminal's folder written since the process started.
+pub fn locate(pid: i64, cwd: &str, home: &Path) -> Option<PathBuf> {
+    held(pid).or_else(|| {
+        let since = SystemTime::now().checked_sub(crate::pi::process_age(pid)? + Duration::from_secs(2))?;
+        newest(&home.join(".codex/sessions"), cwd, since)
+    })
+}
+
+fn held(pid: i64) -> Option<PathBuf> {
+    let open = |pids: &[i64]| -> Vec<PathBuf> {
+        pids.iter()
+            .flat_map(|&p| open_paths(p))
+            .filter(|p| p.contains("/sessions/") && p.ends_with(".jsonl"))
+            .map(PathBuf::from)
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-")))
+            .collect()
+    };
+    let mut paths = open(&[pid]);
+    if paths.is_empty() {
+        // Started through a wrapper (node codex.js): the rollout is held by its child.
+        paths = open(&children(pid));
+    }
+    paths.sort();
+    paths.dedup();
+    let root = |p: &PathBuf| first_line(p).is_none_or(|v| v["payload"]["parent_thread_id"].is_null());
+    paths.iter().rev().find(|p| root(p)).or(paths.last()).cloned()
+}
+
+/// The newest root rollout for cwd written since `since`, in the last two day folders
+/// (a session that started before midnight is in the day before). Only first lines are read.
+fn newest(root: &Path, cwd: &str, since: SystemTime) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(cwd).ok().and_then(|p| p.to_str().map(str::to_string));
+    let ours = |v: &Value| {
+        let p = &v["payload"];
+        v["type"] == "session_meta"
+            && p["parent_thread_id"].is_null()
+            && p["cwd"].as_str().is_some_and(|c| c == cwd || real.as_deref() == Some(c))
+    };
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    for day in last_dirs(root, 3).into_iter().flat_map(|y| last_dirs(&y, 12)).flat_map(|m| last_dirs(&m, 31)).take(2) {
+        for e in std::fs::read_dir(&day).into_iter().flatten().flatten() {
+            let path = e.path();
+            if !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+            {
+                continue;
+            }
+            let Some(modified) = e.metadata().ok().and_then(|m| m.modified().ok()) else { continue };
+            if modified < since || best.as_ref().is_some_and(|(t, _)| *t > modified) {
+                continue;
+            }
+            if first_line(&path).is_some_and(|v| ours(&v)) {
+                best = Some((modified, path));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// A folder's subfolders, newest name first, at most n.
+fn last_dirs(dir: &Path, n: usize) -> Vec<PathBuf> {
+    let mut d: Vec<PathBuf> =
+        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    d.sort();
+    d.into_iter().rev().take(n).collect()
+}
+
+fn children(pid: i64) -> Vec<i64> {
+    let Ok(out) = std::process::Command::new("pgrep").args(["-P", &pid.to_string()]).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
+    let Ok(d) = serde_json::from_str::<Value>(line) else { return };
+    let p = &d["payload"];
+    match (d["type"].as_str().unwrap_or(""), p["type"].as_str().unwrap_or("")) {
+        ("turn_context", _) => {
+            if let Some(m) = p["model"].as_str().filter(|m| !m.is_empty()) {
+                log.model = Some(m.to_string());
+            }
+        }
+        ("response_item", "message") => message(log, p, changed),
+        ("response_item", "reasoning") => {
+            let mut parts: Vec<&str> =
+                p["summary"].as_array().into_iter().flatten().filter_map(|s| s["text"].as_str()).collect();
+            if parts.is_empty() {
+                parts = p["content"].as_array().into_iter().flatten().filter_map(|s| s["text"].as_str()).collect();
+            }
+            let text = parts.join("\n\n");
+            if !text.trim().is_empty() {
+                log.append(Kind::Thinking, text.trim(), changed);
+            }
+        }
+        ("response_item", "function_call") => {
+            let name = p["name"].as_str().unwrap_or("tool");
+            let args: Value = p["arguments"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+            const KEYS: [&str; 8] = ["cmd", "command", "path", "file_path", "query", "url", "task_name", "target"];
+            let d = detail(&args, &KEYS, &["message", "justification"], home);
+            log.tool(p["call_id"].as_str(), name, &humanize(name), &d, changed);
+        }
+        ("response_item", "custom_tool_call") => {
+            let name = p["name"].as_str().unwrap_or("tool");
+            let input = p["input"].as_str().unwrap_or("");
+            let (title, d) = custom_label(name, input, home);
+            log.tool(p["call_id"].as_str(), name, &title, &d, changed);
+        }
+        ("response_item", "web_search_call") => {
+            let id = p["id"].as_str().unwrap_or("");
+            let q = short(p["action"]["query"].as_str().unwrap_or(""), home);
+            log.tool(Some(id), "web_search", "Web search", &q, changed);
+            log.settle(Some(id), false, "", changed);
+        }
+        ("response_item", "function_call_output" | "custom_tool_call_output") => {
+            let (failed, out) = output(&p["output"]);
+            log.settle(p["call_id"].as_str(), failed, &out, changed);
+        }
+        ("event_msg", "task_started") => {
+            log.turn_open = true;
+            if let Some(w) = p["model_context_window"].as_u64() {
+                log.usage.win = Some(w);
+            }
+        }
+        ("event_msg", "task_complete") => {
+            if let Some(e) = p["error"]["message"].as_str() {
+                log.push(Kind::Error, &clip(e.trim(), 600), changed);
+            }
+            log.turn_open = false;
+        }
+        ("event_msg", "turn_aborted") => {
+            log.settle_all(changed);
+            log.turn_open = false;
+        }
+        ("event_msg", "error") => {
+            if let Some(e) = p["message"].as_str() {
+                log.push(Kind::Error, &clip(e.trim(), 600), changed);
+            }
+        }
+        ("event_msg", "token_count") => token_count(log, p),
+        _ => {}
+    }
+}
+
+/// What the person typed is a user message whose part is "user.text"; the other
+/// user messages are instructions Codex adds (AGENTS.md, the environment).
+fn message(log: &mut Log, p: &Value, changed: &mut Vec<usize>) {
+    let parts = p["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+    match p["role"].as_str() {
+        Some("user") => {
+            let kinds = p["internal_chat_message_metadata_passthrough"]["content_item_kinds"].as_array();
+            let typed: Vec<&str> = parts
+                .iter()
+                .enumerate()
+                .filter(|(i, part)| match kinds {
+                    Some(k) => k.get(*i).and_then(Value::as_str).is_some_and(|k| k.starts_with("user.")),
+                    None => part["text"].as_str().is_some_and(|t| !t.starts_with('<') && !t.starts_with("# AGENTS.md")),
+                })
+                .filter_map(|(_, part)| part["text"].as_str())
+                .collect();
+            if !typed.is_empty() {
+                log.user(typed.join("\n").trim(), changed);
+            }
+        }
+        Some("assistant") => {
+            let text: Vec<&str> = parts.iter().filter_map(|x| x["text"].as_str()).collect();
+            let text = text.join("\n");
+            if !text.trim().is_empty() {
+                log.append(Kind::Assistant, text.trim(), changed);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// exec runs a script that calls tools; its first command says what it does.
+fn custom_label(name: &str, input: &str, home: &str) -> (String, String) {
+    match name {
+        "exec" => {
+            let n = input.matches("exec_command(").count();
+            let title = match n {
+                0 => "Run script".to_string(),
+                1 => "Run command".to_string(),
+                n => format!("Run {n} commands"),
+            };
+            let cmd =
+                first_cmd(input).unwrap_or_else(|| input.lines().find(|l| !l.trim().is_empty()).unwrap_or("").into());
+            (title, short(&cmd, home))
+        }
+        "apply_patch" => {
+            let file = input.lines().find_map(|l| {
+                ["*** Update File: ", "*** Add File: ", "*** Delete File: "].iter().find_map(|p| l.strip_prefix(p))
+            });
+            ("Edit files".into(), short(file.unwrap_or(""), home))
+        }
+        _ => (humanize(name), short(input, home)),
+    }
+}
+
+/// The string after the first cmd: in a script, unescaped.
+fn first_cmd(code: &str) -> Option<String> {
+    let rest = code[code.find("cmd:")? + 4..].trim_start();
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    let mut out = String::new();
+    let mut chars = rest[1..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            },
+            c if c == quote => return Some(out),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// (failed, text) of a call's output: a string, content parts, or a JSON string with
+/// {"output", "metadata": {"exit_code"}} from older Codex.
+fn output(v: &Value) -> (bool, String) {
+    let text = match v {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    };
+    if let Ok(o) = serde_json::from_str::<Value>(&text)
+        && o.is_object()
+        && o["output"].is_string()
+    {
+        let code = o["metadata"]["exit_code"].as_i64().unwrap_or(0);
+        return (code != 0 || o["success"] == false, o["output"].as_str().unwrap_or("").to_string());
+    }
+    // exec: "Script completed\nWall time 0.2 seconds\nOutput:\n…"
+    let failed = text.starts_with("Script") && !text.starts_with("Script completed");
+    let body = match text.find("\nOutput:\n") {
+        Some(i) if text[..i].lines().count() <= 3 => text[i + "\nOutput:\n".len()..].to_string(),
+        _ => text,
+    };
+    (failed, body)
+}
+
+fn token_count(log: &mut Log, p: &Value) {
+    let info = &p["info"];
+    // input_tokens counts the cached part too (cached_input_tokens is a subset).
+    if let Some(input) = info["last_token_usage"]["input_tokens"].as_u64() {
+        log.usage.ctx = Some(input);
+    }
+    if let Some(w) = info["model_context_window"].as_u64() {
+        log.usage.win = Some(w);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::{ToolState, Usage};
+    use serde_json::json;
+
+    fn run(lines: &[Value]) -> Log {
+        let mut log = Log::default();
+        let mut ch = Vec::new();
+        for l in lines {
+            feed(&mut log, &l.to_string(), "/Users/me", &mut ch);
+        }
+        log
+    }
+
+    fn at(ty: &str, payload: Value) -> Value {
+        json!({"timestamp": "2026-11-13T01:53:31.000Z", "type": ty, "payload": payload})
+    }
+
+    fn passthrough(kinds: &[&str]) -> Value {
+        json!({"turn_id": "t1", "content_item_kinds": kinds})
+    }
+
+    #[test]
+    fn a_turn_with_reasoning_a_tool_and_an_answer() {
+        let log = run(&[
+            at("session_meta", json!({"id": "s1", "session_id": "s1", "cwd": "/tmp/p", "cli_version": "0.174.0"})),
+            at("event_msg", json!({"type": "task_started", "turn_id": "t1", "model_context_window": 428_000})),
+            at("turn_context", json!({"turn_id": "t1", "cwd": "/tmp/p", "model": "gpt-6.2-astra"})),
+            at(
+                "response_item",
+                json!({"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "# AGENTS.md instructions\n<INSTRUCTIONS>…"},
+                {"type": "input_text", "text": "<environment_context>…</environment_context>"}],
+                "internal_chat_message_metadata_passthrough": passthrough(&["agents_md.instructions", "environments.environment_context"])}),
+            ),
+            at(
+                "response_item",
+                json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Run curl"}],
+                "internal_chat_message_metadata_passthrough": passthrough(&["user.text"])}),
+            ),
+            at(
+                "event_msg",
+                json!({"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "Run curl"}]}}),
+            ),
+            at(
+                "response_item",
+                json!({"type": "reasoning", "summary": [{"type": "summary_text", "text": "**Running the command**"}],
+                "encrypted_content": "gAAAA"}),
+            ),
+            at(
+                "response_item",
+                json!({"type": "custom_tool_call", "status": "completed", "call_id": "call_1", "name": "exec",
+                "input": "text(await tools.exec_command({cmd:\"curl -sI https://example.com | head -1\",max_output_tokens:2000}));"}),
+            ),
+            at(
+                "response_item",
+                json!({"type": "custom_tool_call_output", "call_id": "call_1", "output": [
+                {"type": "input_text", "text": "Script completed\nWall time 0.2 seconds\nOutput:\n"},
+                {"type": "input_text", "text": "HTTP/2 200"}]}),
+            ),
+            at(
+                "response_item",
+                json!({"type": "message", "role": "assistant", "phase": "final_answer",
+                "content": [{"type": "output_text", "text": "HTTP/2 200", "annotations": []}]}),
+            ),
+            at(
+                "event_msg",
+                json!({"type": "token_count", "info": {
+                "last_token_usage": {"input_tokens": 29_047, "cached_input_tokens": 6912, "output_tokens": 273, "total_tokens": 29_320},
+                "model_context_window": 428_000},
+                "rate_limits": {"limit_id": "codex", "primary": {"used_percent": 77.0, "window_minutes": 10_080, "resets_at": 1_794_964_597_u64},
+                    "secondary": {"used_percent": 3.5, "window_minutes": 300, "resets_at": 1_794_540_000_u64}}}),
+            ),
+            at("event_msg", json!({"type": "task_complete", "turn_id": "t1", "last_agent_message": "HTTP/2 200"})),
+        ]);
+        let kinds: Vec<Kind> = log.entries.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [Kind::User, Kind::Thinking, Kind::Tools, Kind::Assistant]);
+        assert_eq!(log.entries[0].text, "Run curl");
+        assert_eq!(log.entries[1].text, "**Running the command**");
+        let t = &log.entries[2].tools[0];
+        assert_eq!((t.title.as_str(), t.detail.as_str()), ("Run command", "curl -sI https://example.com | head -1"));
+        assert_eq!((t.state, t.out.as_str()), (ToolState::Done, "HTTP/2 200"));
+        assert!(!log.turn_open);
+        assert_eq!(log.model.as_deref(), Some("gpt-6.2-astra"));
+        assert_eq!(log.usage, Usage { ctx: Some(29_047), win: Some(428_000) });
+    }
+
+    #[test]
+    fn a_turn_ended_by_an_error_and_one_cut_short() {
+        let log = run(&[
+            at("event_msg", json!({"type": "task_started", "turn_id": "t1"})),
+            at(
+                "response_item",
+                json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}],
+                "internal_chat_message_metadata_passthrough": passthrough(&["user.text"])}),
+            ),
+            at(
+                "event_msg",
+                json!({"type": "token_count", "info": null, "rate_limits": {"primary": null, "secondary": null}}),
+            ),
+            at(
+                "event_msg",
+                json!({"type": "task_complete", "error": {"message": "You've hit your usage limit.", "codex_error_info": "usage_limit_exceeded"}}),
+            ),
+            at("event_msg", json!({"type": "task_started", "turn_id": "t2"})),
+            at(
+                "response_item",
+                json!({"type": "function_call", "call_id": "c2", "name": "spawn_agent", "namespace": "collaboration",
+                "arguments": "{\"task_name\":\"ssh_check\",\"message\":\"gAAAA\"}"}),
+            ),
+            at("event_msg", json!({"type": "turn_aborted", "reason": "interrupted"})),
+        ]);
+        let kinds: Vec<Kind> = log.entries.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [Kind::User, Kind::Error, Kind::Tools]);
+        assert_eq!(log.entries[1].text, "You've hit your usage limit.");
+        let t = &log.entries[2].tools[0];
+        assert_eq!((t.title.as_str(), t.detail.as_str(), t.state), ("Spawn agent", "ssh_check", ToolState::Done));
+        assert!(!log.turn_open);
+        assert_eq!(log.usage, Usage::default());
+    }
+
+    #[test]
+    fn outputs_read_old_and_new_shapes() {
+        assert_eq!(
+            output(&json!("{\"output\":\"no such file\",\"metadata\":{\"exit_code\":1}}")),
+            (true, "no such file".into())
+        );
+        assert_eq!(output(&json!("plain")), (false, "plain".into()));
+        assert_eq!(first_cmd("tools.exec_command({cmd:'a \\'b\\''})"), Some("a 'b'".into()));
+        assert_eq!(
+            custom_label("apply_patch", "*** Begin Patch\n*** Update File: /Users/me/x.rs\n@@", "/Users/me").1,
+            "~/x.rs"
+        );
+    }
+
+    /// Bug: Codex 0.174 hands its turns to an app-server daemon, which holds the rollout,
+    /// so the terminal's own process had none open and the chat stayed empty.
+    #[test]
+    fn a_rollout_held_elsewhere_is_the_newest_root_thread_for_the_folder() {
+        let root = std::env::temp_dir().join(format!("yzc-codex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old_day, day) = (root.join("2026/12/08"), root.join("2026/12/09"));
+        std::fs::create_dir_all(&old_day).unwrap();
+        std::fs::create_dir_all(&day).unwrap();
+        let since = SystemTime::now() - Duration::from_secs(60);
+        let write = |dir: &Path, name: &str, payload: serde_json::Value, age: u64| {
+            let path = dir.join(format!("rollout-{name}.jsonl"));
+            std::fs::write(&path, json!({"type": "session_meta", "payload": payload}).to_string() + "\n").unwrap();
+            let f = std::fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+            path
+        };
+        assert_eq!(newest(&root, "/tmp/p", since), None, "nothing yet");
+        write(&day, "before", json!({"cwd": "/tmp/p"}), 600);
+        write(&day, "other", json!({"cwd": "/tmp/q"}), 1);
+        write(&day, "sub", json!({"cwd": "/tmp/p", "parent_thread_id": "x"}), 1);
+        assert_eq!(newest(&root, "/tmp/p", since), None, "older, another folder's, a subagent's");
+        let yesterday = write(&old_day, "late", json!({"cwd": "/tmp/p"}), 20);
+        assert_eq!(newest(&root, "/tmp/p", since), Some(yesterday), "started before midnight");
+        let mine = write(&day, "mine", json!({"cwd": "/tmp/p"}), 5);
+        assert_eq!(newest(&root, "/tmp/p", since), Some(mine));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

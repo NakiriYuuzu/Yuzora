@@ -1,0 +1,1392 @@
+//! Sessions: which agent a terminal runs, where its transcript is, who is watching.
+//!
+//! Nothing here wakes up on its own while agents are idle: the transcript is
+//! followed by the OS file watcher, statuses by the core's event stream, and the
+//! screen is read only while an agent works and a chat view is on screen.
+
+use crate::agent::Agent;
+use crate::chat::Log;
+use crate::{files, hc, screen};
+use notify::{RecursiveMode, Watcher};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant, SystemTime};
+
+const TICK: Duration = Duration::from_millis(125);
+const TICK_WAITING: Duration = Duration::from_millis(600);
+/// Without a status from the program, a turn counts as working while its
+/// transcript grows or a spinner shows, and for this long after.
+const SIGNAL: Duration = Duration::from_secs(6);
+const FIRST_PAGE: usize = 60;
+const MAX_READ: u64 = 16 << 20;
+const STALE_INDEX: Duration = Duration::from_secs(30);
+
+pub struct Client {
+    out: Mutex<TcpStream>,
+    pub visible: AtomicBool,
+    alive: AtomicBool,
+    pub terminal: Mutex<Option<String>>,
+}
+
+impl Client {
+    pub fn new(out: TcpStream) -> Arc<Client> {
+        let _ = out.set_write_timeout(Some(Duration::from_secs(3)));
+        Arc::new(Client {
+            out: Mutex::new(out),
+            visible: AtomicBool::new(true),
+            alive: AtomicBool::new(true),
+            terminal: Mutex::new(None),
+        })
+    }
+
+    fn send_line(&self, line: &str) -> bool {
+        if !self.alive.load(Ordering::Relaxed) {
+            return false;
+        }
+        let ok = self.out.lock().map(|mut o| o.write_all(line.as_bytes()).is_ok()).unwrap_or(false);
+        if !ok {
+            self.alive.store(false, Ordering::Relaxed);
+        }
+        ok
+    }
+
+    pub fn send(&self, v: &Value) -> bool {
+        let mut line = v.to_string();
+        line.push('\n');
+        self.send_line(&line)
+    }
+}
+
+fn broadcast(subs: &mut Vec<Arc<Client>>, v: &Value) {
+    let mut line = v.to_string();
+    line.push('\n');
+    subs.retain(|c| c.send_line(&line));
+}
+
+pub struct Session {
+    pub terminal: String,
+    st: Mutex<State>,
+    /// One bind at a time: two at once would each watch a folder and keep one.
+    binding: Mutex<()>,
+}
+
+/// A file beside the transcript, watched under key (the file itself, or its folder
+/// where the OS loses a file that is replaced).
+struct SideWatch {
+    path: PathBuf,
+    key: PathBuf,
+    file: PathBuf,
+}
+
+#[derive(Default)]
+struct State {
+    agent: Option<Agent>,
+    cwd: String,
+    path: Option<PathBuf>,
+    watching: Option<PathBuf>,
+    side: Vec<SideWatch>,
+    offset: u64,
+    partial: Vec<u8>,
+    log: Log,
+    status: Value,
+    subs: Vec<Arc<Client>>,
+    ticking: bool,
+    /// The screen shows the line the agent animates while it works.
+    spinning: bool,
+    prompt: Value,
+    /// A panel the agent opened (/usage, …) and how full its footer says the context is.
+    panel: Value,
+    screen: Value,
+    /// Read the screen once even if nothing works: a chat view just opened.
+    glance: bool,
+    signal: Option<Instant>,
+    /// A message was just sent from the chat view: a turn should start.
+    expect: Option<Instant>,
+    /// Its last view left: it is on its way out of the map, and keeps no watch.
+    closed: bool,
+}
+
+impl State {
+    /// (working, blocked): the program's own word when it gives one.
+    fn activity(&self) -> (bool, bool) {
+        match self.status["state"].as_str() {
+            Some("working") => (true, false),
+            Some("blocked") => (false, true),
+            Some(_) => (false, false),
+            None => {
+                let recent = self.signal.is_some_and(|t| t.elapsed() < SIGNAL);
+                let expecting = self.expect.is_some_and(|t| t.elapsed() < SIGNAL);
+                ((self.log.turn_open && recent || expecting) && self.prompt.is_null(), !self.prompt.is_null())
+            }
+        }
+    }
+
+    /// Whether to keep reading the screen: something works or waits, a panel is open,
+    /// a message was just sent (it may open one), or a view just opened.
+    fn reading(&self) -> bool {
+        let (w, b) = self.activity();
+        w || b || self.glance || !self.panel.is_null() || self.expect.is_some_and(|t| t.elapsed() < SIGNAL)
+    }
+
+    fn session(&self) -> Option<String> {
+        self.agent.zip(self.path.as_deref()).and_then(|(a, p)| a.session_id(p))
+    }
+
+    fn looking(&self) -> bool {
+        self.subs.iter().any(|c| c.visible.load(Ordering::Relaxed))
+    }
+}
+
+pub struct Hub {
+    pub hc: PathBuf,
+    pub home: PathBuf,
+    rpc: Mutex<Option<hc::Conn>>,
+    sessions: Mutex<HashMap<String, Arc<Session>>>,
+    statuses: Mutex<HashMap<String, Value>>,
+    watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    watched: Mutex<HashMap<PathBuf, usize>>,
+    indexes: Mutex<HashMap<PathBuf, Arc<files::Index>>>,
+    me: Weak<Hub>,
+}
+
+impl Hub {
+    pub fn new(hc: PathBuf, home: PathBuf) -> Arc<Hub> {
+        Arc::new_cyclic(|me| Hub {
+            hc,
+            home,
+            rpc: Mutex::new(None),
+            sessions: Mutex::new(HashMap::new()),
+            statuses: Mutex::new(HashMap::new()),
+            watcher: Mutex::new(None),
+            watched: Mutex::new(HashMap::new()),
+            indexes: Mutex::new(HashMap::new()),
+            me: me.clone(),
+        })
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let (Ok(ev), Some(hub)) = (res, me.upgrade()) {
+                hub.on_files(&ev.paths);
+            }
+        });
+        if let Ok(w) = w {
+            *self.watcher.lock().unwrap() = Some(w);
+        }
+        let (a, b) = (Arc::downgrade(self), Arc::downgrade(self));
+        let bin = self.hc.clone();
+        std::thread::spawn(move || {
+            hc::follow(
+                bin,
+                move |terms| {
+                    if let Some(h) = a.upgrade() {
+                        h.on_snapshot(terms)
+                    }
+                },
+                move |t, ty, data| {
+                    if let Some(h) = b.upgrade() {
+                        h.on_event(t, ty, data)
+                    }
+                },
+            )
+        });
+    }
+
+    pub fn rpc(&self, method: &str, params: Value) -> Result<Value, String> {
+        let mut g = self.rpc.lock().unwrap();
+        for attempt in 0..2 {
+            if g.is_none() {
+                *g = Some(hc::Conn::open(&self.hc)?);
+            }
+            match g.as_mut().unwrap().call(method, params.clone()) {
+                Ok(v) => return Ok(v),
+                Err(e) if e.starts_with("hc connect") && attempt == 0 => *g = None,
+                Err(e) => return Err(e),
+            }
+        }
+        Err("hc connect closed".into())
+    }
+
+    fn session(&self, terminal: &str) -> Arc<Session> {
+        let mut map = self.sessions.lock().unwrap();
+        // A closed session is on its way out: a new view gets a new one.
+        if let Some(s) = map.get(terminal).filter(|s| !s.st.lock().unwrap().closed) {
+            return s.clone();
+        }
+        let s = Arc::new(Session {
+            terminal: terminal.to_string(),
+            st: Mutex::new(State::default()),
+            binding: Mutex::new(()),
+        });
+        map.insert(terminal.to_string(), s.clone());
+        s
+    }
+
+    fn existing(&self, terminal: &str) -> Option<Arc<Session>> {
+        self.sessions.lock().unwrap().get(terminal).cloned()
+    }
+
+    fn client_session(&self, client: &Client) -> Option<Arc<Session>> {
+        let t = client.terminal.lock().unwrap().clone()?;
+        self.existing(&t)
+    }
+
+    /// The client now follows terminal; answers request id with its snapshot.
+    pub fn watch(&self, client: &Arc<Client>, terminal: &str, id: &Value) {
+        self.unwatch(client);
+        *client.terminal.lock().unwrap() = Some(terminal.to_string());
+        loop {
+            let s = self.session(terminal);
+            if let Some(st) = self.statuses.lock().unwrap().get(terminal) {
+                s.st.lock().unwrap().status = st.clone();
+            }
+            self.bind(&s);
+            let mut st = s.st.lock().unwrap();
+            if st.closed {
+                // Its last view left while this one came in.
+                continue;
+            }
+            st.subs.push(client.clone());
+            if st.log.turn_open {
+                // A look at the screen tells whether the turn still runs.
+                st.signal = Some(Instant::now());
+            }
+            st.glance = true;
+            // Answered under the lock: no event about the session reaches the view before its snapshot.
+            client.send(&json!({"id": id, "state": snapshot(&s.terminal, &st)}));
+            drop(st);
+            self.kick(&s);
+            return;
+        }
+    }
+
+    pub fn unwatch(&self, client: &Arc<Client>) {
+        let Some(t) = client.terminal.lock().unwrap().take() else { return };
+        let Some(s) = self.existing(&t) else { return };
+        let (empty, dir, side) = {
+            let mut st = s.st.lock().unwrap();
+            st.subs.retain(|c| !Arc::ptr_eq(c, client));
+            let empty = st.subs.is_empty();
+            // Closed under the lock: a watch taken for it from now on is let go, not kept.
+            st.closed |= empty;
+            if empty { (true, st.watching.take(), std::mem::take(&mut st.side)) } else { (false, None, Vec::new()) }
+        };
+        if empty {
+            let mut map = self.sessions.lock().unwrap();
+            if map.get(&t).is_some_and(|e| Arc::ptr_eq(e, &s)) {
+                map.remove(&t);
+            }
+            drop(map);
+            if let Some(d) = dir {
+                self.unwatch_dir(&d);
+            }
+            for w in side {
+                self.unwatch_dir(&w.key);
+            }
+        }
+    }
+
+    pub fn set_visible(&self, client: &Arc<Client>, on: bool) {
+        client.visible.store(on, Ordering::Relaxed);
+        if let Some(s) = self.client_session(client)
+            && on
+        {
+            {
+                let mut st = s.st.lock().unwrap();
+                if st.log.turn_open {
+                    st.signal = Some(Instant::now());
+                }
+                st.glance = true;
+            }
+            self.kick(&s);
+        }
+    }
+
+    /// Which agent and conversation the terminal runs now; reloads when it changed.
+    fn bind(&self, s: &Arc<Session>) {
+        let _one = s.binding.lock().unwrap();
+        if !self.existing(&s.terminal).is_some_and(|e| Arc::ptr_eq(&e, s)) {
+            // Nobody watches it any more (a late rebind): nothing to load or watch.
+            return;
+        }
+        let info = self.rpc("terminal.get", json!({"terminal": s.terminal})).unwrap_or(Value::Null);
+        let fg = &info["foreground"];
+        let argv: Vec<&str> =
+            fg["argv"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let agent = Agent::of(&argv, fg["name"].as_str().unwrap_or(""));
+        let cwd = fg["cwd"].as_str().or(info["cwd"].as_str()).unwrap_or("").to_string();
+        let pid = fg["pid"].as_i64();
+        let path = agent.zip(pid).and_then(|(a, pid)| a.locate(pid, &cwd, &self.home));
+        {
+            let mut st = s.st.lock().unwrap();
+            if !cwd.is_empty() {
+                st.cwd = cwd;
+            }
+            if info["status"].is_object() {
+                st.status = info["status"].clone();
+            }
+            if agent.is_none() && st.agent.is_some() && !info.is_null() && info["exit_code"].is_null() {
+                // The agent runs a command in the foreground for a moment: keep what was bound.
+                return;
+            }
+        }
+        self.set_side(s, agent.zip(pid).map(|(a, pid)| a.side_files(pid, &self.home)).unwrap_or_default());
+        let mut st = s.st.lock().unwrap();
+        if st.agent == agent && st.path == path {
+            return;
+        }
+        let old = st.watching.take();
+        st.agent = agent;
+        st.offset = 0;
+        st.partial.clear();
+        st.log = Log::default();
+        st.spinning = false;
+        st.prompt = Value::Null;
+        st.panel = Value::Null;
+        st.screen = Value::Null;
+        st.glance = true;
+        st.signal = path.as_deref().and_then(modified_at);
+        st.path = path.clone();
+        drop(st);
+        if let Some(d) = old {
+            self.unwatch_dir(&d);
+        }
+        if let Some(p) = &path
+            && let Some(d) = self.watch_dir(p)
+        {
+            self.keep_watch(s, p, d);
+        }
+        self.pump(s, true);
+        let mut st = s.st.lock().unwrap();
+        let snap = snapshot(&s.terminal, &st);
+        broadcast(&mut st.subs, &json!({"ev": "snapshot", "state": snap}));
+        drop(st);
+        // pump starts the screen reader only when the transcript had something; the glance above needs it too.
+        self.kick(s);
+    }
+
+    /// Keeps a watch taken on path's folder, or lets it go: the session closed, moved to
+    /// another transcript, or got one from another thread first.
+    fn keep_watch(&self, s: &Session, path: &Path, dir: PathBuf) {
+        let mut st = s.st.lock().unwrap();
+        if st.closed || st.watching.is_some() || st.path.as_deref() != Some(path) {
+            drop(st);
+            self.unwatch_dir(&dir);
+        } else {
+            st.watching = Some(dir);
+        }
+    }
+
+    /// Watches the files beside the transcript the agent wants watched; a file that
+    /// isn't there yet is tried again on the next bind.
+    fn set_side(&self, s: &Arc<Session>, want: Vec<PathBuf>) {
+        let old = {
+            let mut st = s.st.lock().unwrap();
+            if st.side.iter().map(|w| &w.path).eq(want.iter()) {
+                return;
+            }
+            std::mem::take(&mut st.side)
+        };
+        for w in old {
+            self.unwatch_dir(&w.key);
+        }
+        let mut side = Vec::new();
+        for path in want {
+            if let Some((key, file)) = self.watch_file(&path) {
+                side.push(SideWatch { path, key, file });
+            }
+        }
+        let mut st = s.st.lock().unwrap();
+        if st.closed {
+            drop(st);
+            for w in side {
+                self.unwatch_dir(&w.key);
+            }
+        } else {
+            st.side = side;
+        }
+    }
+
+    /// Reads what the transcript gained; sends the entries that changed.
+    fn pump(&self, s: &Arc<Session>, quiet: bool) {
+        let mut st = s.st.lock().unwrap();
+        let (Some(path), Some(agent)) = (st.path.clone(), st.agent) else { return };
+        let Ok(mut f) = File::open(&path) else { return };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut reset = false;
+        if len < st.offset {
+            st.offset = 0;
+            st.partial.clear();
+            st.log = Log::default();
+            reset = true;
+        }
+        if len == st.offset {
+            return;
+        }
+        // A long transcript is read from its last MAX_READ bytes, from the first whole line;
+        // after that, all it gained, however much: nothing else would read the rest.
+        let tail = st.offset == 0 && len > MAX_READ;
+        if tail {
+            st.offset = len - MAX_READ;
+        }
+        // Read on from the unfinished line left last time, into room made once: a first
+        // read is up to 16 MiB, and every copy of it costs milliseconds.
+        let mut data = std::mem::take(&mut st.partial);
+        let held = data.len();
+        data.reserve((len - st.offset) as usize);
+        if f.seek(SeekFrom::Start(st.offset)).is_err() || f.read_to_end(&mut data).is_err() {
+            data.truncate(held);
+            st.partial = data;
+            return;
+        }
+        st.offset += (data.len() - held) as u64;
+        // A tail starts mid-line (nothing is held at offset 0).
+        let from = if tail { memchr::memchr(b'\n', &data).map_or(data.len(), |i| i + 1) } else { 0 };
+        let before = (st.log.turn_open, st.log.model.clone(), st.log.usage.clone());
+        let home = self.home.to_string_lossy().into_owned();
+        let mut changed = Vec::new();
+        let mut start = from;
+        for end in memchr::memchr_iter(b'\n', &data[from..]).map(|i| from + i) {
+            if let Ok(line) = std::str::from_utf8(&data[start..end]) {
+                agent.feed(&mut st.log, line, &home, &mut changed);
+            }
+            start = end + 1;
+        }
+        st.partial = data[start..].to_vec();
+        let moved = before != (st.log.turn_open, st.log.model.clone(), st.log.usage.clone());
+        if changed.is_empty() && !reset && !moved {
+            return;
+        }
+        st.signal = Some(Instant::now());
+        if !quiet {
+            let msg = if reset {
+                json!({"ev": "snapshot", "state": snapshot(&s.terminal, &st)})
+            } else {
+                changed.sort_unstable();
+                changed.dedup();
+                entries_msg(&st, &changed)
+            };
+            broadcast(&mut st.subs, &msg);
+        }
+        drop(st);
+        self.kick(s);
+    }
+
+    /// Starts the screen reader if the agent works (or waits on a menu) and a chat view is on screen.
+    fn kick(&self, s: &Arc<Session>) {
+        {
+            let mut st = s.st.lock().unwrap();
+            if st.ticking || !st.reading() || !st.looking() {
+                return;
+            }
+            st.ticking = true;
+        }
+        let (Some(hub), s) = (self.me.upgrade(), s.clone()) else { return };
+        std::thread::spawn(move || hub.tick(&s));
+    }
+
+    fn tick(&self, s: &Arc<Session>) {
+        loop {
+            let wait = {
+                let mut st = s.st.lock().unwrap();
+                let (w, b) = st.activity();
+                if !st.reading() || !st.looking() {
+                    st.ticking = false;
+                    if st.spinning {
+                        st.spinning = false;
+                        broadcast(&mut st.subs, &json!({"ev": "live", "working": w, "blocked": b}));
+                    }
+                    return;
+                }
+                if st.glance {
+                    // Taken now, not after the read: a view that opens during the read gets a
+                    // read of its own, and a read that fails isn't tried again at once.
+                    st.glance = false;
+                    Duration::ZERO
+                } else if w {
+                    TICK
+                } else {
+                    TICK_WAITING
+                }
+            };
+            std::thread::sleep(wait);
+            self.retry_watch(s);
+            self.pump(s, false);
+            let Ok(r) = self.rpc("terminal.read", json!({"terminal": s.terminal, "lines": 80})) else { continue };
+            let text = r["text"].as_str().unwrap_or("");
+            let spinning = screen::working(text);
+            let prompt = screen::prompt(text);
+            let panel = if prompt.is_null() { screen::panel(text) } else { Value::Null };
+            let usage = screen::usage(text);
+            let mut st = s.st.lock().unwrap();
+            if spinning {
+                st.signal = Some(Instant::now());
+            }
+            // The footer goes when a panel covers it: keep what it said last.
+            let usage = if usage.is_null() { st.screen.clone() } else { usage };
+            if spinning != st.spinning || prompt != st.prompt || panel != st.panel || usage != st.screen {
+                st.spinning = spinning;
+                st.prompt = prompt;
+                st.panel = panel;
+                st.screen = usage;
+                let (w, b) = st.activity();
+                let msg = json!({"ev": "live", "prompt": st.prompt, "panel": st.panel, "screen": st.screen,
+                                 "working": w, "blocked": b});
+                broadcast(&mut st.subs, &msg);
+            }
+        }
+    }
+
+    fn retry_watch(&self, s: &Arc<Session>) {
+        let path = {
+            let st = s.st.lock().unwrap();
+            if st.watching.is_some() {
+                return;
+            }
+            st.path.clone()
+        };
+        if let Some(p) = path
+            && let Some(d) = self.watch_dir(&p)
+        {
+            self.keep_watch(s, &p, d);
+        }
+    }
+
+    /// Watches the transcript's folder, by its real path: that is what the OS reports.
+    fn watch_dir(&self, file: &Path) -> Option<PathBuf> {
+        let dir = std::fs::canonicalize(file.parent()?).ok()?;
+        self.watch_key(&dir)
+    }
+
+    /// Watches one file: (the key it is watched under, its real path). FSEvents
+    /// follows a path across rename-over and reports nothing else; inotify would
+    /// lose a replaced file, so elsewhere its folder is watched.
+    fn watch_file(&self, file: &Path) -> Option<(PathBuf, PathBuf)> {
+        let real = std::fs::canonicalize(file).ok()?;
+        let key = if cfg!(target_os = "macos") { real.clone() } else { real.parent()?.to_path_buf() };
+        Some((self.watch_key(&key)?, real))
+    }
+
+    fn watch_key(&self, key: &Path) -> Option<PathBuf> {
+        let mut watched = self.watched.lock().unwrap();
+        if let Some(n) = watched.get_mut(key) {
+            *n += 1;
+            return Some(key.to_path_buf());
+        }
+        let mut w = self.watcher.lock().unwrap();
+        w.as_mut()?.watch(key, RecursiveMode::NonRecursive).ok()?;
+        watched.insert(key.to_path_buf(), 1);
+        Some(key.to_path_buf())
+    }
+
+    fn unwatch_dir(&self, dir: &Path) {
+        let mut watched = self.watched.lock().unwrap();
+        let Some(n) = watched.get_mut(dir) else { return };
+        *n -= 1;
+        if *n == 0 {
+            watched.remove(dir);
+            if let Some(w) = self.watcher.lock().unwrap().as_mut() {
+                let _ = w.unwatch(dir);
+            }
+        }
+    }
+
+    fn on_files(&self, paths: &[PathBuf]) {
+        let sessions: Vec<Arc<Session>> = self.sessions.lock().unwrap().values().cloned().collect();
+        for s in sessions {
+            let (transcript, binding) = {
+                let st = s.st.lock().unwrap();
+                let binding = st.side.iter().any(|w| paths.contains(&w.file));
+                let transcript =
+                    st.watching.as_ref().is_some_and(|d| paths.iter().any(|p| p.starts_with(d) || d.starts_with(p)));
+                (transcript, binding)
+            };
+            if binding {
+                // /clear or /resume: a new conversation.
+                self.rebind_later(&s.terminal, 0);
+            }
+            if transcript {
+                self.pump(&s, false);
+            }
+        }
+    }
+
+    fn on_snapshot(&self, terms: &[Value]) {
+        let all: HashMap<String, Value> =
+            terms.iter().filter_map(|t| Some((t["address"].as_str()?.to_string(), t["status"].clone()))).collect();
+        *self.statuses.lock().unwrap() = all.clone();
+        for (t, status) in all {
+            self.set_status(&t, status);
+        }
+    }
+
+    fn on_event(&self, terminal: &str, ty: &str, data: &Value) {
+        match ty {
+            "status" => {
+                let status = if data.get("status").is_some() { data["status"].clone() } else { data.clone() };
+                self.statuses.lock().unwrap().insert(terminal.to_string(), status.clone());
+                self.set_status(terminal, status);
+            }
+            "finished" | "removed" | "lost" | "restarted" => {
+                self.statuses.lock().unwrap().remove(terminal);
+                self.set_status(terminal, Value::Null);
+                self.rebind_later(terminal, 0);
+            }
+            "turn" | "title" => self.rebind_later(terminal, 0),
+            _ => {}
+        }
+    }
+
+    fn set_status(&self, terminal: &str, status: Value) {
+        let Some(s) = self.existing(terminal) else { return };
+        let started = {
+            let mut st = s.st.lock().unwrap();
+            if st.status == status {
+                return;
+            }
+            let was = st.activity();
+            st.status = status;
+            let now = st.activity();
+            if now != was {
+                let msg = json!({"ev": "state", "working": now.0, "blocked": now.1});
+                broadcast(&mut st.subs, &msg);
+            }
+            now.0 && !was.0
+        };
+        if started {
+            // A new turn may be in a new conversation (/clear, /resume).
+            self.rebind_later(terminal, 0);
+        }
+        self.kick(&s);
+    }
+
+    /// A message went to the agent from the chat view: read the screen and the
+    /// transcript until the turn shows, even before the program says it works.
+    pub fn expect_turn(&self, terminal: &str) {
+        let Some(s) = self.existing(terminal) else { return };
+        s.st.lock().unwrap().expect = Some(Instant::now());
+        self.kick(&s);
+    }
+
+    pub fn rebind_later(&self, terminal: &str, ms: u64) {
+        let (Some(hub), Some(s)) = (self.me.upgrade(), self.existing(terminal)) else { return };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            hub.bind(&s);
+        });
+    }
+
+    pub fn page(&self, client: &Client, before: usize, count: usize) -> Value {
+        let Some(s) = self.client_session(client) else { return json!([]) };
+        let st = s.st.lock().unwrap();
+        let end = before.min(st.log.entries.len());
+        let start = end.saturating_sub(count.min(500));
+        Value::Array((start..end).map(|i| st.log.entries[i].json(i)).collect())
+    }
+
+    pub fn terminal_of(&self, client: &Client) -> Option<String> {
+        client.terminal.lock().unwrap().clone()
+    }
+
+    fn cwd_of(&self, client: &Client) -> PathBuf {
+        self.client_session(client)
+            .map(|s| s.st.lock().unwrap().cwd.clone())
+            .filter(|c| !c.is_empty())
+            .map_or_else(|| self.home.clone(), PathBuf::from)
+    }
+
+    pub fn files(&self, client: &Client, q: &str) -> Value {
+        let cwd = self.cwd_of(client);
+        let cached = self.indexes.lock().unwrap().get(&cwd).cloned();
+        let idx = match cached {
+            Some(i) => {
+                if i.built.elapsed() > STALE_INDEX {
+                    self.reindex_later(&cwd);
+                }
+                i
+            }
+            None => {
+                let i = Arc::new(files::index(&cwd));
+                self.indexes.lock().unwrap().insert(cwd.clone(), i.clone());
+                i
+            }
+        };
+        json!(files::search(&idx.paths, q, 20))
+    }
+
+    fn reindex_later(&self, cwd: &Path) {
+        let (Some(hub), cwd) = (self.me.upgrade(), cwd.to_path_buf()) else { return };
+        // Mark it fresh first so only one rebuild runs.
+        if let Some(i) = self.indexes.lock().unwrap().get_mut(&cwd) {
+            *i = Arc::new(files::Index { paths: i.paths.clone(), built: Instant::now() });
+        }
+        std::thread::spawn(move || {
+            let i = Arc::new(files::index(&cwd));
+            hub.indexes.lock().unwrap().insert(cwd, i);
+        });
+    }
+
+    pub fn commands(&self, client: &Client) -> Value {
+        let agent = self.client_session(client).and_then(|s| s.st.lock().unwrap().agent);
+        Value::Array(files::commands(agent, &self.cwd_of(client), &self.home))
+    }
+}
+
+fn snapshot(terminal: &str, st: &State) -> Value {
+    let n = st.log.entries.len();
+    let from = n.saturating_sub(FIRST_PAGE);
+    let entries: Vec<Value> = (from..n).map(|i| st.log.entries[i].json(i)).collect();
+    let (w, b) = st.activity();
+    json!({
+        "terminal": terminal, "agent": st.agent.map(Agent::key), "session": st.session(),
+        "total": n, "entries": entries, "working": w, "blocked": b,
+        "prompt": st.prompt, "panel": st.panel, "screen": st.screen, "model": st.log.model,
+        "usage": st.log.usage.json(),
+    })
+}
+
+/// The entries that changed (possibly none, when only the turn, model or usage moved).
+fn entries_msg(st: &State, changed: &[usize]) -> Value {
+    let entries: Vec<Value> = changed.iter().map(|&i| st.log.entries[i].json(i)).collect();
+    let (w, b) = st.activity();
+    json!({"ev": "entries", "total": st.log.entries.len(), "entries": entries, "working": w, "blocked": b,
+           "model": st.log.model, "usage": st.log.usage.json(), "agent": st.agent.map(Agent::key)})
+}
+
+fn modified_at(p: &Path) -> Option<Instant> {
+    let age = std::fs::metadata(p).ok()?.modified().ok()?;
+    let age = SystemTime::now().duration_since(age).unwrap_or_default();
+    Instant::now().checked_sub(age)
+}
+
+#[cfg(test)]
+mod bench;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_status_a_turn_works_only_while_something_shows_it() {
+        let mut st = State::default();
+        st.log.turn_open = true;
+        assert_eq!(st.activity(), (false, false));
+        st.signal = Some(Instant::now());
+        assert_eq!(st.activity(), (true, false));
+        st.signal = None;
+        st.expect = Some(Instant::now());
+        assert_eq!(st.activity(), (true, false), "a message was just sent");
+        st.prompt = json!({"q": "Allow?", "options": ["Yes", "No"], "sel": 0});
+        assert_eq!(st.activity(), (false, true));
+        st.status = json!({"state": "idle"});
+        assert_eq!(st.activity(), (false, false));
+    }
+
+    #[test]
+    fn the_snapshot_and_entries_carry_the_agent_its_model_and_usage() {
+        let mut st = State { agent: Some(Agent::Claude), ..Default::default() };
+        st.path = Some(PathBuf::from("/h/.claude/projects/x/9f9786ab-91db-4339-a646-b0b8dada8d60.jsonl"));
+        st.log.usage = crate::chat::Usage { ctx: Some(35_946), win: Some(200_000) };
+        st.log.model = Some("claude-opus-5-5".into());
+        let snap = snapshot("t1", &st);
+        assert_eq!(snap["model"], "claude-opus-5-5");
+        assert_eq!(snap["agent"], "claude");
+        assert_eq!(snap["session"], "9f9786ab-91db-4339-a646-b0b8dada8d60");
+        let usage = json!({"ctx": 35_946, "win": 200_000});
+        assert_eq!(snap["usage"], usage);
+        let ev = entries_msg(&st, &[]);
+        assert_eq!((ev["ev"].as_str(), ev["agent"].as_str()), (Some("entries"), Some("claude")));
+        assert_eq!(ev["usage"], usage);
+        assert_eq!(ev["model"], "claude-opus-5-5");
+        assert_eq!(ev["entries"], json!([]));
+    }
+
+    #[test]
+    fn a_line_written_in_pieces_is_read_once_it_ends() {
+        let dir = std::env::temp_dir().join(format!("yzc-pieces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("transcript_full.jsonl");
+        let user = |t: &str| {
+            json!({"type": "USER_INPUT", "created_at": "2026-12-08T10:00:00Z", "content": format!("<USER_REQUEST>{t}</USER_REQUEST>")})
+                .to_string()
+                + "\n"
+        };
+        let first = user("first");
+        let second = user("second");
+        let mut text = first.as_bytes().to_vec();
+        // A line that isn't UTF-8 is passed over; the lines around it are still read.
+        text.extend_from_slice(b"\xff\xfe\n");
+        text.extend_from_slice(&second.as_bytes()[..10]);
+        std::fs::write(&path, &text).unwrap();
+        let hub = Hub::new(PathBuf::from("/nonexistent/hc"), dir.clone());
+        let s = hub.session("t1");
+        {
+            let mut st = s.st.lock().unwrap();
+            st.agent = Some(Agent::Agy);
+            st.path = Some(path.clone());
+        }
+        hub.pump(&s, true);
+        let texts = |s: &Session| s.st.lock().unwrap().log.entries.iter().map(|e| e.text.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&s), ["first"], "half a line waits");
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(&second.as_bytes()[10..]).unwrap();
+        hub.pump(&s, true);
+        assert_eq!(texts(&s), ["first", "second"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_transcript_is_read_from_its_last_whole_lines() {
+        let dir = std::env::temp_dir().join(format!("yzc-tail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("transcript_full.jsonl");
+        let filler = json!({"type": "CONVERSATION_HISTORY", "content": "x".repeat(1 << 20)}).to_string() + "\n";
+        let mut text = filler.repeat((MAX_READ as usize >> 20) + 2);
+        let user = |t: &str| {
+            json!({"type": "USER_INPUT", "created_at": "2026-12-08T10:00:00Z", "content": format!("<USER_REQUEST>{t}</USER_REQUEST>")})
+                .to_string()
+                + "\n"
+        };
+        text.push_str(&user("late"));
+        std::fs::write(&path, &text).unwrap();
+        let hub = Hub::new(PathBuf::from("/nonexistent/hc"), dir.clone());
+        let s = hub.session("t1");
+        {
+            let mut st = s.st.lock().unwrap();
+            st.agent = Some(Agent::Agy);
+            st.path = Some(path.clone());
+        }
+        hub.pump(&s, true);
+        {
+            let st = s.st.lock().unwrap();
+            assert_eq!(st.offset, text.len() as u64);
+            assert_eq!(st.log.entries.len(), 1);
+            assert_eq!(st.log.entries[0].text, "late");
+            assert!(st.partial.is_empty());
+        }
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(user("next").as_bytes()).unwrap();
+        hub.pump(&s, true);
+        assert_eq!(s.st.lock().unwrap().log.entries.len(), 2, "then only what was appended");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("yzc-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A view on a loopback socket, and the socket's other end (kept open so sends succeed).
+    fn view() -> (Arc<Client>, TcpStream) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let out = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        (Client::new(out), l.accept().unwrap().0)
+    }
+
+    /// A stand-in for hc in dir that counts the times it was started. With answers it
+    /// replies to each request by method (null for others); without, it exits at once.
+    fn fake_hc(dir: &Path, answers: &[(&str, Value)]) -> PathBuf {
+        let path = dir.join("hc");
+        let mut script = String::from("#!/bin/sh\necho >> \"$0.starts\"\n");
+        if !answers.is_empty() {
+            script.push_str("while IFS= read -r line; do\n  id=$(printf '%s' \"$line\" | sed 's/.*\"id\":\\([0-9]*\\).*/\\1/')\n  case $line in\n");
+            for (method, result) in answers {
+                script.push_str(&format!("    *'\"{method}\"'*) printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":'\"$id\"',\"result\":{result}}}';;\n"));
+            }
+            script.push_str(
+                "    *) printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":null}\\n' \"$id\";;\n  esac\ndone\n",
+            );
+        }
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn starts(hc: &Path) -> usize {
+        std::fs::read_to_string(hc.with_extension("starts")).map_or(0, |s| s.lines().count())
+    }
+
+    #[test]
+    fn an_append_longer_than_one_read_is_read_to_its_end() {
+        let dir = temp("long-append");
+        let path = dir.join("transcript_full.jsonl");
+        let user = |t: &str| {
+            json!({"type": "USER_INPUT", "created_at": "2026-12-08T10:00:00Z", "content": format!("<USER_REQUEST>{t}</USER_REQUEST>")})
+                .to_string()
+                + "\n"
+        };
+        std::fs::write(&path, user("first")).unwrap();
+        let hub = Hub::new(PathBuf::from("/nonexistent/hc"), dir.clone());
+        let s = hub.session("t1");
+        {
+            let mut st = s.st.lock().unwrap();
+            st.agent = Some(Agent::Agy);
+            st.path = Some(path.clone());
+        }
+        hub.pump(&s, true);
+        let filler =
+            json!({"type": "CONVERSATION_HISTORY", "content": "x".repeat(MAX_READ as usize)}).to_string() + "\n";
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all((filler + &user("last")).as_bytes()).unwrap();
+        // One write, one event: the one pump that follows reads all of it.
+        hub.pump(&s, true);
+        let st = s.st.lock().unwrap();
+        let texts: Vec<&str> = st.log.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["first", "last"]);
+        drop(st);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_screen_read_that_fails_is_not_tried_again_at_once() {
+        let dir = temp("read-fails");
+        let hc = fake_hc(&dir, &[]);
+        let hub = Hub::new(hc.clone(), dir.clone());
+        let (client, _peer) = view();
+        let s = hub.session("t1");
+        {
+            let mut st = s.st.lock().unwrap();
+            st.subs.push(client);
+            st.glance = true;
+        }
+        hub.kick(&s);
+        let stopped = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            !s.st.lock().unwrap().ticking
+        });
+        // One look (hc connect, tried twice), and with nothing working, no more.
+        assert!(stopped, "the screen reader is still going after {} tries", starts(&hc));
+        assert_eq!(starts(&hc), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_menu_shows_after_the_terminal_moves_to_a_new_conversation() {
+        let dir = temp("rebind");
+        let menu = "Allow command?\n\n❯ 1. Allow once\n  2. Deny\n  Enter to confirm · Esc to cancel";
+        let fg = json!({"foreground": {"argv": ["claude"], "name": "2.1.339", "pid": 4242, "cwd": "/tmp"}});
+        let hc = fake_hc(&dir, &[("terminal.get", fg), ("terminal.read", json!({"text": menu}))]);
+        let hub = Hub::new(hc, dir.clone());
+        let (client, _peer) = view();
+        let s = hub.session("t1");
+        {
+            let mut st = s.st.lock().unwrap();
+            st.agent = Some(Agent::Claude);
+            st.path = Some(dir.join("before-clear.jsonl"));
+            st.subs.push(client);
+        }
+        // /clear: the new conversation has no transcript yet.
+        hub.bind(&s);
+        let shown = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            !s.st.lock().unwrap().prompt.is_null()
+        });
+        assert!(shown, "the menu on the screen never reached the view");
+        assert_eq!(s.st.lock().unwrap().prompt["options"], json!(["Allow once", "Deny"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_watched_for_a_view_that_left_is_let_go() {
+        let dir = temp("leak");
+        let hub = Hub::new(PathBuf::from("/nonexistent/hc"), dir.clone());
+        *hub.watcher.lock().unwrap() = notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).ok();
+        let (client, _peer) = view();
+        hub.watch(&client, "t1", &Value::Null);
+        let s = hub.existing("t1").unwrap();
+        s.st.lock().unwrap().path = Some(dir.join("t.jsonl"));
+        // The view leaves while the screen reader sleeps; awake, it looks for the folder again.
+        hub.unwatch(&client);
+        hub.retry_watch(&s);
+        assert!(hub.watched.lock().unwrap().is_empty(), "a folder stays watched for nobody");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    mod props {
+        use super::*;
+        use crate::chat::Usage;
+        use proptest::prelude::*;
+
+        const SAY: [&str; 6] = ["hi", "你好，世界", "emoji 🙂👍", "a\nb", "全形ＡＢＣ", "e\u{301}"];
+
+        /// A line of one of the kinds an agent writes, saying say; or one that isn't JSON or UTF-8.
+        fn line(agent: Agent, kind: u8, say: &str, n: u8) -> Vec<u8> {
+            let id = format!("c{}", n % 3);
+            let v = match (agent, kind % 6) {
+                (_, 5) => return if n.is_multiple_of(2) { b"not json".to_vec() } else { vec![0xff, b'{', 0xe4, 0xbd] },
+                (Agent::Agy, 0) => {
+                    json!({"type": "USER_INPUT", "created_at": "2026-12-08T10:00:00Z", "content": format!("<USER_REQUEST>{say}</USER_REQUEST>")})
+                }
+                (Agent::Agy, 1) => {
+                    json!({"type": "PLANNER_RESPONSE", "thinking": say, "model": say, "input_tokens": n, "tool_calls": [{"name": "run_command", "args": {"CommandLine": say}}]})
+                }
+                (Agent::Agy, 2) => json!({"type": "RUN_COMMAND", "source": "MODEL", "status": "DONE", "content": say}),
+                (Agent::Agy, 3) => json!({"type": "PLANNER_RESPONSE", "content": say}),
+                (Agent::Agy, _) => {
+                    json!({"type": "ERROR_MESSAGE", "error": format!("{say}\nRetries remaining: {}", n % 2)})
+                }
+                (Agent::Claude, 0) => {
+                    json!({"type": "user", "message": {"role": "user", "content": say}, "timestamp": "t"})
+                }
+                (Agent::Claude, 1) => {
+                    json!({"type": "assistant", "message": {"model": say, "content": [{"type": "thinking", "thinking": say}], "usage": {"input_tokens": n}}})
+                }
+                (Agent::Claude, 2) => {
+                    json!({"type": "assistant", "message": {"model": "m", "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": say}}]}})
+                }
+                (Agent::Claude, 3) => {
+                    json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": say}]}})
+                }
+                (Agent::Claude, _) => {
+                    json!({"type": "assistant", "message": {"model": "m", "content": [{"type": "text", "text": say}], "stop_reason": "end_turn"}})
+                }
+                (Agent::Codex, 0) => {
+                    json!({"type": "event_msg", "payload": {"type": "task_started", "model_context_window": n}})
+                }
+                (Agent::Codex, 1) => {
+                    json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": say}]}})
+                }
+                (Agent::Codex, 2) => {
+                    json!({"type": "response_item", "payload": {"type": "function_call", "call_id": id, "name": "shell", "arguments": json!({"cmd": say}).to_string()}})
+                }
+                (Agent::Codex, 3) => {
+                    json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": id, "output": say}})
+                }
+                (Agent::Codex, _) => {
+                    json!({"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": say}]}})
+                }
+                (Agent::Pi, 0) => json!({"type": "message", "message": {"role": "user", "content": say}}),
+                (Agent::Pi, 1) => {
+                    json!({"type": "message", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": say}], "usage": {"input": n}}})
+                }
+                (Agent::Pi, 2) => {
+                    json!({"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": id, "name": "bash", "arguments": {"command": say}}], "stopReason": "toolUse"}})
+                }
+                (Agent::Pi, 3) => {
+                    json!({"type": "message", "message": {"role": "toolResult", "toolCallId": id, "content": [{"type": "text", "text": say}]}})
+                }
+                (Agent::Pi, _) => json!({"type": "model_change", "modelId": say}),
+            };
+            v.to_string().into_bytes()
+        }
+
+        /// What a view gets from a log: every entry, the usage, whether a turn is open.
+        fn seen(log: &Log) -> (Vec<Value>, Usage, bool) {
+            let entries = log.entries.iter().enumerate().map(|(i, e)| e.json(i)).collect();
+            (entries, log.usage.clone(), log.turn_open)
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            /// A transcript written in pieces cut anywhere (inside a line, inside a character),
+            /// read after some of the pieces, reads as the whole of it read at once: no line
+            /// lost, none read twice.
+            #[test]
+            fn a_transcript_read_in_pieces_reads_as_a_whole(
+                agent in 0usize..4,
+                lines in prop::collection::vec((any::<u8>(), 0usize..SAY.len(), any::<u8>()), 1..24),
+                cuts in prop::collection::vec((any::<prop::sample::Index>(), any::<bool>()), 0..10),
+            ) {
+                let agent = [Agent::Agy, Agent::Claude, Agent::Codex, Agent::Pi][agent];
+                let data: Vec<u8> = lines.iter().flat_map(|&(k, s, n)| [line(agent, k, SAY[s], n), vec![b'\n']].concat()).collect();
+                let mut whole = Log::default();
+                let mut ch = Vec::new();
+                for l in data.split(|&b| b == b'\n').filter_map(|l| std::str::from_utf8(l).ok()) {
+                    agent.feed(&mut whole, l, "/h", &mut ch);
+                }
+
+                let dir = temp("pieces");
+                let path = dir.join("t.jsonl");
+                std::fs::write(&path, "").unwrap();
+                let hub = Hub::new(PathBuf::from("/nonexistent/hc"), PathBuf::from("/h"));
+                let s = hub.session("t1");
+                {
+                    let mut st = s.st.lock().unwrap();
+                    st.agent = Some(agent);
+                    st.path = Some(path.clone());
+                }
+                let mut at: Vec<(usize, bool)> = cuts.iter().map(|(i, p)| (i.index(data.len() + 1), *p)).collect();
+                at.sort_unstable();
+                at.push((data.len(), true));
+                let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+                let mut from = 0;
+                for (to, read) in at {
+                    f.write_all(&data[from..to]).unwrap();
+                    from = to;
+                    if read {
+                        hub.pump(&s, true);
+                    }
+                }
+                let st = s.st.lock().unwrap();
+                prop_assert_eq!(seen(&st.log), seen(&whole));
+                prop_assert!(st.partial.is_empty());
+                drop(st);
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+}
+
+/// Property tests: each guards a bug the hub once had. A chat view is a loopback
+/// connection whose far end the test reads; herdr-core is a script that answers
+/// terminal.get with what the test says the terminal runs.
+#[cfg(test)]
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
+
+    static CASE: AtomicUsize = AtomicUsize::new(0);
+
+    /// A folder for one case, removed when the case ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(what: &str) -> Scratch {
+            let n = CASE.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("yzc-{what}-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A chat view: the hub's end of a loopback connection, and ours. It is not on
+    /// screen, so nothing starts reading the (absent) terminal.
+    fn viewer() -> (Arc<Client>, BufReader<TcpStream>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ours = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let theirs = l.accept().unwrap().0;
+        // As the server's own connections are: a mark right after a snapshot isn't held for an ACK.
+        theirs.set_nodelay(true).unwrap();
+        let client = Client::new(theirs);
+        client.visible.store(false, Ordering::Relaxed);
+        (client, BufReader::new(ours))
+    }
+
+    /// What the view was sent since it last looked.
+    fn received(s: &Session, from: &mut BufReader<TcpStream>) -> Vec<Value> {
+        broadcast(&mut s.st.lock().unwrap().subs, &json!({"ev": "mark"}));
+        let mut got = Vec::new();
+        loop {
+            let mut line = String::new();
+            from.read_line(&mut line).unwrap();
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["ev"] == "mark" {
+                return got;
+            }
+            got.push(v);
+        }
+    }
+
+    /// An "hc" that answers every request with the JSON in answer beside it.
+    fn fake_hc(dir: &Path) -> PathBuf {
+        let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$(cat 'ANSWER')"
+done
+"#;
+        let bin = dir.join("hc");
+        std::fs::write(&bin, script.replace("ANSWER", &dir.join("answer").to_string_lossy())).unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    /// What a terminal can run in the foreground.
+    #[derive(Clone, Copy, Debug)]
+    enum Runs {
+        /// Claude Code in one of two conversations (/clear, /resume switch them).
+        Claude(usize),
+        Pi,
+        /// A command the agent started, for a moment.
+        Command,
+        /// The agent quit; the shell is back.
+        Exited,
+    }
+
+    const CONVERSATIONS: [&str; 2] = ["0f6c1e7a-1111-4111-8111-000000000001", "0f6c1e7a-2222-4222-8222-000000000002"];
+    const PI_SESSION: &str = "0f6c1e7a-3333-4333-8333-000000000003";
+    const CLAUDE_PID: i64 = 4_000_001;
+
+    fn runs() -> impl Strategy<Value = Runs> {
+        prop_oneof![(0..2usize).prop_map(Runs::Claude), Just(Runs::Pi), Just(Runs::Command), Just(Runs::Exited)]
+    }
+
+    /// An age, kept clear of SIGNAL so the clock can't tip a case.
+    fn age() -> impl Strategy<Value = Option<Duration>> {
+        prop::option::of(prop_oneof![0..5_000u64, 7_000..60_000u64].prop_map(Duration::from_millis))
+    }
+
+    proptest! {
+        // Each case starts a stand-in hc and binds up to eight times.
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        /// Bugs: after /clear, /resume or another agent, the view kept the old conversation's
+        /// status, menu, panel and footer; and binding the same conversation again sent the
+        /// whole snapshot again. A new conversation comes with none of the old screen; the
+        /// same one sends nothing.
+        #[test]
+        fn a_new_conversation_starts_clean_and_the_same_one_sends_nothing(steps in prop::collection::vec(runs(), 1..8)) {
+            let dir = Scratch::new("bind");
+            let home = &dir.0;
+            let cwd = home.join("proj");
+            std::fs::create_dir_all(&cwd).unwrap();
+            let cwd = cwd.to_string_lossy().into_owned();
+            for (c, id) in CONVERSATIONS.iter().enumerate() {
+                let p = home.join(".claude/projects/p");
+                std::fs::create_dir_all(&p).unwrap();
+                let line = json!({"type": "user", "timestamp": "2026-12-08T10:00:00Z", "message": {"content": format!("conversation {c}")}});
+                std::fs::write(p.join(format!("{id}.jsonl")), line.to_string() + "\n").unwrap();
+            }
+            let pi = home.join(".pi/agent/sessions").join(crate::pi::folder(&cwd));
+            std::fs::create_dir_all(&pi).unwrap();
+            std::fs::write(pi.join(format!("2026-01-01T00-00-00-000Z_{PI_SESSION}.jsonl")), json!({"type": "session", "cwd": cwd}).to_string() + "\n").unwrap();
+            std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
+
+            let hub = Hub::new(fake_hc(home), home.clone());
+            let s = hub.session("t1");
+            let (client, mut from) = viewer();
+            s.st.lock().unwrap().subs.push(client);
+            let mut bound: Option<(&str, &str)> = None;
+            for r in steps {
+                {
+                    // What the screen showed for whatever ran before.
+                    let mut st = s.st.lock().unwrap();
+                    st.spinning = true;
+                    st.prompt = json!({"q": "Allow?", "options": ["Yes", "No"], "sel": 0});
+                    st.panel = json!({"lines": ["Usage"], "hint": "esc close"});
+                    st.screen = json!({"ctxPct": 12.0});
+                }
+                let fg = |argv: &[&str], name: &str, pid: i64| json!({"argv": argv, "name": name, "cwd": cwd, "pid": pid});
+                let answer = match r {
+                    Runs::Claude(c) => {
+                        std::fs::write(crate::claude::session_file(CLAUDE_PID, home), json!({"sessionId": CONVERSATIONS[c]}).to_string()).unwrap();
+                        json!({"cwd": cwd, "foreground": fg(&["claude"], "2.1.0", CLAUDE_PID)})
+                    }
+                    Runs::Pi => json!({"cwd": cwd, "foreground": fg(&["pi"], "node", std::process::id() as i64)}),
+                    Runs::Command => json!({"cwd": cwd, "foreground": fg(&["git", "status"], "git", 4_000_002)}),
+                    Runs::Exited => json!({"cwd": cwd, "foreground": fg(&["-zsh"], "zsh", 4_000_003), "exit_code": 0}),
+                };
+                std::fs::write(home.join("answer"), answer.to_string()).unwrap();
+                hub.bind(&s);
+                let want = match r {
+                    Runs::Claude(c) => Some(("claude", CONVERSATIONS[c])),
+                    Runs::Pi => Some(("pi", PI_SESSION)),
+                    Runs::Command => bound,
+                    Runs::Exited => None,
+                };
+                let got = received(&s, &mut from);
+                if want == bound {
+                    prop_assert!(got.is_empty(), "{:?} on {:?} sent {:?}", r, bound, got);
+                } else {
+                    prop_assert_eq!(got.len(), 1, "{:?} on {:?} sent {:?}", r, bound, got);
+                    prop_assert_eq!(&got[0]["ev"], "snapshot");
+                    let state = &got[0]["state"];
+                    prop_assert_eq!(state["agent"].as_str(), want.map(|w| w.0));
+                    prop_assert_eq!(state["session"].as_str(), want.map(|w| w.1));
+                    for k in ["prompt", "panel", "screen"] {
+                        prop_assert_eq!(&state[k], &Value::Null, "{} after {:?} on {:?}", k, r, bound);
+                    }
+                    prop_assert!(!s.st.lock().unwrap().spinning, "spinning after {:?} on {:?}", r, bound);
+                    let texts: Vec<&str> = state["entries"].as_array().unwrap().iter().filter_map(|e| e["t"].as_str()).collect();
+                    let said = match r { Runs::Claude(c) => vec![format!("conversation {c}")], _ => vec![] };
+                    prop_assert_eq!(texts, said);
+                }
+                bound = want;
+            }
+        }
+    }
+
+    proptest! {
+        // Each case watches a folder for real, which takes the OS most of a second.
+        #![proptest_config(ProptestConfig::with_cases(4))]
+
+        /// Bug: the OS reports a transcript by its real path (/private/tmp/…); its folder was
+        /// watched by the path it was reached through (/tmp/…), so nothing written was read.
+        #[test]
+        fn a_transcript_reached_through_links_is_followed(depth in 1..4usize, name in "[a-z]{1,8}", text in "[a-z]{1,12}") {
+            let dir = Scratch::new("link");
+            let mut via = dir.0.join("real").join(&name);
+            std::fs::create_dir_all(&via).unwrap();
+            for i in 0..depth {
+                let link = dir.0.join(format!("link{i}"));
+                std::os::unix::fs::symlink(&via, &link).unwrap();
+                via = link;
+            }
+            let transcript = via.join("t.jsonl");
+            std::fs::write(&transcript, "").unwrap();
+            let hub = Hub::new(PathBuf::from("/nonexistent/hc"), dir.0.clone());
+            *hub.watcher.lock().unwrap() = Some(notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).unwrap());
+            let s = hub.session("t1");
+            let (client, mut from) = viewer();
+            let watching = hub.watch_dir(&transcript);
+            {
+                let mut st = s.st.lock().unwrap();
+                st.agent = Some(Agent::Claude);
+                st.path = Some(transcript.clone());
+                st.watching = watching;
+                st.subs.push(client);
+            }
+            let line = json!({"type": "user", "timestamp": "2026-12-08T10:00:00Z", "message": {"content": text}});
+            std::fs::OpenOptions::new().append(true).open(&transcript).unwrap().write_all(format!("{line}\n").as_bytes()).unwrap();
+            hub.on_files(&[std::fs::canonicalize(&transcript).unwrap()]);
+            let got = received(&s, &mut from);
+            let texts: Vec<&str> =
+                got.iter().flat_map(|m| m["entries"].as_array().into_iter().flatten()).filter_map(|e| e["t"].as_str()).collect();
+            prop_assert_eq!(texts, vec![text.as_str()]);
+        }
+    }
+
+    proptest! {
+        /// Bug: with no status from the program, an open turn counted as working until the
+        /// transcript closed it, which some never do. It works while the screen or the
+        /// transcript shows it, or just after a message was sent; a menu means it waits on
+        /// you. The program's own word, when it gives one, decides.
+        #[test]
+        fn without_a_status_a_turn_works_only_while_something_shows_it(
+            open in any::<bool>(),
+            signal in age(),
+            expect in age(),
+            menu in any::<bool>(),
+            word in prop::option::of(prop::sample::select(&["working", "blocked", "idle", "done"][..])),
+        ) {
+            let now = Instant::now();
+            let mut st = State::default();
+            st.log.turn_open = open;
+            st.signal = signal.map(|a| now.checked_sub(a).unwrap());
+            st.expect = expect.map(|a| now.checked_sub(a).unwrap());
+            if menu {
+                st.prompt = json!({"q": "Allow?", "options": ["Yes", "No"], "sel": 0});
+            }
+            if let Some(w) = word {
+                st.status = json!({"state": w});
+            }
+            let recent = |a: Option<Duration>| a.is_some_and(|a| a < SIGNAL);
+            let want = match word {
+                Some(w) => (w == "working", w == "blocked"),
+                None => (!menu && (open && recent(signal) || recent(expect)), menu),
+            };
+            let snap = snapshot("t1", &st);
+            prop_assert_eq!((snap["working"].as_bool(), snap["blocked"].as_bool()), (Some(want.0), Some(want.1)));
+        }
+    }
+}

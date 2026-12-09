@@ -2,6 +2,41 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
+## [0.1.7] - 2026-12-09
+
+Yuzora ships a chat layout. In it, an agent's pane can show the agent's session as a conversation, with a box to write in, and switch back to its terminal from the pane's header. Settings › Updates lets you choose how Yuzora updates, and Yuzora is up to date with Herdr 0.1.21.
+
+> **Before you upgrade.** 0.1.0 to 0.1.6 update to 0.1.7 by themselves on macOS, Linux and Windows. So do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself, and the Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.7. In both cases, download the installer by hand. See the installation notes below.
+
+### Added
+
+- **The chat layout.** Pick `yuzora-chat` in Settings › Mods & Templates › Layouts. It is laid out like Herdr's main layout, and the header of each Antigravity, Claude Code, Codex or pi pane gets a Chat | Terminal switch. The chat reads the agent's own session and shows its replies (with Markdown, code and Mermaid diagrams), its thinking and its tool calls. What you write in its box goes to the agent's terminal, as if you typed it there. Each tab shows the chat of the agent in it. New installs still start with the Yuzora layout.
+- **The chat shows the agent at work.** After you send a message, a line under it says Thinking, or Working while a tool runs, until the reply comes. The thread keeps its place while a long reply comes in, when you switch tabs or between Chat and Terminal, and while the message box grows.
+
+### Changed
+
+- **Up to date with Herdr 0.1.21.** Choose how Yuzora updates in Settings › Updates: Automatic (the default, as before), Notify only (Yuzora tells you when an update is available, and you choose when to download it and restart) or Off (it looks only when you choose Check now). `"updates": "off"` in `settings.json`, or `HERDR_APP_NO_UPDATE=1` in Yuzora's environment, turns updates off. The environment variable also turns off herdr-core updates from inside Yuzora. Updates still come only from this repository's releases, signed with the release key. In Herdr's layouts and the chat layout, a tab bar with more tabs than fit shows how many are hidden on each side instead of a scrollbar. Click a count to jump to those tabs. On macOS, scrolling and typing no longer freeze when terminals or mods draw rapidly. Mouse wheel and trackpad scrolling stay smooth in busy full-screen programs. Herdr 0.1.21 adds no default keys, so an edited `keys.json` needs nothing new.
+
+### Known limitations
+
+- The chat reads sessions from this computer's disk, so an agent in a Space on another machine has no Chat switch.
+- The chat isn't available on Windows yet, where herdr-core runs in WSL. The layout says so instead of a chat.
+- If you copied the standalone `yuzora-chat` package into your app home before, this update keeps your copies aside: the mods as `yuzora-chat-edited` and `yuzora-chat-pane-edited` (with a note saying so), the layout as `yuzora-chat.json.before-0.1.7`. The shipped ones take their place. Delete your copies, and the package's `yuzora-chat/bin` folder in your app home, when you don't need them.
+- Updates: before you install this update, 0.1.3 and older show Herdr 0.1.7's notes (Herdr no longer freezes on an older Nerd Font icon) as this update's. Herdr numbers its own releases. 0.1.4 to 0.1.6 show Yuzora's.
+- The known limitations of 0.1.6 still apply.
+
+### Installation notes
+
+- Installs of 0.1.0 to 0.1.6 update themselves to 0.1.7, and so do beta.2 to beta.4 on macOS and Linux. They check 10 seconds after Yuzora starts and then every hour, and apply the update the next time Yuzora restarts. 0.1.3 to 0.1.6 ask about unsaved changes before they quit or restart. Older versions don't, so save your files before you quit or restart them.
+- **Windows, on 0.1.0 to 0.1.6:** if you installed it over a beta and haven't restarted your PC since, the update can fail once: the beta started a background program (herdr-core) that still holds Yuzora's install folder. Settings › Updates says so. Restart your PC, or run `hc server stop` in a terminal outside Yuzora (it ends every terminal and the agents running in them, the same as a restart would), then start Yuzora again.
+- **Windows, if you are still on a beta (0.1.0-beta.2 to beta.4):** the beta cannot update itself on Windows. It may show `Herdr 0.1.7 is ready`, but Restart doesn't install it. Close Yuzora, download `Yuzora-windows-x64-setup.exe` from this release and run it over your install. (With the beta still open, the installer may not be able to replace its files.) Then restart your PC once, for the reason above.
+- The Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.7. Download and install 0.1.7 yourself. It is a different app, and the Tauri app's settings and data don't carry over: set up database connections, SSH hosts and settings again. The Tauri app's files stay where they were, so you can go back by installing it again. The new app has no Browser, Companion or AgentZone, and its editor has no LSP. On Windows, the installer offers to remove the old all-users install. The Tauri app's source code left this repository after 0.1.2 and stays in its git history (tag `v0.1.2`).
+- The macOS app supports only Apple Silicon. Download `Yuzora-macos-aarch64.dmg`. The app has only an ad-hoc signature, with no Apple Developer ID signature or notarization, so Gatekeeper blocks the first open. Go to "System Settings › Privacy & Security" and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
+- On Windows, `Yuzora-windows-x64-setup.exe` is a per-user installer that needs no admin rights. Authenticode isn't enabled, so SmartScreen may show a warning. Choose More info › Run anyway.
+- Linux (experimental) gets `yuzora-0.1.7-linux-x86_64.tar.gz` and `yuzora-0.1.7-linux-aarch64.tar.gz`. Unpack one and run `yuzora/install`.
+- This release was checked on a real Mac. On Windows and Linux, it was checked only by automated runs on CI runners (on Windows, installing, updating twice and uninstalling; on Linux, running `install`). Nobody tried it on a real Windows or Linux machine.
+- Requires herdr-core 0.1.11 or newer. If it isn't installed, the first screen offers to install it. Saving a file on another machine needs herdr-core 0.1.19 or newer on both machines.
+
 ## [0.1.6] - 2026-12-09
 
 The ACP view that 0.1.5 added to agent panes is gone. It started a second session of the agent next to its TUI, so it never showed the conversation you were having in the TUI.

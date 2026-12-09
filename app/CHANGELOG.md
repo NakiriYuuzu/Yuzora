@@ -2,6 +2,13 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.7] - 2026-12-09
+
+### New
+- **A chat layout.** Pick `yuzora-chat` in Settings › Mods & Templates › Layouts. An Antigravity, Claude Code, Codex or pi pane gets a Chat | Terminal switch in its header: the chat shows the agent's own session as a conversation, with Markdown, code and Mermaid diagrams, its tool calls, and a box to write in. Only for agents on this computer, and not on Windows yet.
+- **The chat shows the agent at work.** After you send a message, a line under it says Thinking, or Working while a tool runs, until the reply comes. The thread keeps its place while a long reply comes in, when you switch tabs and while the message box grows.
+- **Up to date with Herdr 0.1.21.** Choose how Yuzora updates in Settings › Updates: Automatic, Notify only or Off. In Herdr's layouts and the chat layout, a tab bar with more tabs than fit shows how many are hidden instead of a scrollbar. On macOS, scrolling and typing no longer freeze when terminals or mods draw rapidly. Mouse wheel and trackpad scrolling stay smooth in busy full-screen programs.
+
 ## [0.1.6] - 2026-12-09
 
 ### Removed
@@ -185,6 +192,17 @@
 - Git asks before it trusts a folder: until you trust it, Yuzora runs no Git there that would start a program the repo's own settings name (filters, SSH commands, remote helpers), including the settings of the Git folder kept in, or named from, `.git/modules` for a submodule that isn't checked out, and a push, of a branch or of tags, leaves submodules alone until then; a partial clone asks first too, since it fetches what it lacks as it reads (the Files panel's folder watch on Linux waits for it as well). Reads Yuzora runs on its own stay offline until then. The background fetch, and a fetch, pull or push you start yourself, use only Git's built-in transports, never a remote helper, until then, and in a folder whose config runs programs they wait for trust too. The background fetch runs no hooks; Git you start yourself, a commit or a push for example, still runs ordinary hooks.
 - Untrusted folders: until you trust a folder in the Git mode, Yuzora runs no Git there that could start a program the repository's own config names (a filter, an fsmonitor hook). The Changes and Files panels and the worktree dialog say the folder isn't trusted yet, the Spaces list reads the branch and ↑↓ from refs only, and on Linux watching such a folder no longer asks Git for its ignored folders.
 - Synced herdr-app upstream to f6fe216 (after v0.1.12): optional terminal font ligatures (`font_ligatures` in `settings.json`, off by default), the shortcuts help closes when pressed again, and fixes for the starting size of pane programs, the focus frame, control-key aliases and more.
+
+## [0.1.21] - 2026-12-08
+
+### New
+- **Overflowing tabs show hidden-tab counts instead of a scrollbar.** Click the count on either side to jump straight to hidden tabs.
+- Choose how Herdr updates in Settings › Updates (Automatic, Notify only, or Off), or turn off self-updates with HERDR_APP_NO_UPDATE=1. On macOS, Finder/Dock and Homebrew cask installs can set "updates": "off" in settings.json. (#207)
+
+### Fixed
+- **Scrolling and typing no longer freeze on macOS** when terminals or mods draw rapidly. (#1755, thanks @hugompham)
+<!-- only macos -->
+- **Mouse wheel and trackpad scrolling stay smooth** in busy full-screen programs.
 
 ## [0.1.20] - 2026-12-03
 

@@ -2,8 +2,8 @@ Herdr third-party notices
 =========================
 Regenerate with just notices. See licenses/README.md.
 
-Input-SHA256: 7815264a86264a4abb2392c457a4d69b33b953de2aa57d8f7e2ef6c6ae739b57 Cargo.lock
-Input-SHA256: 582e7ce53e59600eec0ec5462a7a1239ca9925f20d22af408a54d009b0ecf945 Cargo.toml
+Input-SHA256: de11ca337cfbabcb3df4b7053a20b9f812b397147d03e3a4d02a09b31b9820bf Cargo.lock
+Input-SHA256: f09df7a21f5ed15cc6793b914dbb6155c88be830688a49e84f44199eb3a9315b Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
 Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt
@@ -11,7 +11,7 @@ Input-SHA256: 30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad a
 Input-SHA256: e5e56b793839774266243b8dd89c618f2962f098a2076757a5f2839c27eaaabd assets/fonts/OFL.txt
 Input-SHA256: 9ccb6b1a96db08162bbeea238747fcf1e6d08537260f92529ae2eebe74d0f1b3 crates/ghostty-sys/Cargo.toml
 Input-SHA256: fbc6bf4ca768aadc8a6fed045721777034e8d4e2679af7cac7facac54dbce432 crates/ghostty-sys/build.rs
-Input-SHA256: 70e4a1252cbf8d3cd3ac0cc79b42ac6f9f3ae1fb15c41ec765d3ee6d25b5c416 crates/herdr-shell/Cargo.toml
+Input-SHA256: bf4459da803344bfefa26ce32b2c7e9cb26f909ab6a4f7b22fe0e7a7f909ceba crates/herdr-shell/Cargo.toml
 Input-SHA256: d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811 crates/herdr-shell/LICENSE-APACHE
 Input-SHA256: cd6a0e1b53913eb4f2559b79aae3b7877b41e9c559c56a0231501cbd0fe2ad3a crates/herdr-shell/rquickjs-compat/Cargo.toml
 Input-SHA256: add9d7531d1b21646317a8958e38fc727506fa39d24bdecb44154d943c82753a defaults/icons/LICENSE-LobeHub.txt
@@ -51,9 +51,9 @@ Input-SHA256: e9a4a14099a87ae063a84f7d903535dc4d9977d2554775f561db4320436fce69 v
 Input-SHA256: fc90571cbef7acefb618bfef0cf9e301d8609ecfd229f17cfce8a935be6efa28 vendor/ghostty/pkg/wuffs/build.zig.zon
 Input-SHA256: cfaa8ecc23407128fab02c87ef67d9d36ec4c0e43274b359600014a38eb8c89f vendor/ghostty/src/build/GhosttyLibVt.zig
 Input-SHA256: 447c5e414458a29d38e260621e584118e77e02e692e05ffab08107e5ab4f03da vendor/ghostty/src/build/GhosttyZig.zig
-Input-SHA256: f98869ec6c93ba8130aea60c860302377f20dbf530f2d306111aa5d61537d15f vendor/gpui-kit/Cargo.toml
+Input-SHA256: 931d7bde4b1373f7a8f4ec6e2f8d9a9859a36b2c17b2e8b52e42162eb6ba4d1f vendor/gpui-kit/Cargo.toml
 Input-SHA256: d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811 vendor/gpui-kit/LICENSE-APACHE
-Input-SHA256: 3e1539ae3870dd5f792baf21e904b726635c2ecab9ba82195a56187f38e4a36b vendor/gpui-kit/crates/base/Cargo.toml
+Input-SHA256: 2738c5f86caab96d98e5f4ef4104c5f2ad19bf22e0fcf3972368bb30a8e7ddef vendor/gpui-kit/crates/base/Cargo.toml
 Input-SHA256: d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811 vendor/gpui-kit/crates/base/LICENSE-APACHE
 Input-SHA256: 505ef2dd3cdc534e9e4297ff816c925035fdcae6dbd3152bf5a8faa78d14bb42 vendor/gpui-kit/crates/fps/Cargo.toml
 Input-SHA256: 0838f0ded17ca74e141f90bbf19110d7d7d87962ab86dd036285edffc78a7451 vendor/gpui-pre-apple/Cargo.toml
@@ -701,7 +701,7 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.6
+  herdr-app 0.1.7
   russh 0.62.7 — https://github.com/warp-tech/russh
   as-raw-xcb-connection 1.0.1 — https://github.com/psychon/as-raw-xcb-connection
   clang-sys 1.9.1 — https://github.com/KyleMayes/clang-sys
@@ -949,7 +949,7 @@ Apache License 2.0 (Apache-2.0)
   linux-raw-sys 0.12.1 — https://github.com/sunfishcode/linux-raw-sys
   regalloc2 0.11.2 — https://github.com/bytecodealliance/regalloc2
   rustix-linux-procfs 0.1.1 — https://github.com/sunfishcode/rustix-linux-procfs
-  rustix 1.1.4 — https://github.com/bytecodealliance/rustix
+  rustix 1.1.6 — https://github.com/bytecodealliance/rustix
   target-lexicon 0.13.5 — https://github.com/bytecodealliance/target-lexicon
   wasi 0.11.1+wasi-snapshot-preview1 — https://github.com/bytecodealliance/wasi
   wasi 0.14.7+wasi-0.2.4 — https://github.com/bytecodealliance/wasi-rs
@@ -2755,7 +2755,7 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.6
+  herdr-app 0.1.7
 
                                  Apache License
                            Version 2.0, January 2004
@@ -2961,8 +2961,8 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.6
-  herdr-app 0.1.6
+  herdr-app 0.1.7
+  herdr-app 0.1.7
   russh-sftp 3.0.0 — https://github.com/AspectUnk/russh-sftp
   codespan-reporting 0.13.1 — https://github.com/brendanzab/codespan
   crypto-primes 0.7.2 — https://github.com/entropyxyz/crypto-primes
@@ -5071,7 +5071,7 @@ limitations under the License.
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  gpui-pre-reqwest 0.12.15 — https://github.com/seanmonstar/reqwest
+  reqwest 0.12.15 — https://github.com/seanmonstar/reqwest
 
                               Apache License
                         Version 2.0, January 2004
@@ -6316,7 +6316,7 @@ limitations under the License.
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.6
+  herdr-app 0.1.7
   tiberius 0.12.3 — https://github.com/prisma/tiberius
 
                               Apache License
@@ -7778,7 +7778,7 @@ Apache License 2.0 (Apache-2.0)
   arbitrary 1.4.2 — https://github.com/rust-fuzz/arbitrary/
   arrayvec 0.7.8 — https://github.com/bluss/arrayvec
   async-channel 2.5.0 — https://github.com/smol-rs/async-channel
-  async-executor 1.14.0 — https://github.com/smol-rs/async-executor
+  async-executor 1.14.1 — https://github.com/smol-rs/async-executor
   async-fs 2.2.0 — https://github.com/smol-rs/async-fs
   async-io 2.6.0 — https://github.com/smol-rs/async-io
   async-lock 3.4.2 — https://github.com/smol-rs/async-lock
@@ -7829,9 +7829,8 @@ Apache License 2.0 (Apache-2.0)
   fixedbitset 0.5.7 — https://github.com/petgraph/fixedbitset
   flate2 1.1.10 — https://github.com/rust-lang/flate2-rs
   fnv 1.0.7 — https://github.com/servo/rust-fnv
-  form_urlencoded 1.2.2 — https://github.com/servo/rust-url
+  form_urlencoded 1.2.3 — https://github.com/servo/rust-url
   fs-set-times 0.20.3 — https://github.com/bytecodealliance/fs-set-times
-  fs2 0.4.3 — https://github.com/danburkert/fs2-rs
   futf 0.1.5 — https://github.com/servo/futf
   futures-lite 2.6.1 — https://github.com/smol-rs/futures-lite
   gethostname 1.1.0 — https://codeberg.org/swsnr/gethostname.rs.git
@@ -7845,7 +7844,7 @@ Apache License 2.0 (Apache-2.0)
   hashbrown 0.16.1 — https://github.com/rust-lang/hashbrown
   hashbrown 0.17.1 — https://github.com/rust-lang/hashbrown
   hdrhistogram 7.6.0 — https://github.com/HdrHistogram/HdrHistogram_rust.git
-  heapless 0.9.3 — https://github.com/rust-embedded/heapless
+  heapless 0.9.4 — https://github.com/rust-embedded/heapless
   heck 0.4.1 — https://github.com/withoutboats/heck
   heck 0.5.0 — https://github.com/withoutboats/heck
   hermit-abi 0.5.3 — https://github.com/hermit-os/hermit-rs
@@ -7915,7 +7914,7 @@ Apache License 2.0 (Apache-2.0)
   rustc-hash 1.1.0 — https://github.com/rust-lang-nursery/rustc-hash
   rustc_version 0.4.1 — https://github.com/djc/rustc-version-rs
   rustix-linux-procfs 0.1.1 — https://github.com/sunfishcode/rustix-linux-procfs
-  rustix 1.1.4 — https://github.com/bytecodealliance/rustix
+  rustix 1.1.6 — https://github.com/bytecodealliance/rustix
   rustls-native-certs 0.8.4 — https://github.com/rustls/rustls-native-certs
   rustls-pemfile 2.2.0 — https://github.com/rustls/pemfile
   rustls 0.23.46 — https://github.com/rustls/rustls
@@ -7944,6 +7943,7 @@ Apache License 2.0 (Apache-2.0)
   tokio-postgres 0.7.18 — https://github.com/rust-postgres/rust-postgres
   ttf-parser 0.25.1 — https://github.com/harfbuzz/ttf-parser
   tungstenite 0.29.0 — https://github.com/snapview/tungstenite-rs
+  ucd-trie 0.1.8 — https://github.com/BurntSushi/ucd-generate
   unicase 2.9.0 — https://github.com/seanmonstar/unicase
   unicode-bidi-mirroring 0.4.0 — https://github.com/RazrFalcon/unicode-bidi-mirroring
   unicode-bidi 0.3.18 — https://github.com/servo/unicode-bidi
@@ -7954,7 +7954,7 @@ Apache License 2.0 (Apache-2.0)
   unicode-segmentation 1.13.3 — https://github.com/unicode-rs/unicode-segmentation
   unicode-vo 0.1.0 — https://github.com/RazrFalcon/unicode-vo
   unicode-width 0.2.2 — https://github.com/unicode-rs/unicode-width
-  url 2.5.8 — https://github.com/servo/rust-url
+  url 2.5.9 — https://github.com/servo/rust-url
   uuid 1.26.0 — https://github.com/uuid-rs/uuid
   version_check 0.9.5 — https://github.com/SergioBenitez/version_check
   wait-timeout 0.2.1 — https://github.com/alexcrichton/wait-timeout
@@ -9039,7 +9039,7 @@ Apache License 2.0 (Apache-2.0)
   cpubits 0.1.1 — https://github.com/RustCrypto/utils
   cpufeatures 0.2.17 — https://github.com/RustCrypto/utils
   cpufeatures 0.3.1 — https://github.com/RustCrypto/utils
-  crypto-bigint 0.7.5 — https://github.com/RustCrypto/crypto-bigint
+  crypto-bigint 0.7.11 — https://github.com/RustCrypto/crypto-bigint
   crypto-common 0.1.7 — https://github.com/RustCrypto/traits
   crypto-common 0.2.2 — https://github.com/RustCrypto/traits
   ctr 0.10.1 — https://github.com/RustCrypto/block-modes
@@ -9092,7 +9092,7 @@ Apache License 2.0 (Apache-2.0)
   ssh-encoding 0.3.0 — https://github.com/RustCrypto/SSH
   ssh-key 0.7.0-rc.11 — https://github.com/RustCrypto/SSH
   universal-hash 0.6.1 — https://github.com/RustCrypto/traits
-  wnaf 0.14.0 — https://github.com/RustCrypto/elliptic-curves
+  wnaf 0.14.1 — https://github.com/RustCrypto/elliptic-curves
   x509-cert 0.2.5 — https://github.com/RustCrypto/formats/tree/master/x509-cert
 
                               Apache License
@@ -12860,14 +12860,15 @@ Apache License 2.0 (Apache-2.0)
   llrt_utils 0.9.0-beta — https://github.com/awslabs/llrt
   llrt_zlib 0.9.0-beta — https://github.com/awslabs/llrt
   ghostty-sys 0.0.0
-  yuzora-core 0.1.6
-  yuzora-db 0.1.6
-  yuzora-files 0.1.6
-  yuzora-git 0.1.6
-  yuzora-perf 0.1.6
-  yuzora-settings 0.1.6
-  yuzora-shell 0.1.6
-  yuzora-ssh 0.1.6
+  yuzora-chat 0.1.7
+  yuzora-core 0.1.7
+  yuzora-db 0.1.7
+  yuzora-files 0.1.7
+  yuzora-git 0.1.7
+  yuzora-perf 0.1.7
+  yuzora-settings 0.1.7
+  yuzora-shell 0.1.7
+  yuzora-ssh 0.1.7
   gpui-fps 0.11.0 — https://github.com/longbridge/gpui-kit/tree/main/crates/fps
   accesskit 0.24.1 — https://github.com/AccessKit/accesskit
   accesskit_atspi_common 0.19.1 — https://github.com/AccessKit/accesskit
@@ -12941,7 +12942,7 @@ Apache License 2.0 (Apache-2.0)
   pathfinder_geometry 0.5.1 — https://github.com/servo/pathfinder
   pathfinder_simd 0.5.6 — https://github.com/servo/pathfinder
   pin-project-internal 1.1.13 — https://github.com/taiki-e/pin-project
-  pin-project-lite 0.2.17 — https://github.com/taiki-e/pin-project-lite
+  pin-project-lite 0.2.19 — https://github.com/taiki-e/pin-project-lite
   pin-project 1.1.13 — https://github.com/taiki-e/pin-project
   portable-atomic-util 0.2.7 — https://github.com/taiki-e/portable-atomic-util
   portable-atomic 1.15.0 — https://github.com/taiki-e/portable-atomic
@@ -12962,6 +12963,7 @@ Apache License 2.0 (Apache-2.0)
   ref-cast-impl 1.0.27 — https://github.com/dtolnay/ref-cast
   ref-cast 1.0.27 — https://github.com/dtolnay/ref-cast
   resvg 0.46.0 — https://github.com/linebender/resvg
+  resvg 0.47.0 — https://github.com/linebender/resvg
   russh-cryptovec 0.62.0 — https://github.com/warp-tech/russh
   russh-util 0.52.0 — https://github.com/warp-tech/russh
   rustc-hash 2.1.3 — https://github.com/rust-lang/rustc-hash
@@ -12973,7 +12975,7 @@ Apache License 2.0 (Apache-2.0)
   serde_core 1.0.229 — https://github.com/serde-rs/serde
   serde_derive 1.0.229 — https://github.com/serde-rs/serde
   serde_derive_internals 0.30.0 — https://github.com/serde-rs/serde
-  serde_json 1.0.151 — https://github.com/serde-rs/json
+  serde_json 1.0.157 — https://github.com/serde-rs/json
   serde_repr 0.1.21 — https://github.com/dtolnay/serde-repr
   serde_urlencoded 0.7.1 — https://github.com/nox/serde_urlencoded
   serde_yaml 0.9.34+deprecated — https://github.com/dtolnay/serde-yaml
@@ -12996,6 +12998,7 @@ Apache License 2.0 (Apache-2.0)
   tree-sitter-elixir 0.3.5 — https://github.com/elixir-lang/tree-sitter-elixir
   unicode-ident 1.0.24 — https://github.com/dtolnay/unicode-ident
   usvg 0.46.0 — https://github.com/linebender/resvg
+  usvg 0.47.0 — https://github.com/linebender/resvg
   utf-8 0.7.6 — https://github.com/SimonSapin/rust-utf8
   wasite 1.0.2 — https://github.com/ardaku/wasite
   wasm-streams 0.4.2 — https://github.com/MattiasBuelens/wasm-streams/
@@ -13090,12 +13093,12 @@ limitations under the License.
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.6
-  herdr-app 0.1.6
-  herdr-app 0.1.6
-  herdr-app 0.1.6
-  herdr-app 0.1.6
-  herdr-app 0.1.6
+  herdr-app 0.1.7
+  herdr-app 0.1.7
+  herdr-app 0.1.7
+  herdr-app 0.1.7
+  herdr-app 0.1.7
+  herdr-app 0.1.7
   gpui-pre 0.3.14 — https://github.com/zed-industries/zed
   gpui-pre-apple 0.3.14 — https://github.com/zed-industries/zed
   gpui-pre-linux 0.3.14 — https://github.com/zed-industries/zed
@@ -13343,9 +13346,9 @@ Apache License
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.6
-  herdr-app 0.1.6
-  herdr-app 0.1.6
+  herdr-app 0.1.7
+  herdr-app 0.1.7
+  herdr-app 0.1.7
   herdr-shell 0.7.1
   gpui-base 0.11.0 — https://github.com/longbridge/gpui-kit
 
@@ -13990,7 +13993,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ----------------------------------------------------------------------
 BSD 3-Clause &quot;New&quot; or &quot;Revised&quot; License (BSD-3-Clause)
   tiny-skia-path 0.11.4 — https://github.com/RazrFalcon/tiny-skia/tree/master/path
+  tiny-skia-path 0.12.0 — https://github.com/linebender/tiny-skia/tree/master/path
   tiny-skia 0.11.4 — https://github.com/RazrFalcon/tiny-skia
+  tiny-skia 0.12.0 — https://github.com/linebender/tiny-skia
 
 Copyright (c) 2011 Google Inc. All rights reserved.
 Copyright (c) 2020 Yevhenii Reizner All rights reserved.
@@ -14080,10 +14085,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------
 BSD 3-Clause &quot;New&quot; or &quot;Revised&quot; License (BSD-3-Clause)
-  curve25519-dalek 5.0.0 — https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
+  curve25519-dalek 5.1.0 — https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
 
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -17903,6 +17909,33 @@ SOFTWARE.
 
 ----------------------------------------------------------------------
 MIT License (MIT)
+  json5 1.3.8 — https://github.com/callum-oakley/json5-rs
+
+MIT License
+
+Copyright (c) 2025 Callum Oakley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----------------------------------------------------------------------
+MIT License (MIT)
   convert_case 0.10.0 — https://github.com/rutrum/convert-case
   convert_case 0.11.0 — https://github.com/rutrum/convert-case
 
@@ -17951,6 +17984,33 @@ MIT License (MIT)
 MIT License
 
 Copyright (c) 2026 WharfLab
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----------------------------------------------------------------------
+MIT License (MIT)
+  mermaid-rs-renderer 0.3.1 — https://github.com/1jehuang/mermaid-rs-renderer
+
+MIT License
+
+Copyright (c) 2026 mermaid-rs-renderer contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

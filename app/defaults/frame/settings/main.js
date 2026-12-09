@@ -448,8 +448,7 @@ export default class Settings extends View {
       );
   }
 
-  appearancePicker(t, cx) {
-    const now = this.person.appearance ?? null;
+  segmented(t, id, options, current, select) {
     return h_flex()
       .p(2)
       .gap(2)
@@ -458,25 +457,29 @@ export default class Settings extends View {
       .border_color(t.border)
       .bg(t.background)
       .children(
-        APPEARANCES.map(([value, label]) =>
+        options.map(([value, label]) =>
           div()
-            .id(`st-ap-${label}`)
+            .id(`${id}-${label}`)
             .px(12)
             .py(4)
             .rounded(6)
             .text_size(13)
             .cursor_pointer()
-            .when(now === value, (el) => el.bg(t.raised).text_color(t.foreground).border_1().border_color(t.border))
-            .when(now !== value, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
-            .on_click((_e, cx) =>
-              this.change((p) => {
-                if (value === null) delete p.appearance;
-                else p.appearance = value;
-              }, cx),
-            )
+            .when(current === value, (el) => el.bg(t.raised).text_color(t.foreground).border_1().border_color(t.border))
+            .when(current !== value, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
+            .on_click((_e, cx) => select(value, cx))
             .child(label),
         ),
       );
+  }
+
+  appearancePicker(t) {
+    return this.segmented(t, "st-ap", APPEARANCES, this.person.appearance ?? null, (value, cx) =>
+      this.change((p) => {
+        if (value === null) delete p.appearance;
+        else p.appearance = value;
+      }, cx),
+    );
   }
 
   themePicker(t, light) {
@@ -669,7 +672,7 @@ export default class Settings extends View {
       .gap(26)
       .child(this.layoutPicker(t, cx))
       .child(this.group(t, "Theme", [
-        this.row(t, "Appearance", "Light or dark, or as your system is now.", this.appearancePicker(t, cx)),
+        this.row(t, "Appearance", "Light or dark, or as your system is now.", this.appearancePicker(t)),
         this.row(t, "Dark", null, this.themePicker(t, false)),
         this.row(t, "Light", null, this.themePicker(t, true)),
       ], "For the layout you're in: each layout keeps its own light and dark theme."))
@@ -988,54 +991,84 @@ export default class Settings extends View {
 
   updates(t) {
     const u = updates();
+    const a = u.app;
+    const c = u.core;
+    const checks = !u.off_because && u.checks !== false;
     const at = (secs) => {
       const d = new Date(secs * 1000);
       return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     };
-    const checked = u.checked ? ` Checked at ${at(u.checked)}.` : "";
-    const result = u.checking ? "Checking\u2026" : u.checked
-      ? `Up to date.${checked}`
-      : "No successful check. Check your connection and try again.";
-    // Pressed: "Checking\u2026" while it looks, then "Up to date" for a moment
-    // (a find changes the row instead). One per row: an element shows once.
     const asked = this.asked && Date.now() - this.asked < 3000;
-    const check = (id) =>
-      !u.checks
-        ? null
-        : u.checking && this.asked
-          ? div().px(12).py(5).text_size(13).text_color(t.dim).child("Checking\u2026")
-          : asked && u.checked && !u.checking
-            ? div().px(12).py(5).text_size(13).text_color(t.ansi2).child("\u2713 Up to date")
-            : this.button(t, id, "Check now", (_e, cx) => {
-                this.asked = Date.now();
-                run("app.check_updates");
-                cx.notify();
-              });
+    const current = !a.ready && !a.available && !c.ready;
+    const result = u.checking ? null : u.checked
+      ? `${current ? `${asked ? "✓ " : ""}Up to date. ` : ""}Checked at ${at(u.checked)}.`
+      : u.check_failed
+        ? "No successful check. Check your connection and try again."
+        : u.mode === "off" ? "Automatic checks are off." : "Checks for updates every hour.";
+    const check = u.checking
+      ? div().px(12).py(5).text_size(13).text_color(t.dim).child("Checking…")
+      : this.button(t, "st-check-updates", "Check now", (_e, cx) => {
+          this.asked = Date.now();
+          run("app.check_updates");
+          cx.notify();
+        });
     const primary = (id, label, f) =>
       div().id(id).px(12).py(5).rounded(7).cursor_pointer().bg(t.accent).text_color(t.accent_foreground).text_size(13).font_semibold().hover((s) => s.opacity(0.9)).on_click(f).child(label);
-    const app = !u.app.updates
-      ? [yz.appUpdates(u.app.version).about, null] // yuzora(L6): this build doesn't update itself
-      : u.app.ready
-        ? [`${u.app.ready} is ready. Restart to switch now; it also switches when you quit.`, primary("st-app-update", "Restart to update", () => run("app.update"))]
-        : [result, check("st-check-app")];
-    const c = u.core;
-    const core = c.managed
-      ? [`Managed by ${c.managed}: update it there.${c.ready ? ` ${c.ready} is available.` : ""}`, u.checks ? check("st-check-core") : null]
-      : c.updating
-        ? ["Updating\u2026 your terminals keep running.", null]
-        : c.error
-          ? [`The update failed: ${c.error}`, primary("st-core-retry", "Try again", () => run("app.update_core"))]
-          : c.ready
-            ? [`${c.ready} is ready. Your terminals keep running through it.`, primary("st-core-update", "Update herdr-core", () => run("app.update_core"))]
-            : u.checks
-              ? [result, check("st-check-core")]
-              : ["Not checked: a build from source looks for no updates.", null];
+    const disabled = "Updates are turned off by HERDR_APP_NO_UPDATE.";
+    const ready = !u.off_because && a.updates && a.ready;
+    const staged = !ready ? null : u.mode === "auto"
+      ? `${ready} is ready. It installs when you quit or restart.`
+      : `${ready} is ready. Restart to install it.`;
+    let app;
+    if (u.off_because) {
+      app = [disabled, null];
+    } else if (!a.updates) {
+      app = [yz.appUpdates(a.version).about, null]; // yuzora(L6): this build doesn't update itself
+    } else if (a.downloading) {
+      app = [a.available ? `Downloading ${a.available}…` : "Downloading…", null];
+    } else if (a.available || a.error) {
+      app = [
+        a.error ? `Download failed. ${a.error}` : `${a.available} is available.`,
+        a.available ? primary("st-app-download", a.error ? "Try again" : "Download", () => run("app.download_update")) : null,
+      ];
+    } else {
+      app = [null, null];
+    }
+    const core = u.off_because
+      ? ["In-app core updates are off.", null]
+      : c.managed
+        ? [`Managed by ${c.managed}.${c.ready ? ` ${c.ready} is available.` : ""}`, null]
+        : c.updating
+          ? ["Updating… your terminals keep running.", null]
+          : c.error
+            ? [`The update failed: ${c.error}`, primary("st-core-retry", "Try again", () => run("app.update_core"))]
+            : c.ready
+              ? [`${c.ready} is available. Your terminals keep running through the update.`, primary("st-core-update", "Update herdr-core", () => run("app.update_core"))]
+              : checks
+                ? [null, null]
+                : ["This build does not check for new core releases.", null];
+
+    const descriptions = {
+      auto: "Checks hourly and installs downloaded updates when you quit or restart.",
+      notify: "Checks hourly. You choose when to download and restart.",
+      off: "Checks only when you choose Check now.",
+    };
     return v_flex().w_full().gap(26)
+      .when(checks, (el) => el.child(this.group(t, "Update mode", [
+        this.row(t, "App updates", descriptions[u.mode], this.segmented(t, "st-updates", [
+          ["auto", "Automatic"], ["notify", "Notify only"], ["off", "Off"],
+        ], u.mode, (value, cx) => this.change((p) => {
+          if (value === "auto") delete p.updates;
+          else p.updates = value;
+        }, cx))),
+        this.row(t, "Check for updates", result, check),
+      ])))
       .child(this.group(t, yz.APP, [ // yuzora(L6)
-        this.row(t, yz.appUpdates(u.app.version).title, app[0], h_flex().max_w_full().flex_wrap().gap(8) // yuzora(L6)
+        this.row(t, yz.appUpdates(a.version).title, [app[0], staged].filter(Boolean).join(" "), h_flex().max_w_full().flex_wrap().gap(8) // yuzora(L6)
           .child(this.button(t, "st-whats-new", "What's new", () => { closeOverlay(props()?.overlay); run("app.whats_new"); }))
-          .when(Boolean(app[1]), (el) => el.child(app[1]))),
-        ...(u.app.failure ? [yz.updateFailure(t, u.app.failure)] : []), // yuzora(win-update): why Restart did not switch, in full (a toast holds a line)
+          .when(Boolean(app[1]), (el) => el.child(app[1]))
+          .when(Boolean(ready), (el) => el.child(primary("st-app-update", "Restart to update", () => run("app.update"))))),
+        ...(a.failure ? [yz.updateFailure(t, a.failure)] : []), // yuzora(win-update): why Restart did not switch, in full (a toast holds a line)
       ]))
       .child(this.group(t, "herdr-core", [
         this.row(t, `herdr-core ${c.version ?? ""}`, core[0], core[1] ?? div()),
@@ -1111,7 +1144,7 @@ export default class Settings extends View {
   render(cx) {
     const t = theme();
     const u = updates();
-    const waiting = Boolean(u.app.ready || (u.core.ready && !u.core.managed));
+    const waiting = Boolean(u.app.ready || (u.app.available && !(u.mode === "auto" && u.app.downloading)) || (u.core.ready && !u.core.managed));
     if (this.leaving) return div().id("settings").w_full().h(620).min_h(0).bg(t.popover).on_size_change((size) => yz.leave(this, size.height)); // yuzora(L6): becoming a Yuzora page, at this size
     const viewport = globalThis.window.viewport_size();
     const zoom = settings().zoom;

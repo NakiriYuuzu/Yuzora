@@ -23,6 +23,8 @@ export interface ExecResult { code: number; stdout: string; stderr: string }
 export function version(): string;
 /** Yuzora's app home: ~/.config/yuzora, or $YUZORA_APP_HOME. */
 export function appHome(): string;
+/** The Yuzora executable that is running and the herdr-core it uses: what a mod needs to start a child of Yuzora under herdr-core (the chat layout starts its sidecar so). */
+export function programs(): { app: string; hc: string };
 /** One value for this run of the app, the same in every mod and different on the next run: tells a value kept in shared state (which survives a restart) from one this run wrote. */
 export function session(): string;
 /** The language shown: always "en". */
@@ -113,6 +115,11 @@ pub fn module(mod_name: &str) -> HostModule {
         .declarations(DECLARATIONS)
         .function("version", |_| Ok(crate::VERSION.into()))
         .function("appHome", |_| Ok(crate::paths::app_home().to_string_lossy().into_owned().into()))
+        .function("programs", |_| {
+            let app = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let hc = crate::remote::hc_program().to_string_lossy().into_owned();
+            Ok(to_host(&serde_json::json!({ "app": app, "hc": hc })))
+        })
         .function("session", |_| Ok(session().into()))
         .function("locale", |_| Ok(crate::i18n::current().into()))
         // English only: older mods may still call this, and it must not fail.

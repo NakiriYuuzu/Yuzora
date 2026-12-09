@@ -337,6 +337,8 @@ const UNSUPPORTED_REVIEWED: Record<string, string> = {
   "frame/settings/settings/main.js#Settings.loadPreviews:a conditional await": "the loop awaits for each name, and loadPreviews is only asked for at least one: an empty list joins to the '' that previewsOf starts as, so nothing is asked (main.js:263)",
   "frame/welcome/welcome/main.js#Welcome.render:.call()": "the page is one of four methods read by index; the next test follows all four",
   "frame/welcome/welcome/main.js#Welcome.render:this as a value": "the same expression: this is the receiver of the .call()",
+  "yuzora-chat/Chat.diagram:.call()": "Chatd.call, a request to the chat's sidecar (chatd.js), not Function.prototype.call: asked once per diagram and colors (kept in this.mmd), and the reply notifies after its await",
+  "yuzora-chat/Chat.poke:a call through a variable: w": "the resolver of the promise Chat.run awaits (this.wake): its loop goes on in a later task, after the frame",
 };
 
 test("a call the scanner cannot follow, found in a Yuzora render, has been read by hand", () => {

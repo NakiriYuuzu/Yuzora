@@ -334,6 +334,7 @@ mod tests {
     const TERMINALS: &str = include_str!("../../defaults/layouts/terminals.json");
     const WIN98: &str = include_str!("../../defaults/layouts/win98.json");
     const YUZORA: &str = include_str!("../../defaults/layouts/yuzora.json");
+    const YUZORA_CHAT: &str = include_str!("../../defaults/layouts/yuzora-chat.json");
     /// `yuzora.json` as beta.3 shipped it: the modes in its own side bar.
     const YUZORA_BETA3: &str = include_str!("dock_fixtures/yuzora-beta3.json");
 
@@ -382,7 +383,7 @@ mod tests {
         // A shipped layout without a line here fails: say where its dock goes.
         let mut names: Vec<&str> = crate::window::shipped_layouts();
         names.sort();
-        assert_eq!(names, ["main", "terminals", "win98", "yuzora"]);
+        assert_eq!(names, ["main", "terminals", "win98", "yuzora", "yuzora-chat"]);
 
         let (_, main, placed) = injected(MAIN);
         assert_eq!(placed, Placed::Panel);
@@ -418,6 +419,10 @@ mod tests {
         assert!(yuzora.find("yuzora-dock-bar").is_some() && yuzora.find("yuzora-dock-git").is_some());
         // The beta.3 file places the modes itself: left alone.
         assert_eq!(injected(YUZORA_BETA3).2, Placed::Own);
+        // yuzora-chat.json is main's with the chat in a stack beside the tabs: a Panel, like main.
+        let (_, chat, placed) = injected(YUZORA_CHAT);
+        assert_eq!(placed, Placed::Panel);
+        assert!(chat.find("yuzora-dock-bar").is_some() && chat.find("yuzora-dock-git").is_some());
     }
 
     #[test]
@@ -438,7 +443,7 @@ mod tests {
 
     #[test]
     fn strip_undoes_inject_and_inject_is_idempotent() {
-        for text in [MAIN, TERMINALS, WIN98, YUZORA] {
+        for text in [MAIN, TERMINALS, WIN98, YUZORA, YUZORA_CHAT] {
             let (file, n, placed) = injected(text);
             assert_eq!(strip(&n, None), file);
             let mut again = n.clone();
@@ -449,7 +454,7 @@ mod tests {
 
     #[test]
     fn off_changes_nothing() {
-        for text in [MAIN, TERMINALS, WIN98, YUZORA, YUZORA_BETA3] {
+        for text in [MAIN, TERMINALS, WIN98, YUZORA, YUZORA_CHAT, YUZORA_BETA3] {
             let file = parse(text);
             let mut n = file.clone();
             assert_eq!(inject_with(&mut n, false, None), Placed::Off);
@@ -466,7 +471,7 @@ mod tests {
     #[test]
     fn the_switch_the_app_runs_with_is_on() {
         // main and a layout with no panel get the dock with the switch the hooks run under (no personal choice: tests never read the real settings); yuzora (the new one) is a Panel and a beta.3 clone keeps its own modes.
-        for (text, want) in [(MAIN, Placed::Panel), (TERMINALS, Placed::Drawer), (WIN98, Placed::Drawer), (YUZORA, Placed::Panel), (YUZORA_BETA3, Placed::Own)] {
+        for (text, want) in [(MAIN, Placed::Panel), (TERMINALS, Placed::Drawer), (WIN98, Placed::Drawer), (YUZORA, Placed::Panel), (YUZORA_CHAT, Placed::Panel), (YUZORA_BETA3, Placed::Own)] {
             let mut n = parse(text);
             assert_eq!(inject_with(&mut n, enabled(), None), want);
             let mut shown = n.clone();

@@ -1,0 +1,139 @@
+// The connection to yuzora-chatd. Starts it under herdr-core when it isn't running (a child
+// of this Yuzora executable, crates/yuzora-chat), then keeps one socket: requests answer by
+// id, everything else is an event.
+import net from "net";
+import * as fs from "fs/promises";
+import { Buffer } from "buffer";
+import { appHome, hc, window } from "herdr";
+import { programs, version } from "yuzora:core";
+
+const PROTOCOL = "yzc/1";
+
+export const sleep = (cx, ms) => new Promise((resolve) => cx.timer.after(ms, () => resolve()));
+
+export function hash(s) {
+  let h = 5381;
+  for (const c of s) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
+  return h;
+}
+
+// The pieces of one line, as one array.
+function join(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+export class Chatd {
+  constructor() {
+    this.sock = null;
+    this.buf = new Uint8Array(0);
+    this.held = [];
+    this.next = 0;
+    this.waiting = new Map();
+    this.alive = false;
+  }
+
+  dir() { return appHome() + "/yuzora-chat"; }
+
+  async info() {
+    try { return JSON.parse(await fs.readFile(this.dir() + "/chatd.json", "utf8")); } catch { return null; }
+  }
+
+  // The next line the sidecar sent, as JSON; null when it closed. buf is what is left of
+  // the last read; a line longer than a read waits in held, and is joined once it ends,
+  // so each byte is copied and searched once however long the line.
+  async line() {
+    for (;;) {
+      const nl = this.buf.indexOf(10);
+      if (nl >= 0) {
+        let bytes = this.buf.subarray(0, nl);
+        if (this.held.length) {
+          bytes = join([...this.held, bytes]);
+          this.held = [];
+        }
+        this.buf = this.buf.subarray(nl + 1);
+        const text = Buffer.from(bytes).toString("utf8");
+        try { return JSON.parse(text); } catch { continue; }
+      }
+      if (this.buf.length) this.held.push(this.buf);
+      const chunk = await this.sock.read(1 << 16);
+      if (!chunk) return null;
+      this.buf = chunk;
+    }
+  }
+
+  async connect(info) {
+    const sock = await net.connect("127.0.0.1", info.port);
+    this.sock = sock;
+    this.buf = new Uint8Array(0);
+    this.held = [];
+    await sock.write(JSON.stringify({ hello: PROTOCOL, token: info.token }) + "\n");
+    const hello = await this.line();
+    if (!hello || hello.hello !== PROTOCOL) { sock.close(); this.sock = null; throw new Error("the chat service refused the connection"); }
+  }
+
+  async start() {
+    // On Windows herdr-core and the agents run in WSL, out of a Windows program's reach.
+    if (window()?.platform === "windows") throw new Error("The chat isn't available on Windows yet.");
+    const { app, hc: core } = programs();
+    if (!app) throw new Error("couldn't find the Yuzora executable");
+    // One sidecar per app home: Herdr and Yuzora on the same core each start their own.
+    const name = "yuzora-chatd-" + hash(appHome()).toString(16);
+    await hc(["kill", name]).catch(() => {});
+    await hc(["rm", name]).catch(() => {});
+    const r = await hc(["run", "--bg", "--json", "--no-parent", "--name", name, "--label", "app=yuzora-chat",
+      "--cwd", appHome(), "--", app, "--yuzora-chatd", "--hc", core, "--state", this.dir(), "--idle-exit", "600"]);
+    if (r.code !== 0) throw new Error("couldn't start yuzora-chatd: " + (r.stderr || r.stdout).trim());
+  }
+
+  // Connects, starting the sidecar if needed; then reads until it closes, handing events to onEvent.
+  async open(cx, onEvent, onClose) {
+    let info = await this.info();
+    let ok = false;
+    // One from another version of Yuzora (before an update) is replaced.
+    if (info && info.version === version()) { try { await this.connect(info); ok = true; } catch {} }
+    if (!ok) {
+      const before = info?.pid;
+      await this.start();
+      for (let i = 0; i < 50 && !ok; i++) {
+        await sleep(cx, 100);
+        info = await this.info();
+        if (!info || info.pid === before) continue;
+        try { await this.connect(info); ok = true; } catch {}
+      }
+      if (!ok) throw new Error("yuzora-chatd didn't answer");
+    }
+    this.alive = true;
+    cx.spawn(async () => {
+      for (;;) {
+        const msg = await this.line().catch(() => null);
+        if (!msg) break;
+        const w = msg.id != null ? this.waiting.get(msg.id) : null;
+        if (w) { this.waiting.delete(msg.id); w(msg); } else onEvent(msg);
+      }
+      this.alive = false;
+      try { this.sock?.close(); } catch {}
+      this.sock = null;
+      for (const w of this.waiting.values()) w({ error: "the chat service closed" });
+      this.waiting.clear();
+      onClose();
+    });
+  }
+
+  call(op, params = {}) {
+    if (!this.alive) return Promise.resolve({ error: "not connected" });
+    const id = ++this.next;
+    return new Promise((resolve) => {
+      this.waiting.set(id, resolve);
+      this.sock.write(JSON.stringify({ id, op, ...params }) + "\n").catch(() => {
+        this.waiting.delete(id);
+        resolve({ error: "the chat service closed" });
+      });
+    });
+  }
+}
