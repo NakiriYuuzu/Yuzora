@@ -194,7 +194,7 @@ fn marked(l: &str) -> Option<(usize, &str)> {
     Some((l.chars().count() - text.chars().count(), text))
 }
 
-fn strip_number(s: &str) -> &str {
+pub(crate) fn strip_number(s: &str) -> &str {
     let t = s.trim_start();
     let digits = t.chars().take_while(char::is_ascii_digit).count();
     if digits > 0 {
@@ -264,20 +264,6 @@ pub fn prompt(screen: &str) -> Value {
     }
     let question: Vec<&str> = lines[top..first].iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
     json!({"q": question.join("\n"), "options": options, "sel": sel})
-}
-
-#[cfg(kani)]
-mod proofs {
-    /// Cutting a choice's number off a line cuts between characters.
-    #[kani::proof]
-    #[kani::unwind(8)]
-    fn strip_number_cuts_between_characters() {
-        let b: [u8; 6] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= b.len());
-        let Ok(s) = std::str::from_utf8(&b[..len]) else { return };
-        assert!(s.ends_with(super::strip_number(s)));
-    }
 }
 
 #[cfg(test)]

@@ -21,10 +21,12 @@ mod hub;
 mod mermaid;
 mod pi;
 mod screen;
+mod token;
 
 use agent::Agent;
 use chat::Log;
 use hub::{Client, Hub};
+use token::same;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -264,25 +266,6 @@ fn read_line(r: &mut BufReader<TcpStream>) -> Result<Option<String>, String> {
     }
     buf.pop();
     String::from_utf8(buf).map(Some).map_err(|_| "not utf-8".into())
-}
-
-/// Constant-time comparison for the token.
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-#[cfg(kani)]
-mod proofs {
-    /// same is equality, for every pair of tokens up to 8 bytes.
-    #[kani::proof]
-    #[kani::unwind(10)]
-    fn same_is_equality() {
-        let (a, b): ([u8; 8], [u8; 8]) = (kani::any(), kani::any());
-        let (la, lb): (usize, usize) = (kani::any(), kani::any());
-        kani::assume(la <= 8 && lb <= 8);
-        let (Ok(a), Ok(b)) = (std::str::from_utf8(&a[..la]), std::str::from_utf8(&b[..lb])) else { return };
-        assert_eq!(super::same(a, b), a == b);
-    }
 }
 
 fn random_hex(n: usize) -> String {

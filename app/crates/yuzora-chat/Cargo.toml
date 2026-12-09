@@ -19,7 +19,3 @@ resvg = { version = "0.47.0", default-features = false, features = ["text", "sys
 
 [dev-dependencies]
 proptest = "1"
-
-# The #[kani::proof]s in src/ run with `cargo kani -p yuzora-chat`.
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
