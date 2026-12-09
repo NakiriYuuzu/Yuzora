@@ -281,6 +281,24 @@ L9 另開同步 PR（`beta2/l9-upstream-sync`，**必須 merge commit 合併**�
 - **品牌**：上游新加、畫面看得到的 Herdr 字樣都改了（What's New 標題、setup 與重連的訊息、重新啟動失敗）。沒改的：指令清單裡 `app.restart` 的說明、WSL 存檔衝突的訊息（和 Yuzora 一直沒改的 `mod_files.rs` 同一句）、`defaults/AGENTS.md` 的 layout 說明。
 - **沒有跟進的上游改動**（要不要做另案決定）：`ci.yml` 在 Linux 多跑 `herdr-shell` 的測試與 `scripts/test-base`（vendored gpui-base），`app-ci.yml` 沒有跟；`yuzora` layout 沒有上游 `main` 的新外觀與 Look 裡的 layout 選項（Pane gaps、Sidebar button、Space marks、Helpers 只對 `main` 有效）。
 
+### C1g. 同步到 v0.1.21（2026-12-09）
+
+上游從 `4db83ff8`（v0.1.20）同步到 v0.1.21（`4e6c8b3b`，15 個 commit；squash `a5f56385`，#317）。用 `app/scripts/yuzora/sync-pull v0.1.21` 做。core 需求不變（0.1.11，generation 1），ghostty pin 不變，預設鍵沒變。
+
+- **更新流程換成上游的狀態機**（`src/update.rs` 的 `Updater`）：Automatic、Notify only、Off 三種模式（`settings.json` 的 `"updates"`）、獨立的下載步驟（`app.download_update`）、`HERDR_APP_NO_UPDATE`。Yuzora 的接點跟著搬：
+  - 找新版：`latest_app` 在收到的 release 伺服器是 app 自己的（`releases == releases()`）時改問 `yuzora::release::update::latest()`（GitHub Releases 的簽章 manifest）。測試傳進來的本機伺服器照走上游的路，上游的 `failed_check_…` 與 Linux 的 `off_and_notify_…` 測試才測得到上游的程式。
+  - 說明：manifest 的英文說明在 `latest()` 裡就存起來；`stage_release` 對 app 自己的伺服器不向 herdr.dev 要 `changelog.md`（Yuzora 的版號會撞到 Herdr 的條目）。
+  - 舊的 `stage` 拆分與 `pub(crate) staged_version` 拿掉（`sync-check` 的 RETIRED 列了兩個 marker）：上游的下載步驟做的就是這件事。`staged_version` 裡不在頻道上的 stage 照舊丟掉，但不再去改 `READY`（已不存在），呼叫的人會把回傳的 None 寫進 `state.ready`。
+  - swap 失敗的說明：`apply_ready` 握著 updater 的鎖，改用 `note_swap_failure_of(state.ready.clone(), e)`；`status()` 在放開鎖之後才補 `app["failure"]`。`swap_failure()` 會再拿一次鎖，在鎖裡呼叫會卡死。
+  - 右下角的提示：上游多了「有新版可下載」的狀態，文字用 Yuzora 的名字。
+- **`frame/settings/main.js`**：Updates 頁採用上游的 Update mode 群組與下載按鈕，App 群組仍是 Yuzora 的標題、不自我更新時的說明、更新失敗那一列與頁尾。頁尾改寫成不提「重新啟動時套用」，因為要看模式。
+- **`update_notes.rs`**：`cache`、`fetch_media` 多了上游的 `manual` 參數；Yuzora 的說明解析與「不從 media.herdr.dev 下載媒體」保留。
+- **`render_tests.rs`**：updates 的假資料同時有上游的新欄位與 Yuzora 的 `stuck`。
+- **上游的 tab 列**：`sheet-tabs` 放不下時在兩側顯示隱藏的 tab 數量。Herdr 的 `main` 與 `yuzora-chat` layout 有；`yuzora` layout 的 `yuzora-shell-tabs` 沒有跟。
+- **對外端點**：沒有新的 herdr.dev 網址；`sync-check` 列出的新網址都在 THIRD-PARTY-NOTICES（crate 版本更新）。
+- **品牌**：Updates 頁與右下角提示用 Yuzora。沒改的：指令清單裡 `app.check_updates`、`app.download_update` 的說明（和 `app.update`、`app.restart` 一樣維持上游），以及 `HERDR_APP_NO_UPDATE` 這個名字。
+- **沒有跟進的上游改動**：`ci.yml` 新的 cargo-deny job（`deny.toml`）、`release.yml` 的 macOS 憑證簽章（Yuzora 只做 ad-hoc），以及 `install-linux` 的 `--locked`（Yuzora 的 Linux `install` 不建置）。
+
 ### C2. 同步流程與 `app/scripts/yuzora/sync-check`
 
 ```bash

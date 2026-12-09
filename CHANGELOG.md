@@ -4,7 +4,7 @@
 
 ## [0.1.7] - 2026-12-09
 
-Yuzora ships a chat layout. In it, an agent's pane can show the agent's session as a conversation, with a box to write in, and switch back to its terminal from the pane's header.
+Yuzora ships a chat layout. In it, an agent's pane can show the agent's session as a conversation, with a box to write in, and switch back to its terminal from the pane's header. Settings › Updates lets you choose how Yuzora updates, and Yuzora is up to date with Herdr 0.1.21.
 
 > **Before you upgrade.** 0.1.0 to 0.1.6 update to 0.1.7 by themselves on macOS, Linux and Windows. So do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself, and the Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.7. In both cases, download the installer by hand. See the installation notes below.
 
@@ -12,6 +12,10 @@ Yuzora ships a chat layout. In it, an agent's pane can show the agent's session 
 
 - **The chat layout.** Pick `yuzora-chat` in Settings › Mods & Templates › Layouts. It is laid out like Herdr's main layout, and the header of each Antigravity, Claude Code, Codex or pi pane gets a Chat | Terminal switch. The chat reads the agent's own session and shows its replies (with Markdown, code and Mermaid diagrams), its thinking and its tool calls. What you write in its box goes to the agent's terminal, as if you typed it there. Each tab shows the chat of the agent in it. New installs still start with the Yuzora layout.
 - **The chat shows the agent at work.** After you send a message, a line under it says Thinking, or Working while a tool runs, until the reply comes. The thread keeps its place while a long reply comes in, when you switch tabs or between Chat and Terminal, and while the message box grows.
+
+### Changed
+
+- **Up to date with Herdr 0.1.21.** Choose how Yuzora updates in Settings › Updates: Automatic (the default, as before), Notify only (Yuzora tells you when an update is available, and you choose when to download it and restart) or Off (it looks only when you choose Check now). `"updates": "off"` in `settings.json`, or `HERDR_APP_NO_UPDATE=1` in Yuzora's environment, turns updates off. The environment variable also turns off herdr-core updates from inside Yuzora. Updates still come only from this repository's releases, signed with the release key. In Herdr's layouts and the chat layout, a tab bar with more tabs than fit shows how many are hidden on each side instead of a scrollbar. Click a count to jump to those tabs. On macOS, scrolling and typing no longer freeze when terminals or mods draw rapidly. Mouse wheel and trackpad scrolling stay smooth in busy full-screen programs. Herdr 0.1.21 adds no default keys, so an edited `keys.json` needs nothing new.
 
 ### Known limitations
 

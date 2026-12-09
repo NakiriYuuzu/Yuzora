@@ -7,6 +7,7 @@
 ### New
 - **A chat layout.** Pick `yuzora-chat` in Settings › Mods & Templates › Layouts. An Antigravity, Claude Code, Codex or pi pane gets a Chat | Terminal switch in its header: the chat shows the agent's own session as a conversation, with Markdown, code and Mermaid diagrams, its tool calls, and a box to write in. Only for agents on this computer, and not on Windows yet.
 - **The chat shows the agent at work.** After you send a message, a line under it says Thinking, or Working while a tool runs, until the reply comes. The thread keeps its place while a long reply comes in, when you switch tabs and while the message box grows.
+- **Up to date with Herdr 0.1.21.** Choose how Yuzora updates in Settings › Updates: Automatic, Notify only or Off. In Herdr's layouts and the chat layout, a tab bar with more tabs than fit shows how many are hidden instead of a scrollbar. On macOS, scrolling and typing no longer freeze when terminals or mods draw rapidly. Mouse wheel and trackpad scrolling stay smooth in busy full-screen programs.
 
 ## [0.1.6] - 2026-12-09
 
