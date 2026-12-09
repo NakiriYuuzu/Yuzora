@@ -226,9 +226,10 @@ fn processes_are_asked_there_as_here() {
     for c in machines() {
         let c = &c;
         let me = i64::from(std::process::id());
-        let age = c.process_age(me).expect("this process's age");
-        assert!(age < Duration::from_secs(24 * 3600));
-        assert_eq!(c.process_age(2_000_000_042), None);
+        let start = c.process_start(me).expect("when this process started");
+        let age = std::time::SystemTime::now().duration_since(start).expect("started before now");
+        assert!(age < Duration::from_secs(24 * 3600), "{age:?}");
+        assert_eq!(c.process_start(2_000_000_042), None);
         let mut child = Command::new("sleep").arg("30").spawn().unwrap();
         let kid = i64::from(child.id());
         assert!(c.children(me).contains(&kid), "{:?}", c.children(me));

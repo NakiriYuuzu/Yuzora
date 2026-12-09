@@ -493,7 +493,7 @@ mod tests {
         ("yuzora-chat/src/hc.rs", "command", 1, "the chat sidecar's child (`--hc`); inside the app (Windows) `hc::Bin::app` uses the app's `core_bin::command`"),
         ("yuzora-chat/src/host.rs", "open_paths", 1, "`#[cfg(unix)]` (lsof); Windows has none"),
         ("yuzora-chat/src/host.rs", "children", 1, "`#[cfg(unix)]` (pgrep); Windows has none"),
-        ("yuzora-chat/src/host.rs", "process_age", 1, "`#[cfg(unix)]` (ps); Windows has none"),
+        ("yuzora-chat/src/host.rs", "process_start", 1, "`#[cfg(unix)]` (ps); Windows has none"),
         // Delegated: checked on their own below.
         ("yuzora-files/src/svg/process.rs", "start", 1, "`prepare` sets CREATE_NO_WINDOW on Windows before the spawn (checked in prepare_sets_the_flag)"),
     ];

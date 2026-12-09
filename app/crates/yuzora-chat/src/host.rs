@@ -40,8 +40,9 @@ pub trait Look: Send + Sync {
     fn open_paths(&self, pid: i64) -> Vec<String>;
     /// A process's children.
     fn children(&self, pid: i64) -> Vec<i64>;
-    /// How long a process has run; None where that can't be asked (Windows).
-    fn process_age(&self, pid: i64) -> Option<Duration>;
+    /// When a process started, by the clock of the machine it runs on (its files' times go by the
+    /// same clock); None where that can't be asked (Windows).
+    fn process_start(&self, pid: i64) -> Option<SystemTime>;
     /// A folder's real path.
     fn real(&self, dir: &str) -> Option<String>;
     /// A small file's text (up to 1 MiB).
@@ -111,13 +112,13 @@ impl Look for Local {
 
     /// From ps's elapsed time ([[dd-]hh:]mm:ss).
     #[cfg(unix)]
-    fn process_age(&self, pid: i64) -> Option<Duration> {
+    fn process_start(&self, pid: i64) -> Option<SystemTime> {
         let out = std::process::Command::new("ps").args(["-o", "etime=", "-p", &pid.to_string()]).output().ok()?;
-        parse_etime(String::from_utf8_lossy(&out.stdout).trim())
+        SystemTime::now().checked_sub(parse_etime(String::from_utf8_lossy(&out.stdout).trim())?)
     }
 
     #[cfg(windows)]
-    fn process_age(&self, _pid: i64) -> Option<Duration> {
+    fn process_start(&self, _pid: i64) -> Option<SystemTime> {
         None
     }
 
@@ -277,7 +278,8 @@ else
 fi
 exit 0"#;
 const CHILDREN: &str = r#"ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'"#;
-const AGE: &str = r#"ps -o etime= -p "$1""#;
+/// The age, then that machine's time: the start goes by its clock, which may not be this computer's.
+const AGE: &str = r#"ps -o etime= -p "$1" && date +%s"#;
 const REAL: &str = r#"cd -P -- "$1" 2>/dev/null && pwd -P"#;
 const READ: &str = r#"[ -f "$1" ] && [ -r "$1" ] || exit 3
 head -c 1048576 "$1""#;
@@ -450,8 +452,12 @@ impl Look for Core {
         self.text(CHILDREN, &[&pid.to_string()]).lines().filter_map(|l| l.trim().parse().ok()).collect()
     }
 
-    fn process_age(&self, pid: i64) -> Option<Duration> {
-        parse_etime(self.text(AGE, &[&pid.to_string()]).trim())
+    fn process_start(&self, pid: i64) -> Option<SystemTime> {
+        let out = self.text(AGE, &[&pid.to_string()]);
+        let mut lines = out.lines();
+        let age = parse_etime(lines.next()?.trim())?;
+        let now = UNIX_EPOCH + Duration::from_secs(lines.next()?.trim().parse().ok()?);
+        now.checked_sub(age)
     }
 
     fn real(&self, dir: &str) -> Option<String> {

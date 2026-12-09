@@ -97,7 +97,10 @@ fn arg_after(args: &[String], flag: &str) -> Option<String> {
 
 fn home() -> PathBuf {
     let var = |k| std::env::var(k).ok().filter(|s: &String| !s.is_empty());
-    PathBuf::from(var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_else(|| "/".into()))
+    // On Windows the agents keep their files in the profile folder whatever HOME says
+    // (Node's os.homedir() reads USERPROFILE).
+    let (first, then) = if cfg!(windows) { ("USERPROFILE", "HOME") } else { ("HOME", "USERPROFILE") };
+    PathBuf::from(var(first).or_else(|| var(then)).unwrap_or_else(|| "/".into()))
 }
 
 fn serve(args: &[String]) {
@@ -170,10 +173,11 @@ fn start(
         hub: hub.clone(),
         apart,
     });
-    hub.start();
     let pid = std::process::id();
     let info = json!({"port": port, "token": token, "pid": pid, "version": env!("CARGO_PKG_VERSION")});
     write_private(&state.join("chatd.json"), &info.to_string()).map_err(err("state file"))?;
+    // Only now: a failed start leaves no thread or hc connection behind (inside the app it is tried again).
+    hub.start();
     server.log(&format!("listening on 127.0.0.1:{port} pid {pid}, hc {}", hub.hc.display()));
     Ok((server, listener))
 }

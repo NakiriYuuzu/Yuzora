@@ -203,7 +203,8 @@ pub fn draw(src: &str, colors: &Colors, state: &Path) -> Result<Drawn, String> {
     let mut pixmap = tiny_skia::Pixmap::new(pw.max(1), ph.max(1)).ok_or("diagram too large")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(fit * SCALE, fit * SCALE), &mut pixmap.as_mut());
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{name}.tmp"));
+    // Its own name: on Windows each diagram is drawn in a process of its own, beside others.
+    let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
     pixmap.save_png(&tmp).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &png).map_err(|e| e.to_string())?;
     Ok(Drawn { file, w: pw as f32 / SCALE, h: ph as f32 / SCALE })

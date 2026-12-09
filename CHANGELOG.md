@@ -17,6 +17,7 @@ The chat layout works on Windows, and for agents in a Space on another machine.
 
 - On another machine and in WSL, the chat runs `sh`, `stat`, `find` and `ps` there, as every Linux and macOS machine has them. An agent on a machine without `sh` (a Windows machine) gets an empty chat. `@` lists at most 50,000 files there and follows only the folder's own `.gitignore`.
 - On Windows with herdr-core on Windows itself, Antigravity's chat stays empty, because Windows can't tell which files a program has open. Claude Code, Codex and pi work.
+- On Windows with herdr-core on Windows itself, herdr-core can't tell which program runs in a terminal, or in which folder. The chat then takes the newest session of the agent Herdr shows for the pane, in the folder the terminal opened in, written since the terminal opened. Two agents of the same kind in that folder can show the same conversation, an agent started in another folder shows none, and an agent started in a terminal opened earlier can show the folder's previous conversation until it writes its own.
 - The chat on Windows was checked only by building it for Windows. Nobody has tried it on a real Windows machine yet.
 - Updates: before you install this update, 0.1.3 and older show Herdr 0.1.8's notes (Option works as Alt on macOS, and other Herdr changes) as this update's. Herdr numbers its own releases. 0.1.4 to 0.1.7 show Yuzora's.
 - The known limitations of 0.1.7 still apply, except the two this release fixes (the chat on another machine and on Windows).

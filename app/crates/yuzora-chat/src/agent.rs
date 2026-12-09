@@ -111,11 +111,10 @@ impl Agent {
     }
 }
 
-/// When the process started, give or take 2 s: from its age, else from when its terminal
-/// was made (born), where its age can't be asked.
+/// When the process started, give or take 2 s, by the clock of its machine: as that machine
+/// says, else from when its terminal was made (born), where that can't be asked.
 pub fn since(pid: i64, born: Option<SystemTime>, look: &dyn Look) -> Option<SystemTime> {
-    let started = look.process_age(pid).and_then(|age| SystemTime::now().checked_sub(age)).or(born)?;
-    started.checked_sub(Duration::from_secs(2))
+    look.process_start(pid).or(born)?.checked_sub(Duration::from_secs(2))
 }
 
 #[cfg(test)]

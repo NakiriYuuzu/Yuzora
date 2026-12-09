@@ -17,6 +17,7 @@
 
 - 在另一台機器與 WSL 裡，聊天會在那裡執行 `sh`、`stat`、`find` 與 `ps`，Linux 與 macOS 都有這些程式。沒有 `sh` 的機器（Windows 機器）上的 agent，聊天會是空的。`@` 在那裡最多列出 50,000 個檔案，而且只依照資料夾本身的 `.gitignore`。
 - Windows 上 herdr-core 在 Windows 本機執行時，Antigravity 的聊天會是空的，因為 Windows 查不出程式開著哪些檔案。Claude Code、Codex 與 pi 可以使用。
+- Windows 上 herdr-core 在 Windows 本機執行時，herdr-core 看不出終端機裡在跑什麼程式、在哪個資料夾。這時聊天會取 Herdr 為這個 pane 顯示的 agent，在終端機開啟時的資料夾裡、終端機開啟之後寫入的最新 session。那個資料夾裡有兩個同種 agent 時，可能顯示同一段對話；在別的資料夾啟動的 agent，聊天會是空的；在較早開啟的終端機裡啟動的 agent，在寫出自己的 session 之前，可能顯示那個資料夾上一段對話。
 - Windows 上的聊天只做過 Windows 版的建置檢查，還沒有人在實體 Windows 機器上試過。
 - 更新：安裝這次更新之前，0.1.3 與更早的版本會把 Herdr 0.1.8 的說明（macOS 上 Option 可以當 Alt 用，以及 Herdr 的其他變更）當成這次更新的說明。Herdr 有自己的版號。0.1.4 到 0.1.7 顯示的是 Yuzora 的說明。
 - 0.1.7 的已知限制仍然適用，但這個版本修好的兩項（另一台機器上與 Windows 上的聊天）除外。

@@ -18,9 +18,11 @@ pub fn session_file(pid: i64, home: &Path) -> PathBuf {
     home.join(".claude/sessions").join(format!("{pid}.json"))
 }
 
-/// The sessions file names the conversation. Without one (a Claude Code that doesn't
-/// write it, or a pid that isn't Claude's own, as where the terminal's foreground can't be
-/// told), the newest transcript of the folder's project written since the process started.
+/// The sessions file names the conversation. Where the pid can't be asked about (Windows,
+/// where the terminal's foreground can't be told and the pid isn't Claude's own), the newest
+/// transcript of the folder's project written since the terminal was made. A Claude that can be
+/// asked about and has no sessions file yet (it is starting) has no conversation: the folder's
+/// newest could be another Claude's.
 pub fn locate(pid: i64, cwd: &str, born: Option<SystemTime>, look: &dyn Look, home: &Path) -> Option<PathBuf> {
     match look.read(&session_file(pid, home)) {
         Some(text) => {
@@ -28,7 +30,10 @@ pub fn locate(pid: i64, cwd: &str, born: Option<SystemTime>, look: &dyn Look, ho
             transcript(home, v["sessionId"].as_str()?, look)
         }
         None => {
-            let since = crate::agent::since(pid, born, look)?;
+            if look.process_start(pid).is_some() {
+                return None;
+            }
+            let since = born?.checked_sub(std::time::Duration::from_secs(2))?;
             look.list(&home.join(".claude/projects").join(project(cwd)))
                 .into_iter()
                 .filter(|e| !e.dir && e.modified >= since && e.path.extension().is_some_and(|x| x == "jsonl"))
@@ -393,6 +398,13 @@ mod tests {
         std::fs::write(session_file(pid, &home), json!({"pid": pid, "sessionId": "../../etc/passwd"}).to_string())
             .unwrap();
         assert_eq!(locate(born), None);
+        // A Claude that is still starting (alive, no sessions file yet): not the folder's newest.
+        let me = i64::from(std::process::id());
+        assert_eq!(locate_alive(me, born, &home), None, "a live pid without its sessions file binds nothing");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn locate_alive(pid: i64, born: Option<std::time::SystemTime>, home: &Path) -> Option<PathBuf> {
+        locate(pid, "/tmp/b", born, &crate::host::LOCAL, home)
     }
 }
