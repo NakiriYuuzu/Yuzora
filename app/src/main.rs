@@ -110,6 +110,10 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|a| a == yuzora_files::svg::CHILD_ARG) {
         std::process::exit(yuzora_files::svg::child_main());
     }
+    // yuzora: the chat layout's sidecar (crates/yuzora-chat) is this executable too.
+    if std::env::args_os().nth(1).is_some_and(|a| a == yuzora_chat::CHILD_ARG) {
+        std::process::exit(yuzora_chat::child_main());
+    }
     let args: Vec<String> = std::env::args().collect();
     #[cfg(target_os = "macos")]
     macos_check::startup(&args);

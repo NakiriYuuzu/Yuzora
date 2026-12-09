@@ -1,0 +1,968 @@
+// yuzora-chat: an agent's own session, drawn as a chat in the KokonutUI / affectUI
+// look. yuzora-chatd reads the session and the screen and sends what changed; this
+// view draws it and types what you send into the agent's terminal.
+//
+// The layout's "view" stack holds the terminals ("main") and this view ("chat"). Over
+// the chat is the header the terminal's pane has (header.js), so switching faces
+// changes only what is under it. The terminals keep their panes: the agents list and
+// the agent's screen size never change because the chat is showing.
+//
+// The thread is a virtual list: only the rows on screen are built, so scrolling costs
+// the same with ten messages or a thousand. A virtual list needs each row's height
+// before it places it; rows are measured once, out of sight (the meter), and again
+// when what they show changes. Until then the list keeps drawing what it measured, so a
+// slot and what fills it always agree: nothing overlaps, jumps or blinks while a reply
+// grows, a sent message lands or the chat comes back to a thread it drew before.
+import { View, div, svg, image } from "gpui-kit";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, VirtualListScrollHandle, Scrollbar, v_virtual_list } from "gpui-base";
+import { panes, focused, run, theme, settings, shared, setShared, nextCommand } from "herdr";
+import { Chatd, sleep, hash } from "./chatd.js";
+import { paneHeader, chattable, chatFaces, setChatFace, chatShown } from "./header.js";
+import { parts, pieces, bytes, PIECE } from "./mermaid.js";
+
+const ICON = (name) => "mods/yuzora-chat/icons/" + name + ".svg";
+// The theme has no red: Tailwind's red-400 on a dark background, red-600 on a light one.
+const RED = (t) => (lum(t.background) > 0.5 ? "#dc2626" : "#f87171");
+function lum(hex) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex ?? "");
+  return m ? (0.2126 * parseInt(m[1], 16) + 0.7152 * parseInt(m[2], 16) + 0.0722 * parseInt(m[3], 16)) / 255 : 0;
+}
+const COLUMN = 760;
+const MENU_ROWS = 8;
+const PAGE = 60;
+const MEASURE_PER_FRAME = 30;
+const FADE_MS = 240;
+// A row with Markdown a TextView may parse late is measured again until it holds still this long.
+const SETTLE_MS = 400;
+// How many terminals' threads stay measured for coming back to them.
+const KEEP = 8;
+// Before this long, loading a thread shows nothing rather than a notice that flashes by.
+const QUIET_MS = 600;
+// A code fence longer than any run of backticks in src, so src shows as written.
+const fenceFor = (src) => "`".repeat(Math.max(3, ...[...src.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+const AGENTS = new Set(["agy", "claude", "codex", "pi"]);
+
+function tokens(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
+  if (n >= 1e3) return Math.round(n / 1e3) + "k";
+  return String(n);
+}
+
+function clip(text, lines) {
+  const all = String(text ?? "").split("\n");
+  return all.length > lines ? all.slice(0, lines).join("\n") + "\n… " + (all.length - lines) + " more lines" : all.join("\n");
+}
+
+export default class Chat extends View {
+  init(_props, cx) {
+    this.chatd = new Chatd();
+    this.conn = "starting";
+    this.error = null;
+    this.notice = null;
+    this.state = null;
+    this.entries = [];
+    this.first = 0;
+    this.pending = [];
+    this.open = new Set();
+    this.cmds = null;
+    this.menu = null;
+    this.menuSeq = 0;
+    this.menuClosed = null;
+    this.want = undefined;
+    this.watching = undefined;
+    this.shown = undefined;
+    this.shownSent = undefined;
+    this.hovered = false;
+    // Thread: measured heights by row key ({h, sig}), the width they were measured at,
+    // whether to stick to the bottom, an item to bring to the top after a page loads.
+    this.heights = new Map();
+    this.cache = new Map();
+    this.revealed = true;
+    this.bodyH = 0;
+    this.sentAt = 0;
+    this.watchAt = 0;
+    this.memo = new WeakMap();
+    this.width = 0;
+    this.follow = true;
+    this.anchor = null;
+    this.unseen = false;
+    this.fresh = new Map();
+    this.animating = false;
+    this.mmd = new Map();
+    this.wake = null;
+    this.scroll = VirtualListScrollHandle.new();
+    this.input = TextareaState.new({ placeholder: "Message the agent  ·  @ files  ·  / commands" });
+    this.input.set_auto_grow(1, 8);
+    this.input.on("submit", (e, cx) => this.submit(e, cx));
+    // The composer may grow with this change: a thread at its end stays there in the same frame.
+    this.input.on("change", (_e, cx) => { if (this.atBottom()) this.follow = true; this.updateMenu(); cx.notify(); });
+    this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
+    this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
+    cx.bind_keys([
+      { keystroke: "up", action: "yzc_menu_up", context: "YzcMenu > Input" },
+      { keystroke: "down", action: "yzc_menu_down", context: "YzcMenu > Input" },
+      { keystroke: "tab", action: "yzc_menu_pick", context: "YzcMenu > Input" },
+      { keystroke: "escape", action: "yzc_menu_close", context: "YzcMenu > Input" },
+      { keystroke: "cmd-shift-j", action: "yzc_terminal", context: "YzcRoot" },
+      { keystroke: "ctrl-shift-j", action: "yzc_terminal", context: "YzcRoot" },
+    ]);
+    cx.spawn(async (cx) => this.run(cx));
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "terminal") this.toTerminal();
+        if (c === "focus") this.input.focus();
+        cx.notify();
+      }
+    });
+  }
+
+  poke() {
+    const w = this.wake;
+    this.wake = null;
+    if (w) w();
+  }
+
+  // Connects (starting the sidecar when needed), then follows what render asks for:
+  // which terminal to watch and whether the view is on screen.
+  async run(cx) {
+    this.acx = cx;
+    for (;;) {
+      try {
+        this.conn = "starting";
+        this.connAt = Date.now();
+        cx.notify();
+        sleep(cx, QUIET_MS + 50).then(() => cx.notify());
+        await this.chatd.open(cx, (msg) => { this.onEvent(msg); cx.notify(); }, () => this.poke());
+        this.conn = "ready";
+        this.error = null;
+        this.watching = undefined;
+        this.shownSent = undefined;
+        this.mmd.clear();
+        cx.notify();
+        while (this.chatd.alive) {
+          await this.sync(cx);
+          if (this.want === this.watching && this.shown === this.shownSent && this.chatd.alive) {
+            await new Promise((resolve) => { this.wake = resolve; });
+          }
+        }
+      } catch (e) {
+        this.conn = "error";
+        this.error = String(e?.message ?? e);
+        cx.notify();
+      }
+      await sleep(cx, this.conn === "error" ? 4000 : 800);
+    }
+  }
+
+  async sync(cx) {
+    if (this.want !== this.watching) {
+      const t = this.want ?? null;
+      this.watching = this.want;
+      sleep(cx, QUIET_MS + 50).then(() => cx.notify());
+      const r = await this.chatd.call("watch", { terminal: t ?? "" });
+      if (this.want !== this.watching) return;
+      this.apply(r.state ?? null);
+      cx.notify();
+      if (t) {
+        const c = await this.chatd.call("commands");
+        if (this.watching === t) this.cmds = c.items ?? [];
+      }
+    }
+    if (this.shown !== this.shownSent) {
+      this.shownSent = this.shown;
+      await this.chatd.call("visible", { on: Boolean(this.shown) });
+      if (this.shown) { this.follow = true; this.input.focus(); }
+      cx.notify();
+    }
+  }
+
+  // The chat moves to another terminal. Each terminal's thread is kept, measured: coming back
+  // draws it in the same frame instead of loading and measuring it again.
+  swap(next) {
+    if (this.want && this.state) {
+      this.cache.delete(this.want);
+      this.cache.set(this.want, { state: this.state, entries: this.entries, first: this.first, heights: this.heights, open: this.open });
+      while (this.cache.size > KEEP) this.cache.delete(this.cache.keys().next().value);
+    }
+    this.restore(next);
+    this.want = next;
+    this.pending = [];
+    this.cmds = null;
+    this.menu = null;
+    this.watchAt = Date.now();
+  }
+
+  restore(t) {
+    const c = t ? this.cache.get(t) : null;
+    this.state = c?.state ?? null;
+    this.entries = c?.entries ?? [];
+    this.first = c?.first ?? 0;
+    this.heights = c?.heights ?? new Map();
+    this.open = c?.open ?? new Set();
+    this.follow = true;
+    this.anchor = null;
+    this.unseen = false;
+    // Shown once its rows are measured and it is at its end: never half drawn at the top.
+    this.revealed = false;
+  }
+
+  apply(s) {
+    this.state = s;
+    this.entries = s?.entries ?? [];
+    this.first = this.entries.length ? this.entries[0].i : (s?.total ?? 0);
+    this.follow = true;
+    this.unseen = false;
+    this.settlePending();
+  }
+
+  onEvent(m) {
+    if (!this.state && m.ev !== "snapshot") return;
+    const bottom = this.atBottom();
+    if (m.ev === "snapshot") this.apply(m.state);
+    else if (m.ev === "entries") {
+      const total = this.state.total ?? 0;
+      for (const e of m.entries ?? []) {
+        this.upsert(e);
+        if (e.i >= total && e.k === "assistant") this.fresh.set("e" + e.i, Date.now());
+      }
+      for (const k of ["total", "working", "blocked", "model", "usage", "agent"]) if (k in m) this.state[k] = m[k];
+      this.settlePending();
+      if (!bottom && (m.total ?? 0) > total) this.unseen = true;
+      this.animate();
+    } else if (m.ev === "state") {
+      Object.assign(this.state, { working: m.working, blocked: m.blocked });
+    } else if (m.ev === "live") {
+      for (const k of ["prompt", "panel", "screen", "working", "blocked"]) if (k in m) this.state[k] = m[k];
+    }
+    if (bottom) this.follow = true;
+  }
+
+  // New replies fade in rather than appear at once.
+  animate() {
+    if (this.animating || !this.fresh.size || !this.acx) return;
+    this.animating = true;
+    this.acx.spawn(async (cx) => {
+      while (this.fresh.size) {
+        await sleep(cx, 16);
+        const now = Date.now();
+        for (const [k, t0] of this.fresh) if (now - t0 > FADE_MS) this.fresh.delete(k);
+        cx.notify();
+      }
+      this.animating = false;
+    });
+  }
+
+  upsert(e) {
+    const at = e.i - this.first;
+    if (at < 0) return;
+    if (at < this.entries.length) this.entries[at] = e;
+    else this.entries.push(e);
+  }
+
+  // A message sent here shows at once (pending) until the agent's session has it. That entry
+  // takes the pending row's measured height, so the message doesn't blink while it is measured.
+  settlePending() {
+    const recent = this.entries.slice(-12).filter((e) => e.k === "user");
+    const now = Date.now();
+    this.pending = this.pending.filter((p) => {
+      const e = recent.find((x) => (x.t ?? "").trim() === p.text.trim());
+      if (!e) return now - p.at < 30000;
+      const m = this.heights.get("p" + p.at);
+      const row = this.entryRow(e, theme());
+      if (m && !this.heights.has(row.key)) this.heights.set(row.key, { ...m, sig: row.sig, row });
+      return false;
+    });
+  }
+
+  // slack: how much the viewport just shrank, so "at the end" means as the user last saw it.
+  atBottom(slack = 0) {
+    try {
+      const o = this.scroll.offset(), v = this.scroll.viewport_size(), c = this.scroll.content_size();
+      return c.height <= v.height + 1 || o.y + v.height + slack >= c.height - 40;
+    } catch { return true; }
+  }
+
+  // ---- what to show ----
+
+  target() {
+    const f = focused();
+    const here = panes().filter((p) => chattable(p) && (!f || p.tab === f.tab));
+    const chosen = shared("yuzora-chat.terminal");
+    if (here.some((p) => p.terminal === chosen)) return chosen;
+    const faces = chatFaces();
+    return (here.find((p) => faces.includes(p.terminal)) ?? here.find((p) => p.focused) ?? here[0])?.terminal ?? null;
+  }
+
+  isShown() {
+    return chatShown();
+  }
+
+  pane() {
+    return panes().find((x) => x.terminal === this.want) ?? null;
+  }
+
+  agentName() {
+    return this.pane()?.program?.name ?? "Agent";
+  }
+
+  toTerminal() {
+    this.hovered = false;
+    const p = this.pane();
+    if (p?.terminal) setChatFace(p.terminal, false);
+    run("layout.select", { stack: "view", child: "main" });
+    if (p) run("pane.focus", { pane: p.pane });
+  }
+
+  // ---- composer ----
+
+  updateMenu() {
+    const v = this.input.value();
+    if (this.menuClosed !== null && this.menuClosed === v) return;
+    this.menuClosed = null;
+    const cur = this.input.selected_range().start;
+    const pre = v.slice(0, cur);
+    const slash = /^\/([^\s]*)$/.exec(pre);
+    if (slash && this.cmds) {
+      const q = slash[1].toLowerCase();
+      const rank = (c) => (c.name.startsWith(q) ? 0 : c.name.includes(q) ? 1 : (c.desc ?? "").toLowerCase().includes(q) ? 2 : -1);
+      const items = this.cmds.map((c) => [rank(c), c]).filter(([r]) => r >= 0).sort((a, b) => a[0] - b[0]).slice(0, 60)
+        .map(([, c]) => ({ label: "/" + c.name, desc: c.desc, hint: c.hint, kind: c.kind, insert: "/" + c.name + " " }));
+      this.menu = items.length ? { kind: "slash", start: 0, end: cur, items, sel: 0 } : null;
+      return;
+    }
+    const at = /(^|\s)@([^\s@]*)$/.exec(pre);
+    if (at && this.state?.terminal) {
+      const q = at[2];
+      const seq = ++this.menuSeq;
+      const keep = this.menu?.kind === "at" ? this.menu.items : [];
+      this.menu = { kind: "at", start: cur - q.length - 1, end: cur, items: keep, sel: 0 };
+      this.chatd.call("files", { q }).then((r) => {
+        if (seq !== this.menuSeq || this.menu?.kind !== "at") return;
+        this.menu.items = (r.items ?? []).map((p) => ({ label: p, kind: p.endsWith("/") ? "dir" : "file", insert: "@" + p + (p.endsWith("/") ? "" : " ") }));
+        this.menu.sel = 0;
+        this.acx?.notify();
+      });
+      return;
+    }
+    this.menu = null;
+  }
+
+  menuMove(d) {
+    const m = this.menu;
+    if (!m?.items.length) return;
+    m.sel = (m.sel + d + m.items.length) % m.items.length;
+  }
+
+  pick(item) {
+    const m = this.menu;
+    if (!m || !item) return;
+    const v = this.input.value();
+    this.input.set_value(v.slice(0, m.start) + item.insert + v.slice(m.end));
+    const pos = m.start + item.insert.length;
+    this.input.set_selected_range({ start: pos, end: pos });
+    this.menu = null;
+    this.updateMenu();
+  }
+
+  closeMenu() {
+    this.menu = null;
+    this.menuClosed = this.input.value();
+  }
+
+  insert(text) {
+    const r = this.input.selected_range();
+    const v = this.input.value();
+    const lead = text === "@" && r.start > 0 && !/\s/.test(v[r.start - 1]) ? " " : "";
+    this.input.set_value(v.slice(0, r.start) + lead + text + v.slice(r.end));
+    const pos = r.start + lead.length + text.length;
+    this.input.set_selected_range({ start: pos, end: pos });
+    this.input.focus();
+    this.updateMenu();
+  }
+
+  // Enter sends. Shift+Enter, or a "\" before Enter, makes a new line. With a menu
+  // open, Enter picks from it. Enter's line break is already in the box here.
+  submit(e, cx) {
+    const v = this.input.value();
+    const cur = this.input.selected_range().start;
+    const nl = v[cur - 1] === "\n" ? cur - 1 : v.lastIndexOf("\n");
+    const without = nl >= 0 ? v.slice(0, nl) + v.slice(nl + 1) : v;
+    if (this.menu?.items.length) {
+      this.input.set_value(without);
+      this.input.set_selected_range({ start: Math.max(nl, 0), end: Math.max(nl, 0) });
+      this.pick(this.menu.items[this.menu.sel]);
+      return cx.notify();
+    }
+    if (e?.shift) return;
+    if (nl > 0 && v[nl - 1] === "\\") {
+      this.input.set_value(v.slice(0, nl - 1) + v.slice(nl));
+      this.input.set_selected_range({ start: nl, end: nl });
+      return cx.notify();
+    }
+    const text = without.trim();
+    this.input.set_value("");
+    this.menu = null;
+    if (text) this.send(text);
+    cx.notify();
+  }
+
+  send(text) {
+    if (!this.state?.terminal) return;
+    this.notice = null;
+    // A slash command opens a panel or runs in the agent; it isn't a message in the thread.
+    if (!text.startsWith("/")) this.pending.push({ text, at: Date.now() });
+    this.sentAt = Date.now();
+    this.follow = true;
+    this.chatd.call("send", { text }).then((r) => {
+      if (r.error) {
+        this.notice = r.error;
+        this.pending = this.pending.filter((p) => p.text !== text);
+        if (!this.input.value()) this.input.set_value(text);
+      }
+      this.acx?.notify();
+    });
+  }
+
+  keys(keys) {
+    this.chatd.call("keys", { keys }).then((r) => {
+      if (r.error) { this.notice = r.error; this.acx?.notify(); }
+    });
+  }
+
+  answer(j) {
+    const p = this.state?.prompt;
+    if (!p) return;
+    const d = j - (p.sel ?? 0);
+    this.keys([...Array(Math.abs(d)).fill(d > 0 ? "down" : "up"), "enter"]);
+  }
+
+  async earlier(cx) {
+    if (this.loadingEarlier || this.first <= 0) return;
+    this.loadingEarlier = true;
+    cx.notify();
+    const r = await this.chatd.call("page", { before: this.first, count: PAGE });
+    const older = r.entries ?? [];
+    this.loadingEarlier = false;
+    if (!older.length) return cx.notify();
+    this.entries = [...older, ...this.entries];
+    this.first = older[0].i;
+    // Keep the message that was at the top where it was.
+    this.anchor = older.length + (this.first > 0 ? 1 : 0);
+    this.follow = false;
+    cx.notify();
+  }
+
+  clickRow(key, cx) {
+    if (key === "earlier") { cx.spawn(async (cx) => this.earlier(cx)); return; }
+    const e = this.entries.find((x) => "e" + x.i === key);
+    if (!e || !["thinking", "tools", "checkpoint"].includes(e.k)) return;
+    if (this.open.has(key)) this.open.delete(key);
+    else this.open.add(key);
+    cx.notify();
+  }
+
+  // After a message is sent until its reply comes, and while the agent works (unless it asks
+  // something: its card shows then).
+  waiting() {
+    const s = this.state;
+    if (!s || s.prompt || s.blocked) return false;
+    if (this.pending.length || s.working) return true;
+    return this.entries.at(-1)?.k === "user" && Date.now() - this.sentAt < 120000;
+  }
+
+  // ---- mermaid ----
+
+  diagram(src, t) {
+    const colors = { bg: t.surface, fill: t.raised, text: t.foreground, line: t.muted, border: t.dim };
+    const key = hash(JSON.stringify(colors)) + ":" + src;
+    let d = this.mmd.get(key);
+    if (!d && this.conn === "ready") {
+      d = { state: "wait" };
+      this.mmd.set(key, d);
+      this.chatd.call("mermaid", { src, colors }).then((r) => {
+        Object.assign(d, r.error ? { state: "err", error: r.error } : { state: "ok", file: r.file, w: r.w, h: r.h });
+        this.acx?.notify();
+      });
+    }
+    return d ?? { state: "wait" };
+  }
+
+  // ---- the thread's rows ----
+
+  rows(t) {
+    const out = [];
+    const w = this.width;
+    if (this.first > 0) out.push({ key: "earlier", kind: "earlier", sig: "earlier:" + this.first + (this.loadingEarlier ? "…" : "") + "|" + w });
+    for (const e of this.entries) out.push(this.entryRow(e, t));
+    for (const p of this.pending) out.push({ key: "p" + p.at, kind: "pending", p, sig: "p" + p.text.length + "|" + w });
+    if (!out.length) out.push({ key: "hello", kind: "hello", sig: "hello:" + this.agentName() + "|" + w });
+    return out;
+  }
+
+  // An entry's row. An entry never changes in place (a change arrives as a new object),
+  // so its row is kept until it is opened or closed or the width changes: a render then
+  // costs a lookup per entry instead of a signature built for each. A reply that may
+  // hold a diagram is rebuilt every time (only its split is kept): diagrams finish
+  // drawing on their own.
+  entryRow(e, t) {
+    let m = this.memo.get(e);
+    if (!m) {
+      m = { key: "e" + e.i, head: e.k + ":" + (e.t?.length ?? 0) + ":", tail: "", split: null, row: null };
+      if (e.tools) m.tail = ":" + e.tools.map((x) => x.s + (x.o?.length ?? 0)).join(",");
+      if (e.k === "assistant" && e.t && e.t.includes("mermaid")) m.split = parts(e.t);
+      // Markdown left in one piece longer than a TextView parses at once: measured again (thread).
+      m.big = (e.t?.length ?? 0) > PIECE / 3 && bytes(e.t) > PIECE;
+      this.memo.set(e, m);
+    }
+    const open = this.open.has(m.key);
+    if (m.row && !m.split && m.open === open && m.width === this.width) return m.row;
+    let sig = m.head + open + m.tail;
+    let ps = null;
+    if (m.split) {
+      ps = m.split.map((p) => (p.mermaid !== undefined ? { ...p, d: this.diagram(p.mermaid, t) } : p));
+      sig += ":" + ps.map((p) => (p.d ? p.d.state + (p.d.w ?? "") : "")).join("");
+    }
+    m.open = open;
+    m.width = this.width;
+    m.row = { key: m.key, kind: e.k, e, ps, big: m.big, sig: sig + "|" + this.width };
+    return m.row;
+  }
+
+  thread(t) {
+    const rows = this.rows(t);
+    const zoom = Number(settings().zoom) || 1;
+    const now = Date.now();
+    // Rows after the last measured one wait a frame; earlier gaps (a page just loaded above)
+    // take a guess so the rows below keep their places. A row whose content changed is drawn
+    // as it was measured until the new version is. One pass: this runs on every render, over
+    // every row loaded.
+    let last = -1;
+    const show = [];
+    const sizes = [];
+    const todo = [];
+    const again = [];
+    for (const r of rows) {
+      const m = this.heights.get(r.key);
+      if (m) last = show.length;
+      const fits = m?.sig === r.sig;
+      if (!fits && todo.length < MEASURE_PER_FRAME) todo.push(r);
+      else if (fits && r.big && now - m.at < SETTLE_MS) again.push(r);
+      show.push(fits || !m?.row ? r : m.row);
+      sizes.push(m?.h ?? 120);
+    }
+    let count = last + 1;
+    const settled = count === rows.length && !todo.length;
+    // After the last measured row: what the agent does while its reply comes, blank otherwise.
+    // Always there, so its coming and going moves nothing.
+    const foot = { key: "foot", kind: "foot", sig: "foot|" + this.width };
+    const fm = this.heights.get(foot.key);
+    if (fm?.sig !== foot.sig) todo.push(foot);
+    if (fm) {
+      show.splice(count, 0, foot);
+      sizes.splice(count, 0, fm.h);
+      count++;
+    }
+    show.length = count;
+    sizes.length = count;
+    if (settled && this.anchor !== null) { this.scroll.scroll_to_item(Math.min(this.anchor, count - 1), "top"); this.anchor = null; }
+    else if (settled && this.follow) { this.scroll.scroll_to_bottom(); this.follow = false; this.unseen = false; }
+    if (settled) this.revealed = true;
+    const list = v_virtual_list("yzc-thread", count, count ? sizes : 1, (i) => show[i].key,
+      (range) => show.slice(range.start, range.end).map((r) => this.row(r, t, "")))
+      .size_full().track_scroll(this.scroll)
+      .when(!this.revealed, (el) => el.opacity(0))
+      .on_item_click((key, cx) => this.clickRow(key, cx));
+    const meter = div().absolute().top(0).left(0).right(0).h(0).overflow_hidden()
+      .child(v_flex().w_full().children([...todo, ...again].map((r) => div().id("yzc-m-" + r.key + "-" + hash(r.sig)).w_full()
+        .on_size_change((s, cx) => {
+          const m = this.heights.get(r.key);
+          // A row at the end that grows in place keeps the thread at its end.
+          if (m?.sig === r.sig && this.atBottom()) this.follow = true;
+          this.heights.set(r.key, { h: s.height / zoom, sig: r.sig, row: r, at: Date.now() });
+          cx.notify();
+        })
+        .child(this.row(r, t, "m")))));
+    return v_flex().id("yzc-body").relative().flex_1().min_h(0).w_full()
+      .on_size_change((s, cx) => {
+        const w = Math.round(s.width / zoom), h = Math.round(s.height / zoom);
+        if (w === this.width && h === this.bodyH) return;
+        // A thread at its end stays there when the composer, a card or the window changes its size.
+        if (this.atBottom(Math.max(0, this.bodyH - h))) this.follow = true;
+        this.width = w;
+        this.bodyH = h;
+        cx.notify();
+      })
+      .child(list)
+      .child(meter)
+      .child(Scrollbar.vertical("yzc-thread").absolute().inset_0())
+      .when(this.unseen, (el) => el.child(h_flex().absolute().bottom(10).left(0).right(0).justify_center()
+        .child(h_flex().id("yzc-latest").h(28).px(12).gap(6).items_center().rounded(14).bg(t.popover).border_1().border_color(t.border)
+          .text_size(12).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.scroll.scroll_to_bottom(); this.unseen = false; cx.notify(); })
+          .child(svg(ICON("chevron-down")).size(12)).child("New messages"))));
+  }
+
+  // One row of the thread. Built inside the list's layout: no handlers here (clicks go
+  // through the list's on_item_click by row key) and ids differ between the list ("")
+  // and the meter ("m"), which can draw the same row in one frame.
+  row(r, t, tag) {
+    const fade = this.fresh.get(r.key);
+    const inner = this.content(r, t, tag);
+    return div().w_full().flex().justify_center().px(20).pt(r.key === "earlier" ? 14 : 7).pb(7)
+      .when(fade !== undefined, (el) => el.opacity(Math.min(1, (Date.now() - fade) / FADE_MS)))
+      .child(div().w_full().max_w(COLUMN).child(inner));
+  }
+
+  content(r, t, tag) {
+    const id = (s) => "yzc" + tag + "-" + s + "-" + (this.state?.session ?? "") + r.key;
+    switch (r.kind) {
+      case "earlier":
+        return h_flex().w_full().justify_center().child(div().px(12).h(26).flex().items_center().rounded(13)
+          .bg(t.surface).border_1().border_color(t.border).text_size(11.5).text_color(t.muted).cursor_pointer()
+          .child(this.loadingEarlier ? "Loading…" : "Show " + this.first + " earlier"));
+      case "hello":
+        return v_flex().w_full().items_center().gap(6).pt(80)
+          .child(div().text_size(18).font_semibold().text_color(t.foreground).child("What should " + this.agentName() + " do?"))
+          .child(div().text_size(12.5).text_color(t.muted).child("Type below. @ adds a file, / runs a command or skill."));
+      case "pending": return this.user(r.p.text, t, true);
+      case "foot": return this.waiting() ? this.typing(t) : div().w_full().h(22);
+      case "user": return this.user(r.e.t ?? "", t, false);
+      case "assistant": return this.assistant(r, t, id);
+      case "thinking": return this.thinking(r, t, id);
+      case "tools": return this.tools(r, t);
+      case "checkpoint": return this.checkpoint(r, t, id);
+      case "error": return this.errorCard(r.e, t);
+      default: return div();
+    }
+  }
+
+  user(text, t, pending) {
+    return h_flex().w_full().justify_end().child(div().max_w(Math.round(COLUMN * 0.82)).px(14).py(9).rounded(18)
+      .bg(t.raised).text_size(13.5).text_color(t.foreground).when(pending, (el) => el.opacity(0.6)).child(text));
+  }
+
+  markdown(id, text) {
+    return TextView.markdown(id, text).selectable(true).raw_html(false);
+  }
+
+  // Markdown in pieces a TextView lays out at once (pieces() in mermaid.js), cut once per text.
+  md(id, text) {
+    let ps = this.cut?.get(text);
+    if (!ps) {
+      ps = pieces(text);
+      this.cut ??= new Map();
+      if (this.cut.size > 400) this.cut.clear();
+      this.cut.set(text, ps);
+    }
+    if (ps.length === 1) return this.markdown(id, ps[0]);
+    return v_flex().w_full().gap(12).children(ps.map((p, k) => this.markdown(id + "-" + k, p)));
+  }
+
+  // While its reply comes: a spinner and what the agent does. No loop (docs/beta2/motion.md:
+  // it ignores reduced motion); a spinner only while something loads.
+  typing(t) {
+    const tools = this.entries.at(-1)?.tools ?? [];
+    const word = tools.some((x) => x.s === "run") ? "Working" : "Thinking";
+    return h_flex().w_full().h(22).gap(6).items_center().text_size(12.5)
+      .child(svg(ICON("spinner")).size(12).text_color(t.working).spin(900))
+      .child(div().text_color(t.dim).child(this.agentName()))
+      .child(div().text_color(t.muted).frames([word, word + ".", word + "..", word + "..."], 360));
+  }
+
+  assistant(r, t, id) {
+    const body = v_flex().w_full().gap(10);
+    if (!r.ps) body.child(this.md(id("md"), r.e.t ?? ""));
+    else r.ps.forEach((p, j) => body.child(p.mermaid === undefined ? this.md(id("md" + j), p.md) : this.mermaid(p, t, id("mm" + j))));
+    return v_flex().w_full().gap(6)
+      .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
+        .child(svg(ICON("sparkle")).size(13).text_color(t.accent)).child(this.agentName()))
+      .child(body);
+  }
+
+  mermaid(p, t, id) {
+    const d = p.d;
+    const card = v_flex().w_full().rounded(12).border_1().border_color(t.border).bg(t.surface).overflow_hidden();
+    if (d.state === "ok") {
+      const room = Math.max(120, Math.min(COLUMN, (this.width || COLUMN) - 40) - 26);
+      const k = Math.min(1, room / d.w);
+      return card.p(12).items_center().child(image("yuzora-chat/" + d.file).w(Math.floor(d.w * k)).h(Math.floor(d.h * k)));
+    }
+    const note = d.state === "err" ? "Couldn't draw this diagram: " + d.error : "Drawing the diagram…";
+    return card
+      .child(h_flex().px(12).h(30).gap(6).items_center().border_b_1().border_color(t.border).text_size(11.5).text_color(d.state === "err" ? t.blocked : t.dim)
+        .child(svg(ICON(d.state === "err" ? "alert" : "spinner")).size(12)).child(note))
+      .child(div().p(12).child(this.markdown(id, fenceFor(p.mermaid) + "mermaid\n" + p.mermaid + "\n" + fenceFor(p.mermaid))));
+  }
+
+  thinking(r, t, id) {
+    const open = this.open.has(r.key);
+    const first = (r.e.t ?? "").replace(/\*\*/g, "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+    return v_flex().w_full().gap(6)
+      .child(h_flex().gap(6).items_center().cursor_pointer().text_size(12).text_color(t.muted)
+        .child(svg(ICON("brain")).size(13))
+        .child(div().flex_none().font_medium().child("Reasoning"))
+        .when(!open, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(first)))
+        .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12)))
+      .when(open, (el) => el.child(div().ml(6).pl(12).border_l_1().border_color(t.border).text_size(12.5).text_color(t.muted)
+        .child(this.md(id("th"), r.e.t ?? ""))));
+  }
+
+  tools(r, t) {
+    const items = r.e.tools ?? [];
+    const running = items.filter((x) => x.s === "run").length;
+    const failed = items.filter((x) => x.s === "err").length;
+    const open = this.open.has(r.key);
+    const fold = items.length > 4 && !open;
+    const show = fold ? items.slice(-3) : items;
+    const mono = settings().font_family;
+    return v_flex().w_full().rounded(12).border_1().border_color(t.border).bg(t.surface).overflow_hidden().cursor_pointer()
+      .child(h_flex().px(12).h(34).gap(8).items_center()
+        .child(svg(ICON("tool")).size(13).text_color(t.muted))
+        .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(items.length === 1 ? "1 tool call" : items.length + " tool calls"))
+        .child(div().flex_1())
+        .when(running > 0, (el) => el.child(svg(ICON("spinner")).size(12).text_color(t.working).spin(900)))
+        .when(failed > 0, (el) => el.child(div().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "22")
+          .text_size(10.5).font_medium().text_color(t.blocked).child(failed + " failed")))
+        .when(!running && !failed, (el) => el.child(svg(ICON("check")).size(13).text_color(t.done)))
+        .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12).text_color(t.dim)))
+      .when(fold, (el) => el.child(div().px(12).py(5).border_t_1().border_color(t.border).text_size(11.5).text_color(t.dim)
+        .child("… " + (items.length - 3) + " earlier")))
+      .children(show.map((x) => {
+        const mark = x.s === "run" ? svg(ICON("spinner")).size(12).text_color(t.working).spin(900)
+          : x.s === "err" ? svg(ICON("x")).size(12).text_color(t.blocked) : svg(ICON("check")).size(12).text_color(t.done);
+        return v_flex().w_full().border_t_1().border_color(t.border)
+          .child(h_flex().px(12).py(7).gap(8).items_center()
+            .child(div().flex_none().child(mark))
+            .child(div().flex_none().max_w(320).truncate().text_size(12.5).text_color(t.foreground).child(x.ti))
+            .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim)
+              .when(Boolean(mono), (d) => d.font_family(mono)).child(x.d ?? "")))
+          .when(open && Boolean(x.o), (el) => el.child(div().mx(12).mb(10).p(10).rounded(8).bg(t.background)
+            .text_size(11.5).text_color(t.muted).when(Boolean(mono), (d) => d.font_family(mono)).child(clip(x.o, 14))));
+      }));
+  }
+
+  checkpoint(r, t, id) {
+    const open = this.open.has(r.key);
+    return v_flex().w_full().gap(8)
+      .child(h_flex().w_full().gap(10).items_center()
+        .child(div().flex_1().h(1).bg(t.border))
+        .child(h_flex().flex_none().gap(6).px(10).h(24).items_center().rounded(12).border_1().border_color(t.border)
+          .text_size(11.5).text_color(t.muted).cursor_pointer()
+          .child(svg(ICON("flag")).size(12)).child("Checkpoint · context compacted"))
+        .child(div().flex_1().h(1).bg(t.border)))
+      .when(open && Boolean(r.e.t), (el) => el.child(div().p(12).rounded(10).bg(t.surface).border_1().border_color(t.border)
+        .text_size(12.5).text_color(t.muted).child(this.md(id("cp"), r.e.t))));
+  }
+
+  errorCard(e, t) {
+    return h_flex().w_full().gap(8).px(12).py(10).items_start().rounded(10).bg(t.blocked + "14").border_1().border_color(t.blocked + "55")
+      .child(div().flex_none().pt(1).child(svg(ICON("alert")).size(14).text_color(t.blocked)))
+      .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).child(e.t ?? ""));
+  }
+
+  // ---- above the composer: what the agent asks or shows right now ----
+
+  promptCard(p, t) {
+    const mono = settings().font_family;
+    return v_flex().w_full().gap(10).p(14).rounded(14).bg(t.surface).border_1().border_color(t.blocked + "88")
+      .child(h_flex().gap(8).items_center()
+        .child(svg(ICON("alert")).size(14).text_color(t.blocked))
+        .child(div().text_size(13).font_semibold().text_color(t.foreground).child(this.agentName() + " needs you")))
+      .when(Boolean(p.q), (el) => el.child(div().max_h(140).overflow_hidden().text_size(12.5).text_color(t.muted).when(Boolean(mono), (d) => d.font_family(mono)).child(p.q)))
+      .child(v_flex().w_full().gap(6).children((p.options ?? []).map((o, j) => h_flex().id("yzc-opt-" + j).px(12).h(32).gap(10)
+        .items_center().rounded(9).cursor_pointer()
+        .bg(j === p.sel ? t.solid : t.raised).text_color(j === p.sel ? t.solid_foreground : t.foreground)
+        .hover((s) => s.opacity(0.88))
+        .on_click((_e, cx) => { this.answer(j); cx.notify(); })
+        .child(div().flex_none().w(14).text_size(11).opacity(0.65).child(String(j + 1)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(o)))));
+  }
+
+  // A panel the agent opened (/usage, /status, …): its screen text, with the keys it names.
+  panelCard(p, t) {
+    const mono = settings().font_family;
+    const key = (id, label, keys) => div().id("yzc-pk-" + id).px(8).h(24).flex().items_center().rounded(6).bg(t.raised)
+      .text_size(11.5).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.keys(keys); cx.notify(); }).child(label);
+    return v_flex().w_full().rounded(14).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
+      .child(div().id("yzc-panel").max_h(300).overflow_y_scrollbar().p(12).text_size(11.5).text_color(t.foreground)
+        .when(Boolean(mono), (d) => d.font_family(mono)).child((p.lines ?? []).join("\n")))
+      .child(h_flex().px(10).py(8).gap(6).items_center().border_t_1().border_color(t.border)
+        .child(key("up", "↑", ["up"])).child(key("down", "↓", ["down"]))
+        .child(key("left", "←", ["left"])).child(key("right", "→", ["right"]))
+        .child(div().flex_1().min_w(0).truncate().px(4).text_size(11).text_color(t.dim).child(p.hint ?? ""))
+        .child(key("esc", "Close", ["esc"])));
+  }
+
+  menuView(m, t) {
+    const n = m.items.length;
+    const from = Math.max(0, Math.min(m.sel - Math.floor(MENU_ROWS / 2), n - MENU_ROWS));
+    const rows = m.items.slice(from, from + MENU_ROWS);
+    const mono = settings().font_family;
+    return v_flex().w_full().p(6).gap(2).rounded(14).bg(t.popover).border_1().border_color(t.border)
+      .child(div().px(8).pt(2).pb(4).text_size(11).text_color(t.dim).child(m.kind === "at" ? "Files" : "Commands and skills"))
+      .children(rows.map((it, j) => {
+        const sel = from + j === m.sel;
+        return h_flex().id("yzc-menu-" + (from + j)).px(8).h(30).gap(10).items_center().rounded(8).cursor_pointer()
+          .when(sel, (el) => el.bg(t.selected))
+          .hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.pick(it); this.input.focus(); cx.notify(); })
+          .child(div().flex_none().max_w(360).truncate().text_size(12.5).text_color(t.foreground)
+            .when(m.kind === "at" && Boolean(mono), (d) => d.font_family(mono)).child(it.label))
+          .when(Boolean(it.hint), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(it.hint)))
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(it.desc ?? ""))
+          .when(it.kind === "skill", (el) => el.child(div().flex_none().px(6).h(16).flex().items_center().rounded(4).bg(t.raised)
+            .text_size(10).text_color(t.dim).child("skill")));
+      }));
+  }
+
+  // How full the context window is: tokens from the session, the window from it or from
+  // the agent's own footer (pi and codex print a percentage there).
+  context() {
+    const u = this.state?.usage ?? {};
+    const sc = this.state?.screen ?? {};
+    const win = u.win ?? sc.win ?? null;
+    if (u.ctx && win) return { share: u.ctx / win, tip: tokens(u.ctx) + " of " + tokens(win) + " tokens" };
+    if (sc.ctxPct !== undefined) return { share: sc.ctxPct / 100, tip: win ? Math.round(sc.ctxPct) + "% of " + tokens(win) + " tokens" : "" };
+    if (u.ctx) return { share: null, tip: tokens(u.ctx) + " tokens; the window's size isn't known" , text: tokens(u.ctx) };
+    return null;
+  }
+
+  // KokonutUI's context meter: a ring and the share, amber near the limit and red at it.
+  meter(t) {
+    const c = this.context();
+    if (!c) return null;
+    const color = c.share === null ? t.muted : c.share >= 0.9 ? RED(t) : c.share >= 0.7 ? t.blocked : t.foreground;
+    const step = !c.share ? 0 : Math.min(100, Math.max(5, Math.round(c.share * 20) * 5));
+    const ring = div().relative().size(16).flex_none()
+      .child(svg(ICON("ring/100")).absolute().top(0).left(0).size(16).text_color(t.border))
+      .when(step > 0, (el) => el.child(svg(ICON("ring/" + String(step).padStart(3, "0"))).absolute().top(0).left(0).size(16).text_color(color)));
+    return h_flex().id("yzc-context").flex_none().h(28).px(10).gap(6).items_center().rounded(14)
+      .hover((st) => st.bg(t.hover)).when(Boolean(c.tip), (el) => el.tooltip("Context · " + c.tip))
+      .child(ring)
+      .child(div().text_size(12).font_medium().text_color(color).child(c.share === null ? c.text : Math.round(c.share * 100) + "%"));
+  }
+
+  composer(t, ready) {
+    const m = this.menu;
+    const s = this.state;
+    const working = Boolean(s?.working) || this.waiting();
+    const chip = (id, label, tip, onClick) => div().id(id).flex_none().size(28).flex().items_center().justify_center().rounded(14)
+      .text_size(13).font_medium().text_color(t.muted).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
+      .tooltip(tip).on_click((_e, cx) => { onClick(); cx.notify(); }).child(label);
+    const action = working
+      ? div().id("yzc-stop").flex_none().size(30).flex().items_center().justify_center().rounded(15).bg(t.raised).cursor_pointer()
+        .hover((st) => st.opacity(0.85)).tooltip("Stop (Esc in the agent)").on_click((_e, cx) => { this.keys(["esc"]); cx.notify(); })
+        .child(svg(ICON("stop")).size(13).text_color(t.foreground))
+      : div().id("yzc-send").flex_none().size(30).flex().items_center().justify_center().rounded(15).bg(t.solid).cursor_pointer()
+        .hover((st) => st.opacity(0.85)).tooltip("Send (Enter)")
+        .on_click((_e, cx) => { const text = this.input.value().trim(); if (text) { this.input.set_value(""); this.send(text); } cx.notify(); })
+        .child(svg(ICON("send")).size(14).text_color(t.solid_foreground));
+    const meter = this.meter(t);
+    // The model the agent answers with, where KokonutUI's prompt puts its model picker.
+    const model = s?.model ? h_flex().id("yzc-model").flex_none().min_w(0).max_w(240).h(28).px(8).gap(6).items_center()
+      .tooltip("Model · " + s.model)
+      .child(svg(ICON("sparkle")).flex_none().size(12).text_color(t.muted))
+      .child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(s.model)) : null;
+    return v_flex().w_full().max_w(COLUMN).gap(8)
+      .when(Boolean(s?.panel), (el) => el.child(this.panelCard(s.panel, t)))
+      .when(Boolean(s?.prompt), (el) => el.child(this.promptCard(s.prompt, t)))
+      .when(Boolean(m) && m.items.length > 0, (el) => el.child(this.menuView(m, t)))
+      .when(Boolean(this.notice), (el) => el.child(h_flex().px(12).py(6).gap(8).rounded(10).bg(t.blocked + "14")
+        .text_size(12).text_color(t.blocked).child(div().flex_1().min_w(0).child(this.notice))))
+      .child(v_flex().id("yzc-composer").w_full().rounded(18).border_1()
+        .border_color(this.inputFocused ? t.accent + "99" : t.border).bg(t.surface)
+        .when(Boolean(m) && m.items.length > 0, (el) => el.key_context("YzcMenu"))
+        .on_action("yzc_menu_up", (_e, cx) => { this.menuMove(-1); cx.notify(); })
+        .on_action("yzc_menu_down", (_e, cx) => { this.menuMove(1); cx.notify(); })
+        .on_action("yzc_menu_pick", (_e, cx) => { this.pick(this.menu?.items[this.menu.sel]); cx.notify(); })
+        .on_action("yzc_menu_close", (_e, cx) => { this.closeMenu(); cx.notify(); })
+        .when(!ready, (el) => el.opacity(0.6))
+        .child(Textarea.new(this.input).w_full().px(16).pt(13).pb(4).border_0().bg("#00000000").text_size(13.5).text_color(t.foreground))
+        .child(h_flex().px(10).pb(10).gap(4).items_center()
+          .child(chip("yzc-at", "@", "Add a file", () => this.insert("@")))
+          .child(chip("yzc-slash", "/", "Commands and skills", () => { if (!this.input.value()) this.insert("/"); }))
+          .when(Boolean(model), (el) => el.child(model))
+          .child(div().flex_1())
+          .when(Boolean(meter), (el) => el.child(meter))
+          .child(div().flex_none().w(4))
+          .child(action)));
+  }
+
+  // ---- drawing ----
+
+  render(cx) {
+    // Another tab is focused than the one whose terminal opened the chat: put the chat away, so that
+    // tab shows its terminals. The face stays on, and that terminal's header brings it back.
+    const owner = panes().find((x) => x.terminal === shared("yuzora-chat.terminal"));
+    const f = focused();
+    if (!(owner && chatFaces().includes(owner.terminal)) && this.isShown() && !this.adopting) {
+      // Shown with no terminal behind it (a layout restored with the chat up): it is the face
+      // of the one it shows.
+      const t = this.target();
+      if (t) {
+        this.adopting = true;
+        Promise.resolve().then(() => { this.adopting = false; setChatFace(t, true); setShared("yuzora-chat.terminal", t); });
+      }
+    }
+    // Another tab whose agent shows its chat: the chat moves to it, without its terminal first.
+    const there = owner && f && owner.tab !== f.tab ? panes().find((x) => x.tab === f.tab && chatFaces().includes(x.terminal)) : null;
+    if (there && this.isShown() && !this.moving) {
+      this.moving = true;
+      Promise.resolve().then(() => { this.moving = false; setShared("yuzora-chat.terminal", there.terminal); });
+    }
+    if (!there && owner && f && owner.tab !== f.tab && chatFaces().includes(owner.terminal) && this.isShown()) {
+      if (!this.leaving) {
+        this.leaving = true;
+        this.hovered = false;
+        Promise.resolve().then(() => { this.leaving = false; run("layout.select", { stack: "view", child: "main" }); });
+      }
+      return div().size_full().bg(theme().background);
+    }
+    const want = this.target();
+    if (want !== this.want) { this.swap(want); this.poke(); }
+    const shown = this.isShown();
+    if (shown !== this.shown) { this.shown = shown; this.poke(); }
+    const t = theme();
+    const p = this.pane();
+    const ready = this.conn === "ready" && this.state && AGENTS.has(this.state.agent);
+    return v_flex().id("yzc-root").key_context("YzcRoot").size_full().min_h(0).bg(t.background)
+      .on_action("yzc_terminal", () => this.toTerminal())
+      .child(div().h(32).flex_none().w_full().border_b_1().border_color(t.border).child(p ? paneHeader(p, {
+        face: "chat",
+        hovered: this.hovered,
+        chat: true,
+        on: {
+          hover: (hovered, cx) => { this.hovered = hovered; cx.notify(); },
+          focus: () => this.input.focus(),
+          face: (face) => { if (face === "terminal") this.toTerminal(); },
+          split: (direction) => { this.toTerminal(); run("pane.split", { direction, pane: p.pane }); },
+          zoom: () => { this.toTerminal(); run("pane.zoom", { pane: p.pane }); },
+          close: () => { run("pane.close", { pane: p.pane }); setShared("yuzora-chat.terminal", null); this.toTerminal(); },
+        },
+      }) : h_flex().size_full().px(14).items_center().justify_between().text_size(12.5).text_color(t.muted)
+        .child("Chat")
+        .child(div().id("yzc-back").px(8).h(22).flex().items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.toTerminal(); cx.notify(); }).child("Back to the terminal"))))
+      .child(ready ? this.thread(t) : this.empty(t))
+      .child(h_flex().w_full().flex_none().justify_center().px(20).pb(16).pt(6).child(this.composer(t, Boolean(ready))));
+  }
+
+  empty(t) {
+    // Starting or loading usually takes a moment: nothing then, rather than a notice that flashes by.
+    const since = this.conn === "starting" ? this.connAt : this.conn === "ready" && this.want && !this.state ? this.watchAt : 0;
+    if (since && Date.now() - since < QUIET_MS) return div().flex_1().min_h(0);
+    let title = "Starting the chat service…", detail = "";
+    if (this.conn === "error") { title = "The chat service isn't running"; detail = this.error ?? ""; }
+    else if (this.conn === "ready" && !this.want) { title = "No agent in this tab"; detail = "The chat reads Antigravity, Claude Code, Codex and pi sessions. Start one in this tab, then come back."; }
+    else if (this.conn === "ready" && this.state && !AGENTS.has(this.state.agent)) {
+      title = "Not an agent session the chat can read";
+      detail = "The chat reads Antigravity, Claude Code, Codex and pi sessions.";
+    } else if (this.conn === "ready") title = "Loading the session…";
+    return v_flex().flex_1().min_h(0).items_center().justify_center().gap(8).px(40)
+      .child(svg(ICON("chat")).size(28).text_color(t.dim))
+      .child(div().text_size(14).font_semibold().text_color(t.foreground).child(title))
+      .when(Boolean(detail), (el) => el.child(div().max_w(460).text_size(12.5).text_color(t.muted).child(detail)));
+  }
+}

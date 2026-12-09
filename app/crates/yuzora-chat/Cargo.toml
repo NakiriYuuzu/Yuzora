@@ -1,0 +1,25 @@
+[package]
+name = "yuzora-chat"
+description = "The yuzora-chat layout's sidecar: reads an agent's own session and screen (Antigravity, Claude Code, Codex, pi) and serves them to the chat view. Runs as a child of the Yuzora executable."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+# notify, ignore, memchr and getrandom are in the lock already.
+notify = "7"
+ignore = "0.4"
+memchr = "2"
+getrandom = "0.3"
+# Mermaid is drawn in this child, never in the app (as repo SVGs are, crates/yuzora-files/src/svg.rs).
+mermaid-rs-renderer = { version = "0.3.1", default-features = false, features = ["png"] }
+resvg = { version = "0.47.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+
+[dev-dependencies]
+proptest = "1"
+
+# The #[kani::proof]s in src/ run with `cargo kani -p yuzora-chat`.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

@@ -1,0 +1,230 @@
+//! Mermaid blocks in agent replies, drawn to PNG files for the chat view.
+//!
+//! The chat view shows images only from files, so each diagram is drawn once into
+//! <state>/mmd/<hash>.png at 2x (sharp text on Retina) and named by its source and
+//! colors: the same block is never drawn twice.
+
+use mermaid_rs_renderer::{RenderOptions, Theme, render_with_options};
+use resvg::{tiny_skia, usvg};
+use serde_json::Value;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+
+const MAX_SOURCE: usize = 20_000;
+const SCALE: f32 = 2.0;
+/// The longest side, in points, a diagram is drawn at; bigger ones are scaled down.
+const MAX_SIDE: f32 = 2400.0;
+const KEEP: Duration = Duration::from_secs(14 * 24 * 3600);
+const FONT: &str = "'Helvetica Neue', Helvetica, Arial, sans-serif";
+
+/// The chat theme's colors a diagram takes ("#rrggbb").
+#[derive(Hash)]
+pub struct Colors {
+    pub bg: String,
+    pub fill: String,
+    pub text: String,
+    pub line: String,
+    pub border: String,
+}
+
+impl Colors {
+    pub fn from_json(v: &Value) -> Colors {
+        let c = |k: &str, d: &str| v[k].as_str().filter(|s| s.starts_with('#')).unwrap_or(d).to_string();
+        Colors {
+            bg: c("bg", "#1c1c1f"),
+            fill: c("fill", "#2a2a2e"),
+            text: c("text", "#e6e6e6"),
+            line: c("line", "#9a9aa0"),
+            border: c("border", "#5a5a60"),
+        }
+    }
+
+    fn light(&self) -> bool {
+        let hex = |i: usize| u8::from_str_radix(self.bg.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f32;
+        0.2126 * hex(1) + 0.7152 * hex(3) + 0.0722 * hex(5) > 140.0
+    }
+}
+
+fn theme(c: &Colors) -> Theme {
+    let mut t = if c.light() { Theme::modern() } else { Theme::dark() };
+    let set = |s: &str| s.to_string();
+    t.font_family = set(FONT);
+    t.font_size = 14.0;
+    t.background = set(&c.bg);
+    t.primary_color = set(&c.fill);
+    t.secondary_color = set(&c.fill);
+    t.tertiary_color = set(&c.bg);
+    t.primary_text_color = set(&c.text);
+    t.text_color = set(&c.text);
+    t.primary_border_color = set(&c.border);
+    t.line_color = set(&c.line);
+    t.edge_label_background = set(&c.bg);
+    t.cluster_background = set(&c.bg);
+    t.cluster_border = set(&c.border);
+    t.sequence_actor_fill = set(&c.fill);
+    t.sequence_actor_border = set(&c.border);
+    t.sequence_actor_line = set(&c.line);
+    t.sequence_note_fill = set(&c.fill);
+    t.sequence_note_border = set(&c.border);
+    t.sequence_activation_fill = set(&c.fill);
+    t.sequence_activation_border = set(&c.border);
+    t.pie_title_text_color = set(&c.text);
+    t.pie_section_text_color = set(&c.text);
+    t.pie_legend_text_color = set(&c.text);
+    t.pie_stroke_color = set(&c.bg);
+    t.pie_outer_stroke_color = set(&c.border);
+    t
+}
+
+fn fonts() -> Arc<usvg::fontdb::Database> {
+    static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        Arc::new(db)
+    })
+    .clone()
+}
+
+/// A drawn diagram: its file under the state directory and its size in points.
+#[derive(Debug, PartialEq)]
+pub struct Drawn {
+    pub file: String,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Draws `src` into `<state>/mmd/`, or finds it there from an earlier time.
+pub fn draw(src: &str, colors: &Colors, state: &Path) -> Result<Drawn, String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let src = src.trim();
+    if src.is_empty() {
+        return Err("empty diagram".into());
+    }
+    if src.len() > MAX_SOURCE {
+        return Err(format!("diagram longer than {MAX_SOURCE} bytes"));
+    }
+    let mut h = DefaultHasher::new();
+    (src, colors, env!("CARGO_PKG_VERSION")).hash(&mut h);
+    let name = format!("{:016x}", h.finish());
+    let dir = state.join("mmd");
+    let png = dir.join(format!("{name}.png"));
+    let file = format!("mmd/{name}.png");
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((w, h)) = png_size(&png) {
+        return Ok(Drawn { file, w: w as f32 / SCALE, h: h as f32 / SCALE });
+    }
+    let svg = std::panic::catch_unwind(|| {
+        render_with_options(src, RenderOptions { theme: theme(colors), ..Default::default() })
+    })
+    .map_err(|_| "the diagram couldn't be laid out".to_string())?
+    .map_err(|e| e.to_string().lines().next().unwrap_or("").to_string())?;
+    let opt = usvg::Options {
+        font_family: "Helvetica Neue".into(),
+        fontdb: fonts(),
+        // A diagram never loads anything: no files, no data URIs.
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    };
+    let tree = usvg::Tree::from_str(&svg, &opt).map_err(|e| e.to_string())?;
+    let size = tree.size();
+    let fit = (MAX_SIDE / size.width().max(size.height())).min(1.0);
+    let (pw, ph) = ((size.width() * fit * SCALE).ceil() as u32, (size.height() * fit * SCALE).ceil() as u32);
+    let mut pixmap = tiny_skia::Pixmap::new(pw.max(1), ph.max(1)).ok_or("diagram too large")?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(fit * SCALE, fit * SCALE), &mut pixmap.as_mut());
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("{name}.tmp"));
+    pixmap.save_png(&tmp).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &png).map_err(|e| e.to_string())?;
+    Ok(Drawn { file, w: pw as f32 / SCALE, h: ph as f32 / SCALE })
+}
+
+/// Width and height from a PNG's header.
+fn png_size(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut head = [0u8; 24];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if &head[1..4] != b"PNG" {
+        return None;
+    }
+    let be = |i: usize| u32::from_be_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
+    Some((be(16), be(20)))
+}
+
+/// Removes diagrams nobody has drawn for two weeks.
+pub fn prune(state: &Path) {
+    let Ok(rd) = std::fs::read_dir(state.join("mmd")) else { return };
+    let now = SystemTime::now();
+    for e in rd.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok());
+        if old.is_some_and(|d| d > KEEP) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn colors() -> Colors {
+        Colors::from_json(&serde_json::json!({"bg": "#202024"}))
+    }
+
+    #[test]
+    fn a_flowchart_is_drawn_once_and_found_the_second_time() {
+        let dir = std::env::temp_dir().join(format!("yzc-mmd-{}", std::process::id()));
+        let src = "flowchart LR\n  A[User] --> B[Agent]\n  B --> C[Shell]";
+        let a = draw(src, &colors(), &dir).unwrap();
+        assert!(a.file.starts_with("mmd/") && a.file.ends_with(".png"));
+        assert!(a.w > 100.0 && a.h > 20.0, "{a:?}");
+        let modified = std::fs::metadata(dir.join(&a.file)).unwrap().modified().unwrap();
+        let b = draw(src, &colors(), &dir).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(std::fs::metadata(dir.join(&b.file)).unwrap().modified().unwrap(), modified);
+        let other = draw(src, &Colors::from_json(&serde_json::json!({"bg": "#ffffff"})), &dir).unwrap();
+        assert_ne!(other.file, a.file);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_isnt_a_diagram_is_an_error_not_a_panic() {
+        let dir = std::env::temp_dir().join(format!("yzc-mmd-bad-{}", std::process::id()));
+        assert!(draw("", &colors(), &dir).is_err());
+        assert!(draw(&"x".repeat(MAX_SOURCE + 1), &colors(), &dir).is_err());
+        let _ = draw("flowchart LR\n  A[[[ --> ", &colors(), &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_diagram_cannot_read_files() {
+        let dir = std::env::temp_dir().join(format!("yzc-mmd-img-{}", std::process::id()));
+        let src = "flowchart LR\n  A[\"<img src='/etc/hosts'>\"] --> B";
+        let _ = draw(src, &colors(), &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_same_diagram_drawn_at_once_from_many_threads_is_one_file() {
+        let dir = std::env::temp_dir().join(format!("yzc-mmd-many-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = "flowchart TD\n  A[全形] --> B[🙂]";
+        let drawn: Vec<Drawn> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..8).map(|_| s.spawn(|| draw(src, &colors(), &dir).unwrap())).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(drawn.iter().all(|d| *d == drawn[0]), "{drawn:?}");
+        let files: Vec<String> = std::fs::read_dir(dir.join("mmd"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into())
+            .collect();
+        assert_eq!(files, [drawn[0].file.trim_start_matches("mmd/")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 27e193e637bbbd37c45fc431d83930ce89d03a0be701b16519127bfcb7daa83b # shrinks to (f, (line, _)) = (Agy, ("⠋ Editing (esc to interrupt)", "Editing")), above = [], blank = 0

@@ -160,6 +160,7 @@ const LAYOUTS: &[(&str, &str)] = &[
     ("yuzora", include_str!("../defaults/layouts/yuzora.json")), // yuzora: the default layout
     ("terminals", include_str!("../defaults/layouts/terminals.json")),
     ("win98", include_str!("../defaults/layouts/win98.json")),
+    ("yuzora-chat", include_str!("../defaults/layouts/yuzora-chat.json")), // yuzora: Herdr's main with a chat face
 ];
 
 /// Pictures shipped layouts name as their `preview`, written beside them.
