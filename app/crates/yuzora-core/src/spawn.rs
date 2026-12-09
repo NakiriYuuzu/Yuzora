@@ -491,9 +491,9 @@ mod tests {
         ("app/src/core_bin.rs", "bundle_completion_writable", 1, "/bin/sh -c 'test -w' (upstream 0.1.15; /bin/test before): only the macOS core bundle completion calls it (`ensure_core_bundle`)"),
         ("app/src/update.rs", "relaunch_expected", 1, "the `#[cfg(unix)]` variant (`sh`); the Windows one uses `spawn::command`"),
         ("yuzora-chat/src/hc.rs", "command", 1, "the chat sidecar's child (`--hc`); inside the app (Windows) `hc::Bin::app` uses the app's `core_bin::command`"),
-        ("yuzora-chat/src/host.rs", "open_paths", 1, "`#[cfg(unix)]` (lsof); Windows has none"),
-        ("yuzora-chat/src/host.rs", "children", 1, "`#[cfg(unix)]` (pgrep); Windows has none"),
-        ("yuzora-chat/src/host.rs", "process_start", 1, "`#[cfg(unix)]` (ps); Windows has none"),
+        ("yuzora-chat/src/host.rs", "open_paths", 1, "macOS only (lsof); Linux reads /proc, Windows asks the Restart Manager (`host/win.rs`)"),
+        ("yuzora-chat/src/host.rs", "children", 1, "macOS only (pgrep); Linux reads /proc, Windows takes a Toolhelp snapshot (`host/win.rs`)"),
+        ("yuzora-chat/src/host.rs", "process_start", 1, "macOS only (ps); Linux reads /proc, Windows asks GetProcessTimes (`host/win.rs`)"),
         // Delegated: checked on their own below.
         ("yuzora-files/src/svg/process.rs", "start", 1, "`prepare` sets CREATE_NO_WINDOW on Windows before the spawn (checked in prepare_sets_the_flag)"),
     ];

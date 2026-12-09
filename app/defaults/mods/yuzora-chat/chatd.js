@@ -1,6 +1,6 @@
 // The connection to yuzora-chatd. Starts it under herdr-core when it isn't running (a child
-// of this Yuzora executable, crates/yuzora-chat; on Windows, inside the app), then keeps one
-// socket: requests answer by id, everything else is an event.
+// of this Yuzora executable, crates/yuzora-chat; on Windows, inside the app, which says where
+// it listens), then keeps one socket: requests answer by id, everything else is an event.
 import net from "net";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
@@ -79,36 +79,46 @@ export class Chatd {
   }
 
   async start() {
-    // On Windows it runs inside the app: a child would open a console window, and herdr-core
-    // may run in WSL, out of a Windows program's reach.
-    if (window()?.platform === "windows") { serveHere(); return; }
     const { app, hc: core } = programs();
     if (!app) throw new Error("couldn't find the Yuzora executable");
     // One sidecar per app home: Herdr and Yuzora on the same core each start their own.
     const name = "yuzora-chatd-" + hash(appHome()).toString(16);
+    await fs.mkdir(this.dir(), { recursive: true });
     await hc(["kill", name]).catch(() => {});
     await hc(["rm", name]).catch(() => {});
+    // Without a core of its own to name, the sidecar looks for hc as the app does.
     const r = await hc(["run", "--bg", "--json", "--no-parent", "--name", name, "--label", "app=yuzora-chat",
-      "--cwd", appHome(), "--", app, "--yuzora-chatd", "--hc", core, "--state", this.dir(), "--idle-exit", "600"]);
-    if (r.code !== 0) throw new Error("couldn't start yuzora-chatd: " + (r.stderr || r.stdout).trim());
+      "--cwd", appHome(), "--", app, "--yuzora-chatd", ...(core ? ["--hc", core] : []), "--state", this.dir(),
+      "--idle-exit", "600"]);
+    if (r.code !== 0) {
+      const why = (r.stderr || r.stdout || "").trim();
+      throw new Error("couldn't start the chat service" + (why ? ": " + why : ` (hc run exited ${r.code})`));
+    }
   }
 
   // Connects, starting the sidecar if needed; then reads until it closes, handing events to onEvent.
   async open(cx, onEvent, onClose) {
-    let info = await this.info();
-    let ok = false;
-    // One from another version of Yuzora (before an update) is replaced.
-    if (info && info.version === version()) { try { await this.connect(info); ok = true; } catch {} }
-    if (!ok) {
-      const before = info?.token;
-      await this.start();
-      for (let i = 0; i < 50 && !ok; i++) {
-        await sleep(cx, 100);
-        info = await this.info();
-        if (!info || info.token === before) continue;
-        try { await this.connect(info); ok = true; } catch {}
+    if (window()?.platform === "windows") {
+      // It runs inside the app (a child would open a console window, and herdr-core may run
+      // in WSL, out of a Windows program's reach), which says where: chatd.json may be another run's.
+      await this.connect(serveHere());
+    } else {
+      let info = await this.info();
+      let ok = false;
+      // One from another version of Yuzora (before an update) is replaced.
+      if (info && info.version === version()) { try { await this.connect(info); ok = true; } catch {} }
+      if (!ok) {
+        const before = info?.token;
+        await this.start();
+        let why = "";
+        for (let i = 0; i < 50 && !ok; i++) {
+          await sleep(cx, 100);
+          info = await this.info();
+          if (!info || info.token === before) continue;
+          try { await this.connect(info); ok = true; } catch (e) { why = e?.message ?? String(e); }
+        }
+        if (!ok) throw new Error("the chat service didn't answer" + (why ? ": " + why : ""));
       }
-      if (!ok) throw new Error("yuzora-chatd didn't answer");
     }
     this.alive = true;
     cx.spawn(async () => {

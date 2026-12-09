@@ -243,12 +243,30 @@ fn arg_text(v: &Value) -> Option<String> {
 
 /// The first line, clipped, with the home folder as "~".
 pub fn short(s: &str, home: &str) -> String {
-    let home = home.trim_end_matches('/');
-    let s = match s.strip_prefix(home) {
-        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
-        _ => s.to_string(),
+    let s = match in_home(s, home) {
+        Some(rest) => format!("~{rest}"),
+        None => s.to_string(),
     };
     clip(s.trim().lines().next().unwrap_or(""), 240)
+}
+
+/// What follows home in s, where s is in it: a Windows home in any case, with either slash.
+fn in_home<'a>(s: &'a str, home: &str) -> Option<&'a str> {
+    let home = crate::host::plain(home);
+    let home = home.trim_end_matches(['/', '\\']);
+    if home.is_empty() {
+        return None;
+    }
+    let windows = crate::host::windows_path(home);
+    let head = s.get(..home.len())?;
+    let rest = &s[home.len()..];
+    let same = if windows {
+        head.replace('\\', "/").eq_ignore_ascii_case(&home.replace('\\', "/"))
+    } else {
+        head == home
+    };
+    let next = rest.chars().next();
+    (same && (next.is_none() || next == Some('/') || (windows && next == Some('\\')))).then_some(rest)
 }
 
 pub fn humanize(name: &str) -> String {
@@ -383,6 +401,19 @@ mod tests {
         assert_eq!(detail(&json!({"file_path": "/Users/me/a.rs"}), &["file_path"], &[], "/Users/me"), "~/a.rs");
         assert_eq!(detail(&json!({"x": 1, "code": "a\nb"}), &["command"], &[], ""), "a");
         assert_eq!(short("/Users/meow/x", "/Users/me"), "/Users/meow/x");
+    }
+
+    /// Bug: a Windows path never showed under ~: home is "C:\\Users\\me", in any case and either slash.
+    #[test]
+    fn a_windows_path_in_home_is_shown_under_it() {
+        let home = r"C:\Users\me";
+        assert_eq!(short(r"C:\Users\me\proj\a.rs", home), r"~\proj\a.rs");
+        assert_eq!(short("c:/users/ME/proj/a.rs", home), "~/proj/a.rs");
+        assert_eq!(short(r"C:\Users\me", r"\\?\C:\Users\me\"), "~");
+        assert_eq!(short(r"C:\Users\meow\x", home), r"C:\Users\meow\x");
+        assert_eq!(short(r"D:\Users\me\x", home), r"D:\Users\me\x");
+        assert_eq!(short("/home/Me/x", "/home/me"), "/home/Me/x", "elsewhere case counts");
+        assert_eq!(short("/home/me/x", "/home/me/"), "~/x");
     }
 
     #[test]

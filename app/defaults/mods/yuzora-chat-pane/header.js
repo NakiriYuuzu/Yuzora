@@ -54,10 +54,17 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// The folder under ~ when it is in home: a Windows home ("C:\\Users\\me") in any case and
+// with either slash.
 function folder(cwd) {
   if (!cwd) return "";
-  const h = home();
-  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+  const h = (home() || "").replace(/[\\/]+$/, "");
+  if (!h) return cwd;
+  const win = /^[A-Za-z]:|^\\\\/.test(h);
+  const norm = s => s.replace(/\\/g, "/").toLowerCase();
+  const head = cwd.slice(0, h.length), rest = cwd.slice(h.length);
+  const same = win ? norm(head) === norm(h) : head === h;
+  return same && (rest === "" || rest[0] === "/" || (win && rest[0] === "\\")) ? "~" + rest : cwd;
 }
 
 function programInk(theme, background) {

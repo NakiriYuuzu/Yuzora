@@ -2,44 +2,96 @@
 //! the codex process, or by the app-server daemon it hands its turns to. Lines are {"timestamp","type","payload"}: response_item
 //! (the conversation as the model sees it) and event_msg (turns, token counts).
 
+use crate::agent::Proc;
 use crate::chat::{Kind, Log, clip, detail, humanize, short};
 use crate::host::{Look, same_dir};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// The rollout the process has open. A subagent's rollout (it names a parent thread)
-/// can be open beside it; the newest root thread wins. When the process holds none,
-/// a shared app-server daemon runs its turns (Codex 0.174): the rollout is then the
-/// newest root thread for the terminal's folder written since the process started.
-/// That is also how it is found where open files can't be asked (Windows).
-pub fn locate(pid: i64, cwd: &str, born: Option<SystemTime>, look: &dyn Look, home: &Path) -> Option<PathBuf> {
-    held(pid, look).or_else(|| newest(&home.join(".codex/sessions"), cwd, crate::agent::since(pid, born, look)?, look))
+/// The rollout the agent has open. A subagent's rollout (it names a parent thread) can be
+/// open beside it; the newest root thread wins. When its processes hold none, a shared
+/// app-server daemon runs its turns (Codex 0.174): the rollout is then the newest root thread
+/// for the terminal's folder written since the agent started. Where a process's open files can't
+/// be listed (Windows), the Restart Manager says which of the rollouts written since then one
+/// of the terminal's processes holds, before that.
+pub fn locate(r: &Proc, look: &dyn Look, home: &Path) -> Option<PathBuf> {
+    let mut pids = vec![r.pid];
+    let open = look.open_paths(r.pid);
+    let mut asked = !open.is_empty();
+    let mut paths = rollouts(&open);
+    if paths.is_empty() {
+        // Started through a wrapper (node codex.js), or under the terminal's shell (pwsh → node
+        // → codex.exe): a process below holds it.
+        for p in r.below(look) {
+            let open = look.open_paths(p);
+            asked |= !open.is_empty();
+            paths.extend(rollouts(&open));
+            pids.push(p);
+        }
+    }
+    if let Some(p) = root(paths, look) {
+        return Some(p);
+    }
+    let fresh = fresh(&home.join(".codex/sessions"), crate::agent::since(r, look)?, look);
+    if !asked {
+        let all: Vec<PathBuf> = fresh.iter().map(|(_, p)| p.clone()).collect();
+        if let Some(p) = root(look.held_by(&pids, &all), look) {
+            return Some(p);
+        }
+    }
+    pick(&fresh, r.cwd, look)
 }
 
-fn held(pid: i64, look: &dyn Look) -> Option<PathBuf> {
-    let open = |pids: &[i64]| -> Vec<PathBuf> {
-        pids.iter()
-            .flat_map(|&p| look.open_paths(p))
-            .filter(|p| p.contains("/sessions/") && p.ends_with(".jsonl"))
-            .map(PathBuf::from)
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-")))
-            .collect()
-    };
-    let mut paths = open(&[pid]);
-    if paths.is_empty() {
-        // Started through a wrapper (node codex.js): the rollout is held by its child.
-        paths = open(&look.children(pid));
-    }
+/// The rollouts among a process's open files (a Windows path's slashes either way).
+fn rollouts(open: &[String]) -> Vec<PathBuf> {
+    open.iter()
+        .filter(|p| {
+            let p = p.replace('\\', "/");
+            p.contains("/sessions/") && p.ends_with(".jsonl")
+        })
+        .map(PathBuf::from)
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-")))
+        .collect()
+}
+
+/// Of rollouts, the newest root thread's (else the newest).
+fn root(mut paths: Vec<PathBuf>, look: &dyn Look) -> Option<PathBuf> {
     paths.sort();
     paths.dedup();
     let root = |p: &PathBuf| look.first_line(p).is_none_or(|v| v["payload"]["parent_thread_id"].is_null());
     paths.iter().rev().find(|p| root(p)).or(paths.last()).cloned()
 }
 
-/// The newest root rollout for cwd written since `since`, in the last two day folders
-/// (a session that started before midnight is in the day before). Only first lines are read.
+/// The newest root rollout for cwd written since `since`.
+#[cfg(test)]
 fn newest(root: &Path, cwd: &str, since: SystemTime, look: &dyn Look) -> Option<PathBuf> {
+    pick(&fresh(root, since, look), cwd, look)
+}
+
+/// The rollouts written since `since`, newest first, in the last two day folders (a session
+/// that started before midnight is in the day before).
+fn fresh(root: &Path, since: SystemTime, look: &dyn Look) -> Vec<(SystemTime, PathBuf)> {
+    let days = last_dirs(root, 3, look)
+        .into_iter()
+        .flat_map(|y| last_dirs(&y, 12, look))
+        .flat_map(|m| last_dirs(&m, 31, look))
+        .take(2);
+    let mut out: Vec<(SystemTime, PathBuf)> = days
+        .flat_map(|day| look.list(&day))
+        .filter(|e| {
+            !e.dir
+                && e.modified >= since
+                && e.path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+        })
+        .map(|e| (e.modified, e.path))
+        .collect();
+    out.sort_by(|a, b| b.cmp(a));
+    out
+}
+
+/// Of fresh rollouts, the newest root thread for cwd. Only first lines are read, newest first.
+fn pick(fresh: &[(SystemTime, PathBuf)], cwd: &str, look: &dyn Look) -> Option<PathBuf> {
     let real = look.real(cwd);
     let ours = |v: &Value| {
         let p = &v["payload"];
@@ -47,32 +99,7 @@ fn newest(root: &Path, cwd: &str, since: SystemTime, look: &dyn Look) -> Option<
             && p["parent_thread_id"].is_null()
             && p["cwd"].as_str().is_some_and(|c| same_dir(c, cwd) || real.as_deref() == Some(c))
     };
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    let days = last_dirs(root, 3, look)
-        .into_iter()
-        .flat_map(|y| last_dirs(&y, 12, look))
-        .flat_map(|m| last_dirs(&m, 31, look))
-        .take(2);
-    for day in days {
-        for e in look.list(&day) {
-            if e.dir
-                || !e
-                    .path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
-            {
-                continue;
-            }
-            if e.modified < since || best.as_ref().is_some_and(|(t, _)| *t > e.modified) {
-                continue;
-            }
-            if look.first_line(&e.path).is_some_and(|v| ours(&v)) {
-                best = Some((e.modified, e.path));
-            }
-        }
-    }
-    best.map(|(_, p)| p)
+    fresh.iter().find(|(_, p)| look.first_line(p).is_some_and(|v| ours(&v))).map(|(_, p)| p.clone())
 }
 
 /// A folder's subfolders, newest name first, at most n.

@@ -1,8 +1,10 @@
 //! Where an agent runs, and how the sidecar looks there. Files on this computer
-//! are read directly. Another machine (a terminal address like `box/t3`) and, on
-//! Windows with WSL, the distribution herdr-core runs in are read through
-//! herdr-core: each look is one `machine.exec` of a short `sh` script there,
-//! over one long-lived `hc connect` per machine.
+//! are read directly, and its processes asked without starting a program where the
+//! system lets (Linux's /proc, Windows' process snapshot and Restart Manager).
+//! Another machine (a terminal address like `box/t3`) and, on Windows with WSL, the
+//! distribution herdr-core runs in are read through herdr-core: each look is one
+//! `machine.exec` of a short `sh` script there (PowerShell on a Windows machine,
+//! which has no sh), over one long-lived `hc connect` per machine.
 
 use crate::files;
 use crate::hc;
@@ -36,12 +38,39 @@ pub enum Shape {
 
 /// What finding and following a session needs of the machine the agent runs on.
 pub trait Look: Send + Sync {
-    /// The files a process has open; empty where that can't be asked (Windows).
+    /// The files a process has open; empty where that can't be listed (Windows: `held_by` asks
+    /// about given files instead).
     fn open_paths(&self, pid: i64) -> Vec<String>;
     /// A process's children.
     fn children(&self, pid: i64) -> Vec<i64>;
+    /// The processes below one, nearest first: at most DEPTH generations, MAX_BELOW of them.
+    fn descendants(&self, pid: i64) -> Vec<i64> {
+        let mut out = Vec::new();
+        let mut level = vec![pid];
+        for _ in 0..DEPTH {
+            let mut next = Vec::new();
+            for p in level {
+                for c in self.children(p) {
+                    if c != pid && !out.contains(&c) && out.len() < MAX_BELOW {
+                        out.push(c);
+                        next.push(c);
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+        }
+        out
+    }
+    /// Of files, those a process in pids has open.
+    fn held_by(&self, pids: &[i64], files: &[PathBuf]) -> Vec<PathBuf> {
+        let open: Vec<String> = pids.iter().flat_map(|&p| self.open_paths(p)).collect();
+        files.iter().filter(|f| open.iter().any(|o| same_path(Path::new(o), f))).cloned().collect()
+    }
     /// When a process started, by the clock of the machine it runs on (its files' times go by the
-    /// same clock); None where that can't be asked (Windows).
+    /// same clock); None where that can't be asked.
     fn process_start(&self, pid: i64) -> Option<SystemTime>;
     /// A folder's real path.
     fn real(&self, dir: &str) -> Option<String>;
@@ -92,12 +121,45 @@ impl Look for Local {
         String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix('n')).map(str::to_string).collect()
     }
 
+    /// Not listed on Windows: `held_by` asks the Restart Manager about the files instead.
     #[cfg(windows)]
     fn open_paths(&self, _pid: i64) -> Vec<String> {
         Vec::new()
     }
 
-    #[cfg(unix)]
+    #[cfg(windows)]
+    fn held_by(&self, pids: &[i64], files: &[PathBuf]) -> Vec<PathBuf> {
+        files.iter().filter(|f| win::users(f).iter().any(|u| pids.contains(u))).cloned().collect()
+    }
+
+    /// From /proc/<pid>/task/*/children; where the kernel keeps none, from every process's stat.
+    #[cfg(target_os = "linux")]
+    fn children(&self, pid: i64) -> Vec<i64> {
+        let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut listed = false;
+        for t in tasks.flatten() {
+            if let Ok(s) = std::fs::read_to_string(t.path().join("children")) {
+                listed = true;
+                out.extend(s.split_whitespace().filter_map(|c| c.parse::<i64>().ok()));
+            }
+        }
+        if !listed {
+            let Ok(all) = std::fs::read_dir("/proc") else { return Vec::new() };
+            for e in all.flatten() {
+                let Some(p) = e.file_name().to_str().and_then(|n| n.parse::<i64>().ok()) else { continue };
+                let stat = std::fs::read_to_string(e.path().join("stat")).ok();
+                if stat.as_deref().and_then(proc_stat).is_some_and(|s| s.ppid == pid) {
+                    out.push(p);
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
     fn children(&self, pid: i64) -> Vec<i64> {
         let Ok(out) = std::process::Command::new("pgrep").args(["-P", &pid.to_string()]).output() else {
             return Vec::new();
@@ -106,20 +168,37 @@ impl Look for Local {
     }
 
     #[cfg(windows)]
-    fn children(&self, _pid: i64) -> Vec<i64> {
-        Vec::new()
+    fn children(&self, pid: i64) -> Vec<i64> {
+        win::table().into_iter().filter(|&(_, parent)| parent == pid).map(|(p, _)| p).collect()
+    }
+
+    /// One snapshot of every process, not one per generation.
+    #[cfg(windows)]
+    fn descendants(&self, pid: i64) -> Vec<i64> {
+        below(&win::table(), pid)
+    }
+
+    /// From /proc/<pid>/stat's start (clock ticks after boot) and /proc/stat's boot time.
+    #[cfg(target_os = "linux")]
+    fn process_start(&self, pid: i64) -> Option<SystemTime> {
+        let st = proc_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)?;
+        let boot = boot_time(&std::fs::read_to_string("/proc/stat").ok()?)?;
+        // SAFETY: sysconf only reads a constant of the system.
+        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        let hz = if hz > 0 { hz as u64 } else { 100 };
+        Some(UNIX_EPOCH + Duration::from_secs(boot) + Duration::from_millis(st.start.saturating_mul(1000) / hz))
     }
 
     /// From ps's elapsed time ([[dd-]hh:]mm:ss).
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "linux")))]
     fn process_start(&self, pid: i64) -> Option<SystemTime> {
         let out = std::process::Command::new("ps").args(["-o", "etime=", "-p", &pid.to_string()]).output().ok()?;
         SystemTime::now().checked_sub(parse_etime(String::from_utf8_lossy(&out.stdout).trim())?)
     }
 
     #[cfg(windows)]
-    fn process_start(&self, _pid: i64) -> Option<SystemTime> {
-        None
+    fn process_start(&self, pid: i64) -> Option<SystemTime> {
+        win::started(pid)
     }
 
     fn real(&self, dir: &str) -> Option<String> {
@@ -232,6 +311,114 @@ pub fn parse_etime(s: &str) -> Option<Duration> {
     Some(Duration::from_secs(days * 86_400 + secs))
 }
 
+/// How many generations below a process `descendants` looks, and how many processes it gives at most.
+pub const DEPTH: usize = 4;
+pub const MAX_BELOW: usize = 64;
+
+/// The processes below root in a (pid, parent) table, nearest first: at most DEPTH generations,
+/// MAX_BELOW of them. A table with a loop in it (a parent's pid reused) ends.
+pub fn below(table: &[(i64, i64)], root: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    let mut level = vec![root];
+    for _ in 0..DEPTH {
+        let next: Vec<i64> = table
+            .iter()
+            .filter(|(p, parent)| level.contains(parent) && *p != root && *p != *parent)
+            .map(|&(p, _)| p)
+            .collect();
+        let mut fresh = Vec::new();
+        for p in next {
+            if !out.contains(&p) && out.len() < MAX_BELOW {
+                out.push(p);
+                fresh.push(p);
+            }
+        }
+        if fresh.is_empty() {
+            break;
+        }
+        level = fresh;
+    }
+    out
+}
+
+/// "<pid> <parent>" lines (ps -A -o pid= -o ppid=, or PowerShell's process list).
+pub fn parse_table(out: &str) -> Vec<(i64, i64)> {
+    out.lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((w.next()?.parse().ok()?, w.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
+/// What /proc/<pid>/stat says of a process: its parent and when it started (clock ticks after boot).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+pub struct ProcStat {
+    pub ppid: i64,
+    pub start: u64,
+}
+
+/// Reads /proc/<pid>/stat. The name between the parentheses may hold anything, spaces and
+/// parentheses too: the fields are counted from its last ")".
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn proc_stat(s: &str) -> Option<ProcStat> {
+    let (_, rest) = s.rsplit_once(')')?;
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    // After the name: state (field 3), ppid (4), …, starttime (22).
+    Some(ProcStat { ppid: f.get(1)?.parse().ok()?, start: f.get(19)?.parse().ok()? })
+}
+
+/// When the system booted, in seconds since 1970, from /proc/stat's btime line.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn boot_time(s: &str) -> Option<u64> {
+    s.lines().find_map(|l| l.strip_prefix("btime ")).and_then(|v| v.trim().parse().ok())
+}
+
+/// A Windows FILETIME (100 ns ticks since 1601) as a time; None before 1970.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn filetime(ticks: u64) -> Option<SystemTime> {
+    const TO_1970: u64 = 116_444_736_000_000_000;
+    let since = ticks.checked_sub(TO_1970)?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(since / 10_000_000) + Duration::from_nanos(since % 10_000_000 * 100))
+}
+
+/// Whether a path is written the Windows way: a drive ("C:…") or a UNC or `\\?\` path.
+pub fn windows_path(s: &str) -> bool {
+    s.as_bytes().get(1) == Some(&b':') || s.starts_with(r"\\")
+}
+
+/// A path as it compares: a Windows one without `\\?\`, with "\\", in lower case and without a
+/// trailing separator, as canonicalize and the file watcher may each write it; another without a
+/// trailing "/".
+pub fn path_key(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if windows_path(&s) {
+        let k = plain(&s).replace('/', "\\").to_lowercase();
+        let t = k.trim_end_matches('\\');
+        if t.len() < k.len() && t.ends_with(':') { format!("{t}\\") } else { t.to_string() }
+    } else {
+        // "/a/" is "/a"; "/" stays.
+        let t = s.trim_end_matches('/');
+        if t.is_empty() && !s.is_empty() { "/".into() } else { t.to_string() }
+    }
+}
+
+/// Whether two paths name the same file (Windows paths in any case and with either slash).
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    path_key(a) == path_key(b)
+}
+
+/// Whether path is dir or inside it.
+pub fn under(path: &Path, dir: &Path) -> bool {
+    let (p, d) = (path_key(path), path_key(dir));
+    if p == d {
+        return true;
+    }
+    let sep = if windows_path(&d) { '\\' } else { '/' };
+    p.strip_prefix(d.as_str()).is_some_and(|rest| d.ends_with(sep) || rest.starts_with(sep))
+}
+
 /// A Windows path without the `\\?\` that canonicalize puts in front of it.
 pub fn plain(p: &str) -> String {
     if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
@@ -243,8 +430,7 @@ pub fn plain(p: &str) -> String {
 
 /// Whether two folders are the same: Windows paths with either slash and in any case.
 pub fn same_dir(a: &str, b: &str) -> bool {
-    let windows = |s: &str| s.as_bytes().get(1) == Some(&b':') || s.starts_with(r"\\");
-    if windows(a) || windows(b) {
+    if windows_path(a) || windows_path(b) {
         let norm = |s: &str| plain(s).replace('/', "\\").trim_end_matches('\\').to_lowercase();
         norm(a) == norm(b)
     } else {
@@ -261,7 +447,8 @@ fn posix(p: &Path) -> String {
 const READ_CAP: u64 = 4 << 20;
 /// The scripts' common start: which stat this machine has (GNU's -c, BSD's -f), as
 /// st, which prints "<mtime> <type>/<name>" for each path given, and mt.
-const STAT: &str = r#"if stat -c %Y . >/dev/null 2>&1; then
+const STAT: &str = r#"export LC_ALL=C
+if stat -c %Y . >/dev/null 2>&1; then
   st() { stat -L -c '%Y %F/%n' -- "$@" 2>/dev/null; }
   mt() { stat -L -c '%Y' -- "$1" 2>/dev/null; }
 else
@@ -277,22 +464,29 @@ else
   "$l" -n -P -Fn -p "$p" 2>/dev/null | sed -n 's/^n//p'
 fi
 exit 0"#;
-const CHILDREN: &str = r#"ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'"#;
+const CHILDREN: &str = r#"LC_ALL=C ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'"#;
+/// Every process and its parent, for the processes below one.
+const TABLE: &str = r#"LC_ALL=C ps -A -o pid= -o ppid= 2>/dev/null"#;
 /// The age, then that machine's time: the start goes by its clock, which may not be this computer's.
-const AGE: &str = r#"ps -o etime= -p "$1" && date +%s"#;
+const AGE: &str = r#"LC_ALL=C ps -o etime= -p "$1" && date +%s"#;
 const REAL: &str = r#"cd -P -- "$1" 2>/dev/null && pwd -P"#;
 const READ: &str = r#"[ -f "$1" ] && [ -r "$1" ] || exit 3
 head -c 1048576 "$1""#;
 const FIRST_LINE: &str = r#"[ -f "$1" ] && [ -r "$1" ] || exit 3
 head -c 1048576 "$1" | head -n 1"#;
+/// Only what is there: a folder that matches nothing leaves the pattern itself, and a broken
+/// link (BSD stat -L tells of the link, GNU's of nothing) is passed over, as here. Once, a broken
+/// link first hid everything after it.
 const LIST: &str = r#"cd -- "$1" 2>/dev/null || exit 0
 set -- *
-[ -e "$1" ] || exit 0
+for f; do shift; [ -e "$f" ] && set -- "$@" "$f"; done
+[ "$#" -gt 0 ] || exit 0
 st "$@"
 exit 0"#;
 const EACH: &str = r#"cd -- "$1" 2>/dev/null || exit 0
 set -- */"$2"
-[ -e "$1" ] || exit 0
+for f; do shift; [ -e "$f" ] && set -- "$@" "$f"; done
+[ "$#" -gt 0 ] || exit 0
 st "$@"
 exit 0"#;
 const MODIFIED: &str = r#"mt "$1""#;
@@ -363,8 +557,11 @@ pub struct Core {
     hc: hc::Bin,
     conn: Mutex<Option<hc::Conn>>,
     home: Mutex<Option<PathBuf>>,
+    /// Whether it is Windows, which has no sh (its scripts run in PowerShell): known after the
+    /// first script.
+    windows: Mutex<Option<bool>>,
     /// The tests run the scripts on this computer instead, with this shell.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     here: Option<&'static str>,
 }
 
@@ -375,7 +572,8 @@ impl Core {
             hc,
             conn: Mutex::new(None),
             home: Mutex::new(None),
-            #[cfg(test)]
+            windows: Mutex::new(None),
+            #[cfg(all(test, unix))]
             here: None,
         }
     }
@@ -385,25 +583,54 @@ impl Core {
         self.on.as_deref().unwrap_or("")
     }
 
-    /// Runs script under `sh` there with args; its output when it exited 0.
-    fn sh(&self, script: &str, args: &[&str], timeout: u32) -> Option<Vec<u8>> {
+    /// Runs script under `sh` there with args, or, on a Windows machine, ps under PowerShell
+    /// (an empty ps: nothing to ask there); its output when it exited 0.
+    fn sh(&self, script: &str, ps: &str, args: &[&str], timeout: u32) -> Option<Vec<u8>> {
         let mut argv = vec!["sh", "-c", script, "sh"];
         argv.extend_from_slice(args);
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         if let Some(shell) = self.here {
             argv[0] = shell;
             return tests::run(&argv);
         }
-        let params = json!({"argv": argv, "on": self.on, "timeout": timeout});
-        let r = self.call(params).ok()?;
-        if r["code"].as_i64() != Some(0) {
-            return None;
+        if !self.windows() {
+            match self.exec(&argv, timeout) {
+                // As app/src/programs.rs tells a Windows machine.
+                Err(e) if e.contains("cannot start sh: program not found") => {
+                    *self.windows.lock().unwrap() = Some(true);
+                }
+                r => {
+                    if r.is_ok() {
+                        *self.windows.lock().unwrap() = Some(false);
+                    }
+                    return r.ok().flatten();
+                }
+            }
         }
-        base64::engine::general_purpose::STANDARD.decode(r["stdout"].as_str()?).ok()
+        if ps.is_empty() {
+            return Some(Vec::new());
+        }
+        let argv = ps::argv(ps, args);
+        self.exec(&argv.iter().map(String::as_str).collect::<Vec<_>>(), timeout).ok().flatten()
     }
 
-    fn sh_stat(&self, script: &str, args: &[&str]) -> Option<Vec<u8>> {
-        self.sh(&format!("{STAT}{script}"), args, 30)
+    /// Whether it is a Windows machine (as far as known).
+    fn windows(&self) -> bool {
+        *self.windows.lock().unwrap() == Some(true)
+    }
+
+    /// Runs a program there: its output when it exited 0, None when it failed; Err when
+    /// herdr-core couldn't run it.
+    fn exec(&self, argv: &[&str], timeout: u32) -> Result<Option<Vec<u8>>, String> {
+        let r = self.call(json!({"argv": argv, "on": self.on, "timeout": timeout}))?;
+        if r["code"].as_i64() != Some(0) {
+            return Ok(None);
+        }
+        Ok(r["stdout"].as_str().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()))
+    }
+
+    fn sh_stat(&self, script: &str, ps: &str, args: &[&str]) -> Option<Vec<u8>> {
+        self.sh(&format!("{STAT}{script}"), ps, args, 30)
     }
 
     fn call(&self, params: Value) -> Result<Value, String> {
@@ -426,34 +653,47 @@ impl Core {
         if let Some(h) = self.home.lock().unwrap().clone() {
             return Some(h);
         }
-        let out = self.sh(r#"printf '%s' "$HOME""#, &[], 30)?;
-        let h = String::from_utf8(out).ok().filter(|h| h.starts_with('/'))?;
+        let out = self.sh(r#"printf '%s' "$HOME""#, ps::HOME, &[], 30)?;
+        let h = String::from_utf8(out).ok().filter(|h| h.starts_with('/') || windows_path(h))?;
         let h = PathBuf::from(h);
         *self.home.lock().unwrap() = Some(h.clone());
         Some(h)
     }
 
-    fn text(&self, script: &str, args: &[&str]) -> String {
-        self.sh(script, args, 30).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    fn text(&self, script: &str, ps: &str, args: &[&str]) -> String {
+        self.sh(script, ps, args, 30).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
     }
 
-    fn entries(&self, script: &str, args: &[&str], base: &Path) -> Vec<Entry> {
-        let out = self.sh_stat(script, args).unwrap_or_default();
+    fn entries(&self, script: &str, ps: &str, args: &[&str], base: &Path) -> Vec<Entry> {
+        let out = self.sh_stat(script, ps, args).unwrap_or_default();
         parse_stat(&String::from_utf8_lossy(&out), base)
     }
 }
 
 impl Look for Core {
+    /// None on a Windows machine.
     fn open_paths(&self, pid: i64) -> Vec<String> {
-        self.text(OPEN_PATHS, &[&pid.to_string()]).lines().map(str::to_string).collect()
+        self.text(OPEN_PATHS, "", &[&pid.to_string()]).lines().map(str::to_string).collect()
     }
 
     fn children(&self, pid: i64) -> Vec<i64> {
-        self.text(CHILDREN, &[&pid.to_string()]).lines().filter_map(|l| l.trim().parse().ok()).collect()
+        let out = self.text(CHILDREN, ps::TABLE, &[&pid.to_string()]);
+        if self.windows() {
+            return parse_table(&out).into_iter().filter(|&(_, parent)| parent == pid).map(|(p, _)| p).collect();
+        }
+        out.lines().filter_map(|l| l.trim().parse().ok()).collect()
+    }
+
+    /// One look at every process there, not one per generation.
+    fn descendants(&self, pid: i64) -> Vec<i64> {
+        below(&parse_table(&self.text(TABLE, ps::TABLE, &[])), pid)
     }
 
     fn process_start(&self, pid: i64) -> Option<SystemTime> {
-        let out = self.text(AGE, &[&pid.to_string()]);
+        let out = self.text(AGE, ps::START, &[&pid.to_string()]);
+        if self.windows() {
+            return UNIX_EPOCH.checked_add(Duration::from_secs(out.trim().parse().ok()?));
+        }
         let mut lines = out.lines();
         let age = parse_etime(lines.next()?.trim())?;
         let now = UNIX_EPOCH + Duration::from_secs(lines.next()?.trim().parse().ok()?);
@@ -461,39 +701,41 @@ impl Look for Core {
     }
 
     fn real(&self, dir: &str) -> Option<String> {
-        let r = self.text(REAL, &[dir]);
+        let r = self.text(REAL, ps::REAL, &[dir]);
         let r = r.trim_end_matches('\n');
         (!r.is_empty()).then(|| r.to_string())
     }
 
     fn read(&self, path: &Path) -> Option<String> {
-        let out = self.sh(READ, &[&posix(path)], 30)?;
+        let out = self.sh(READ, ps::READ, &[&posix(path)], 30)?;
         Some(String::from_utf8_lossy(&out).into_owned())
     }
 
     fn first_line(&self, path: &Path) -> Option<Value> {
-        serde_json::from_slice(&self.sh(FIRST_LINE, &[&posix(path)], 30)?).ok()
+        serde_json::from_slice(&self.sh(FIRST_LINE, ps::FIRST_LINE, &[&posix(path)], 30)?).ok()
     }
 
     fn list(&self, dir: &Path) -> Vec<Entry> {
-        self.entries(LIST, &[&posix(dir)], dir)
+        self.entries(LIST, ps::LIST, &[&posix(dir)], dir)
     }
 
     fn each(&self, dir: &Path, name: &str) -> Vec<Entry> {
-        self.entries(EACH, &[&posix(dir), name], dir)
+        self.entries(EACH, ps::EACH, &[&posix(dir), name], dir)
     }
 
     fn modified(&self, path: &Path) -> Option<SystemTime> {
-        let out = self.sh_stat(MODIFIED, &[&posix(path)])?;
+        let out = self.sh_stat(MODIFIED, ps::MODIFIED, &[&posix(path)])?;
         let secs: u64 = String::from_utf8_lossy(&out).trim().parse().ok()?;
         Some(UNIX_EPOCH + Duration::from_secs(secs))
     }
 
     /// At most READ_CAP bytes at a time: the caller reads on from where this one ended.
     fn read_from(&self, path: &Path, from: u64, tail: u64) -> Option<Chunk> {
-        let args = [posix(path), from.to_string(), READ_CAP.to_string(), tail.to_string()];
+        // PowerShell reads them as 64-bit signed numbers.
+        let n = |v: u64| v.min(i64::MAX as u64).to_string();
+        let args = [posix(path), n(from), n(READ_CAP), n(tail)];
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        parse_chunk(self.sh(READ_FROM, &args, 60)?)
+        parse_chunk(self.sh(READ_FROM, ps::READ_FROM, &args, 60)?)
     }
 
     fn heads(&self, jobs: &[(Shape, PathBuf)]) -> Vec<Vec<(String, String)>> {
@@ -502,7 +744,7 @@ impl Look for Core {
             .flat_map(|(shape, root)| [if *shape == Shape::Skill { "s" } else { "p" }.to_string(), posix(root)])
             .collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = self.sh(HEADS, &args, 30).unwrap_or_default();
+        let out = self.sh(HEADS, ps::HEADS, &args, 30).unwrap_or_default();
         let mut found = parse_heads(&String::from_utf8_lossy(&out));
         found.resize_with(jobs.len(), Vec::new);
         found
@@ -511,14 +753,14 @@ impl Look for Core {
     fn read_all(&self, paths: &[PathBuf]) -> Vec<Option<String>> {
         let args: Vec<String> = paths.iter().map(|p| posix(p)).collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = self.sh(READ_ALL, &args, 30).unwrap_or_default();
+        let out = self.sh(READ_ALL, ps::READ_ALL, &args, 30).unwrap_or_default();
         let mut found = parse_read_all(&String::from_utf8_lossy(&out));
         found.resize(paths.len(), None);
         found
     }
 
     fn index(&self, root: &Path) -> Vec<String> {
-        let out = self.sh(INDEX, &[&posix(root), &INDEX_MAX.to_string()], 60).unwrap_or_default();
+        let out = self.sh(INDEX, ps::INDEX, &[&posix(root), &INDEX_MAX.to_string()], 60).unwrap_or_default();
         parse_index(&String::from_utf8_lossy(&out))
     }
 }
@@ -586,5 +828,11 @@ fn parse_index(out: &str) -> Vec<String> {
         .collect()
 }
 
+mod ps;
+#[cfg(windows)]
+mod win;
+
 #[cfg(test)]
+mod parse_tests;
+#[cfg(all(test, unix))]
 pub(crate) mod tests;

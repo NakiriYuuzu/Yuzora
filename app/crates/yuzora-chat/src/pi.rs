@@ -5,14 +5,16 @@
 //! pi keeps no session file open, so the session is the file for the terminal's
 //! folder that was started (or written) since the process started.
 
+use crate::agent::Proc;
 use crate::chat::{Kind, Log, clip, detail, humanize, plain, utc_ms};
 use crate::host::{Look, same_dir};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn locate(pid: i64, cwd: &str, born: Option<SystemTime>, look: &dyn Look, home: &Path) -> Option<PathBuf> {
-    let since = crate::agent::since(pid, born, look)?;
+pub fn locate(r: &Proc, look: &dyn Look, home: &Path) -> Option<PathBuf> {
+    let since = crate::agent::since(r, look)?;
+    let cwd = r.cwd;
     let root = home.join(".pi/agent/sessions");
     let real = look.real(cwd);
     std::iter::once(cwd)

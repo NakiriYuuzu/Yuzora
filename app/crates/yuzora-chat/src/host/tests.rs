@@ -287,3 +287,94 @@ fn a_look_there_is_one_machine_exec_of_sh_with_its_output_decoded() {
     assert_eq!(c.home(), Some(PathBuf::from("/home/me")), "asked once");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Bug: a folder whose first entry (in glob order) was a broken link listed as empty there,
+/// hiding the transcripts after it.
+#[test]
+fn a_broken_link_first_in_a_folder_hides_nothing_there() {
+    for c in machines() {
+        let root = temp("broken");
+        std::os::unix::fs::symlink(root.join("gone"), root.join("a-broken")).unwrap();
+        put(&root.join("b.jsonl"), "{}\n");
+        put(&root.join("s/c/b.jsonl"), "{}\n");
+        std::os::unix::fs::symlink(root.join("gone"), root.join("s/a-broken")).unwrap();
+        let listed = plainly(c.list(&root));
+        assert_eq!(listed, plainly(LOCAL.list(&root)));
+        assert!(listed.iter().any(|(p, _, _)| p.ends_with("b.jsonl")), "{listed:?}");
+        assert_eq!(plainly(c.each(&root.join("s"), "b.jsonl")), plainly(LOCAL.each(&root.join("s"), "b.jsonl")));
+        assert_eq!(c.each(&root.join("s"), "b.jsonl").len(), 1);
+        let only = temp("only-broken");
+        std::os::unix::fs::symlink(only.join("gone"), only.join("x")).unwrap();
+        assert_eq!(plainly(c.list(&only)), vec![], "a folder with only a broken link");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&only);
+    }
+}
+
+/// An "hc" for a Windows machine: sh can't be started there (as herdr-core says), and
+/// anything else answers with the JSON in answer.
+fn windows_hc(dir: &Path) -> PathBuf {
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'DIR/requests'
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case $line in
+    *'"argv":["sh"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"cannot start sh: program not found"}}\n' "$id";;
+    *) printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$(cat 'DIR/answer')";;
+  esac
+done
+"#;
+    let bin = dir.join("hc");
+    std::fs::write(&bin, script.replace("DIR", &dir.to_string_lossy())).unwrap();
+    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// Bug: a Space on a Windows machine had no chat: every look there was an sh script.
+#[test]
+fn a_windows_machine_is_asked_in_powershell_once_it_has_no_sh() {
+    use base64::Engine as _;
+    let dir = temp("windows");
+    let c = Core::new(hc::Bin::at(windows_hc(&dir)), Some("pc".into()));
+    let answer = |out: &str| {
+        let stdout = base64::engine::general_purpose::STANDARD.encode(out);
+        std::fs::write(dir.join("answer"), json!({"code": 0, "stdout": stdout}).to_string()).unwrap();
+    };
+    let requests = || -> Vec<Value> {
+        std::fs::read_to_string(dir.join("requests")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    };
+    let script = |r: &Value| {
+        let argv: Vec<String> = r["params"]["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect();
+        assert_eq!(argv[..5], ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"]);
+        let wide = base64::engine::general_purpose::STANDARD.decode(&argv[5]).unwrap();
+        String::from_utf16(&wide.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()).unwrap()
+    };
+    answer(r"C:\Users\me");
+    assert_eq!(c.home(), Some(PathBuf::from(r"C:\Users\me")));
+    let r = requests();
+    assert_eq!((r.len(), r[0]["params"]["argv"][0].as_str()), (2, Some("sh")), "sh first, then PowerShell");
+    assert!(script(&r[1]).contains("$env:USERPROFILE"));
+    assert_eq!(r[1]["params"]["on"], "pc");
+
+    answer("hello ü");
+    assert_eq!(c.read(Path::new("C:/Users/me/a b.json")).as_deref(), Some("hello ü"));
+    let r = requests();
+    assert_eq!(r.len(), 3, "known to be Windows: no sh again");
+    let b64 = base64::engine::general_purpose::STANDARD.encode("C:/Users/me/a b.json");
+    assert!(script(&r[2]).contains(&format!("D '{b64}'")), "the path rides as base64");
+
+    answer("1765260000 directory/proj\n1765260001 regular file/t.jsonl\n");
+    let listed = plainly(c.list(Path::new(r"C:\Users\me")));
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&(PathBuf::from(r"C:\Users\me").join("proj"), 1_765_260_000, true)));
+
+    answer("4 1\n10 4\n11 10\n12 99\n");
+    assert_eq!(c.children(4), [10]);
+    assert_eq!(c.descendants(4), [10, 11]);
+    answer("1765260000");
+    assert_eq!(c.process_start(10), Some(UNIX_EPOCH + Duration::from_secs(1_765_260_000)));
+    let before = requests().len();
+    assert_eq!(c.open_paths(10), Vec::<String>::new());
+    assert_eq!(requests().len(), before, "nothing to ask: Windows lists no process's open files");
+    let _ = std::fs::remove_dir_all(&dir);
+}
