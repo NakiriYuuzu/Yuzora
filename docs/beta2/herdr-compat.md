@@ -291,7 +291,7 @@ L9 另開同步 PR（`beta2/l9-upstream-sync`，**必須 merge commit 合併**�
   - 舊的 `stage` 拆分與 `pub(crate) staged_version` 拿掉（`sync-check` 的 RETIRED 列了兩個 marker）：上游的下載步驟做的就是這件事。`staged_version` 裡不在頻道上的 stage 照舊丟掉，但不再去改 `READY`（已不存在），呼叫的人會把回傳的 None 寫進 `state.ready`。
   - swap 失敗的說明：`apply_ready` 握著 updater 的鎖，改用 `note_swap_failure_of(state.ready.clone(), e)`；`status()` 在放開鎖之後才補 `app["failure"]`。`swap_failure()` 會再拿一次鎖，在鎖裡呼叫會卡死。
   - 右下角的提示：上游多了「有新版可下載」的狀態，文字用 Yuzora 的名字。
-- **`frame/settings/main.js`**：Updates 頁採用上游的 Update mode 群組與下載按鈕，App 群組仍是 Yuzora 的標題、不自我更新時的說明、更新失敗那一列與頁尾。頁尾改寫成不提「重新啟動時套用」，因為要看模式。
+- **`frame/settings/main.js`**：Updates 頁採用上游的 Update mode 群組與下載按鈕，App 群組仍是 Yuzora 的標題、不自我更新時的說明、更新失敗那一列與頁尾。頁尾改寫成不提「重新啟動時套用」（要看模式），也不提上方的模式（不自我更新的 build 沒有那一組）。
 - **`update_notes.rs`**：`cache`、`fetch_media` 多了上游的 `manual` 參數；Yuzora 的說明解析與「不從 media.herdr.dev 下載媒體」保留。
 - **`render_tests.rs`**：updates 的假資料同時有上游的新欄位與 Yuzora 的 `stuck`。
 - **上游的 tab 列**：`sheet-tabs` 放不下時在兩側顯示隱藏的 tab 數量。Herdr 的 `main` 與 `yuzora-chat` layout 有；`yuzora` layout 的 `yuzora-shell-tabs` 沒有跟。
