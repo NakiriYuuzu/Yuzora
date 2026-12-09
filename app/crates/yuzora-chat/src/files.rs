@@ -31,12 +31,16 @@ pub fn index(root: &Path) -> Index {
             break;
         }
         let Ok(rel) = entry.path().strip_prefix(root) else { continue };
-        let Some(rel) = rel.to_str() else { continue };
+        // Joined with "/" on every platform, as the chat writes paths (Windows' are "a\\b").
+        let Some(parts) = rel.components().map(|c| c.as_os_str().to_str()).collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        let rel = parts.join("/");
         if rel.is_empty() {
             continue;
         }
         let dir = entry.file_type().is_some_and(|t| t.is_dir());
-        paths.push(if dir { format!("{rel}/") } else { rel.to_string() });
+        paths.push(if dir { format!("{rel}/") } else { rel });
     }
     Index { paths, built: Instant::now() }
 }

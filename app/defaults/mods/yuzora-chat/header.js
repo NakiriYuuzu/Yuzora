@@ -4,7 +4,7 @@
 // Kept in both mods' folders, byte for byte (crates/yuzora-chat/tests/mods.rs checks).
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, theme, home, layout, shared, setShared } from "herdr";
+import { panes, theme, home, layout, shared, setShared, window } from "herdr";
 
 const ICON = (name) => "mods/yuzora-chat/icons/" + name + ".svg";
 
@@ -54,10 +54,17 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// The folder under ~ when it is in home: a Windows home ("C:\\Users\\me") in any case and
+// with either slash.
 function folder(cwd) {
   if (!cwd) return "";
-  const h = home();
-  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+  const h = (home() || "").replace(/[\\/]+$/, "");
+  if (!h) return cwd;
+  const win = /^[A-Za-z]:|^\\\\/.test(h);
+  const norm = s => s.replace(/\\/g, "/").toLowerCase();
+  const head = cwd.slice(0, h.length), rest = cwd.slice(h.length);
+  const same = win ? norm(head) === norm(h) : head === h;
+  return same && (rest === "" || rest[0] === "/" || (win && rest[0] === "\\")) ? "~" + rest : cwd;
 }
 
 function programInk(theme, background) {
@@ -106,11 +113,14 @@ export function paneHeader(p, o) {
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => { cx.stop_propagation(); act(); })
       .child(svg("mods/pane/" + glyph + ".svg").size(14));
+  // The chat's own key back to the terminal (yuzora-chat/main.js binds it while the chat has focus).
+  const back = window()?.platform === "macos" ? "⌘⇧J" : "Ctrl+Shift+J";
   const segment = (face, glyph, label) => {
     const on = o.face === face;
     return h_flex().id(id("seg-" + face)).h(20).px(7).gap(5).items_center().rounded(5).text_size(11).font_medium()
       .when(on, (el) => el.bg(t.background === base.background ? t.raised : t.hover).text_color(t.foreground))
       .when(!on, (el) => el.text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .tooltip(face === "terminal" ? "Switch to the terminal (" + back + ")" : "Switch to the chat")
         .on_click((_e, cx) => { cx.stop_propagation(); o.on.face(face); }))
       .child(svg(ICON(glyph)).size(12)).child(label);
   };

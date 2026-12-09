@@ -11569,12 +11569,14 @@ dependencies = [
  "base64",
  "getrandom 0.3.4",
  "ignore",
+ "libc",
  "memchr",
  "mermaid-rs-renderer",
  "notify",
  "proptest",
  "resvg 0.47.0",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

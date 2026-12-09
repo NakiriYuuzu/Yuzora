@@ -7,9 +7,9 @@
 //! there is no watcher there, so its transcript is read every POLL_IDLE while a view
 //! shows it, every POLL_BUSY while it works.
 
-use crate::agent::Agent;
+use crate::agent::{Agent, Proc};
 use crate::chat::Log;
-use crate::host::{Core, LOCAL, Look};
+use crate::host::{Core, LOCAL, Look, same_path, under};
 use crate::{files, hc, screen};
 use notify::{RecursiveMode, Watcher};
 use serde_json::{Value, json};
@@ -96,8 +96,23 @@ impl Session {
     }
 }
 
+/// A path as watched: its real path, without Windows' `\\?\` (which canonicalize adds and
+/// the events may not carry).
+fn real(p: &Path) -> Option<PathBuf> {
+    let r = std::fs::canonicalize(p).ok()?;
+    Some(PathBuf::from(crate::host::plain(&r.to_string_lossy())))
+}
+
+/// What changed paths touch: (the transcript's folder, a file that names the conversation).
+/// Paths compare as the OS does (Windows: any case, either slash, with or without `\\?\`).
+fn hits<'a>(watching: Option<&Path>, side: impl IntoIterator<Item = &'a Path>, paths: &[PathBuf]) -> (bool, bool) {
+    let binding = side.into_iter().any(|f| paths.iter().any(|p| same_path(p, f)));
+    let transcript = watching.is_some_and(|d| paths.iter().any(|p| under(p, d) || under(d, p)));
+    (transcript, binding)
+}
+
 /// A file beside the transcript, watched under key (the file itself, or its folder
-/// where the OS loses a file that is replaced).
+/// where the OS loses a file that is replaced, or the file isn't made yet).
 struct SideWatch {
     path: PathBuf,
     key: PathBuf,
@@ -210,15 +225,7 @@ impl Hub {
     }
 
     pub fn start(self: &Arc<Self>) {
-        let me = Arc::downgrade(self);
-        let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if let (Ok(ev), Some(hub)) = (res, me.upgrade()) {
-                hub.on_files(&ev.paths);
-            }
-        });
-        if let Ok(w) = w {
-            *self.watcher.lock().unwrap() = Some(w);
-        }
+        self.start_watcher();
         let (a, b) = (Arc::downgrade(self), Arc::downgrade(self));
         let bin = self.hc.clone();
         std::thread::spawn(move || {
@@ -236,6 +243,18 @@ impl Hub {
                 },
             )
         });
+    }
+
+    fn start_watcher(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let (Ok(ev), Some(hub)) = (res, me.upgrade()) {
+                hub.on_files(&ev.paths);
+            }
+        });
+        if let Ok(w) = w {
+            *self.watcher.lock().unwrap() = Some(w);
+        }
     }
 
     pub fn rpc(&self, method: &str, params: Value) -> Result<Value, String> {
@@ -377,24 +396,21 @@ impl Hub {
             return;
         }
         let info = self.rpc("terminal.get", json!({"terminal": s.terminal})).unwrap_or(Value::Null);
-        // What runs in the foreground; where the core can't tell, the terminal's own program.
-        let told = info["foreground"].is_object();
-        let fg = if told { &info["foreground"] } else { &info };
-        let argv: Vec<&str> =
-            fg["argv"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-        let running = !info.is_null() && info["exit_code"].is_null();
-        let hint = s.st.lock().unwrap().hint.filter(|_| running && (!told || cfg!(windows)));
-        let agent = Agent::of(&argv, fg["name"].as_str().unwrap_or("")).or(hint);
-        let cwd = fg["cwd"].as_str().or(info["cwd"].as_str()).unwrap_or("").to_string();
-        let pid = fg["pid"].as_i64();
+        let hint = s.st.lock().unwrap().hint;
+        let (agent, pid, cwd) = runs(&info, hint, cfg!(windows));
         let born = info["created_ms"].as_u64().map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
         let home = match &s.core {
             Some(c) => c.home(),
             None => Some(self.home.clone()),
         };
-        let path = match (agent, pid, &home) {
-            (Some(a), Some(pid), Some(h)) => a.locate(pid, &cwd, born, s.look(), h),
+        let r = pid.map(|(pid, own)| Proc { pid, own, cwd: &cwd, born });
+        let path = match (agent, &r, &home) {
+            (Some(a), Some(r), Some(h)) => a.locate(r, s.look(), h),
             _ => None,
+        };
+        let side = match (agent, &r, &home) {
+            (Some(a), Some(r), Some(h)) => a.side_files(r, s.look(), h),
+            _ => Vec::new(),
         };
         {
             let mut st = s.st.lock().unwrap();
@@ -412,10 +428,6 @@ impl Hub {
                 return;
             }
         }
-        let side = match (agent, pid, &home) {
-            (Some(a), Some(pid), Some(h)) => a.side_files(pid, h),
-            _ => Vec::new(),
-        };
         self.set_side(s, side);
         let mut st = s.st.lock().unwrap();
         if st.agent == agent && st.path == path {
@@ -729,17 +741,25 @@ impl Hub {
 
     /// Watches the transcript's folder, by its real path: that is what the OS reports.
     fn watch_dir(&self, file: &Path) -> Option<PathBuf> {
-        let dir = std::fs::canonicalize(file.parent()?).ok()?;
-        self.watch_key(&dir)
+        self.watch_key(&real(file.parent()?)?)
     }
 
     /// Watches one file: (the key it is watched under, its real path). FSEvents
     /// follows a path across rename-over and reports nothing else; inotify would
-    /// lose a replaced file, so elsewhere its folder is watched.
+    /// lose a replaced file, so elsewhere its folder is watched. A file not made yet
+    /// (a Claude starting writes its sessions file) is watched by its folder, to see it made.
     fn watch_file(&self, file: &Path) -> Option<(PathBuf, PathBuf)> {
-        let real = std::fs::canonicalize(file).ok()?;
-        let key = if cfg!(target_os = "macos") { real.clone() } else { real.parent()?.to_path_buf() };
-        Some((self.watch_key(&key)?, real))
+        match real(file) {
+            Some(f) => {
+                let key = if cfg!(target_os = "macos") { f.clone() } else { f.parent()?.to_path_buf() };
+                Some((self.watch_key(&key)?, f))
+            }
+            None => {
+                let dir = real(file.parent()?)?;
+                let f = dir.join(file.file_name()?);
+                Some((self.watch_key(&dir)?, f))
+            }
+        }
     }
 
     fn watch_key(&self, key: &Path) -> Option<PathBuf> {
@@ -771,10 +791,7 @@ impl Hub {
         for s in sessions {
             let (transcript, binding) = {
                 let st = s.st.lock().unwrap();
-                let binding = st.side.iter().any(|w| paths.contains(&w.file));
-                let transcript =
-                    st.watching.as_ref().is_some_and(|d| paths.iter().any(|p| p.starts_with(d) || d.starts_with(p)));
-                (transcript, binding)
+                hits(st.watching.as_deref(), st.side.iter().map(|w| w.file.as_path()), paths)
             };
             if binding {
                 // /clear or /resume: a new conversation.
@@ -925,6 +942,22 @@ impl Hub {
         let agent = s.st.lock().unwrap().agent;
         Value::Array(files::commands(agent, &cwd, &home, s.look()))
     }
+}
+
+/// What a terminal runs, from terminal.get: the agent, the process to start from (and whether
+/// it is the agent's own), and the folder. On Windows the core can't tell the foreground: it
+/// says nothing, or names the terminal's own program (the shell). There the agent the view
+/// names (`hint`) stands in, and it runs below that process.
+fn runs(info: &Value, hint: Option<Agent>, windows: bool) -> (Option<Agent>, Option<(i64, bool)>, String) {
+    let told = info["foreground"].is_object();
+    let fg = if told { &info["foreground"] } else { info };
+    let argv: Vec<&str> =
+        fg["argv"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let running = !info.is_null() && info["exit_code"].is_null();
+    let named = Agent::of(&argv, fg["name"].as_str().unwrap_or(""));
+    let agent = named.or(hint.filter(|_| running && (!told || windows)));
+    let cwd = fg["cwd"].as_str().or(info["cwd"].as_str()).unwrap_or("").to_string();
+    (agent, fg["pid"].as_i64().map(|pid| (pid, told && named.is_some())), cwd)
 }
 
 fn snapshot(terminal: &str, st: &State) -> Value {
@@ -1081,6 +1114,7 @@ mod tests {
         (Client::new(out), l.accept().unwrap().0)
     }
 
+    #[cfg(unix)]
     /// A stand-in for hc in dir that counts the times it was started. With answers it
     /// replies to each request by method (null for others); without, it exits at once.
     fn fake_hc(dir: &Path, answers: &[(&str, Value)]) -> PathBuf {
@@ -1100,6 +1134,7 @@ mod tests {
         path
     }
 
+    #[cfg(unix)]
     fn starts(hc: &Path) -> usize {
         std::fs::read_to_string(hc.with_extension("starts")).map_or(0, |s| s.lines().count())
     }
@@ -1135,6 +1170,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_screen_read_that_fails_is_not_tried_again_at_once() {
         let dir = temp("read-fails");
@@ -1158,6 +1194,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_menu_shows_after_the_terminal_moves_to_a_new_conversation() {
         let dir = temp("rebind");
@@ -1199,6 +1236,53 @@ mod tests {
         assert!(hub.watched.lock().unwrap().is_empty(), "a folder stays watched for nobody");
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// Bug: on Windows the watcher's paths and the watched ones differ in case and in
+    /// `\\?\`, so a transcript's change was never seen.
+    #[test]
+    fn changed_paths_match_as_the_os_compares_them() {
+        let side = [PathBuf::from(r"C:\Users\me\.claude\sessions\4242.json")];
+        let files = || side.iter().map(PathBuf::as_path);
+        let dir = PathBuf::from(r"C:\Users\me\proj");
+        let event = |p: &str| vec![PathBuf::from(p)];
+        assert_eq!(hits(Some(&dir), files(), &event(r"\\?\C:\users\ME\proj\t.jsonl")), (true, false));
+        assert_eq!(hits(Some(Path::new(r"\\?\C:\Users\me\proj")), files(), &event(r"C:\users\me\proj\t.jsonl")), (true, false));
+        assert_eq!(hits(Some(&dir), files(), &event("C:/Users/me/proj/t.jsonl")), (true, false));
+        assert_eq!(hits(Some(&dir), files(), &event(r"C:\Users\me\project\t.jsonl")), (false, false), "a sibling folder");
+        assert_eq!(hits(None, files(), &event(r"\\?\c:\users\me\.claude\sessions\4242.json")), (false, true));
+        assert_eq!(hits(None, files(), &event(r"C:\Users\me\.claude\sessions\42.json")), (false, false));
+        // Elsewhere a path's case is its own.
+        assert_eq!(hits(Some(Path::new("/home/me/proj")), files(), &event("/home/me/Proj/t.jsonl")), (false, false));
+        assert_eq!(hits(Some(Path::new("/home/me/proj")), files(), &event("/home/me/proj/t.jsonl")), (true, false));
+        assert_eq!(hits(Some(Path::new("/home/me/proj/t.jsonl")), files(), &event("/home/me/proj")), (true, false), "the folder itself");
+    }
+
+    /// Bug: a sessions file that wasn't made yet (Claude starting) couldn't be watched, so
+    /// nothing bound the chat once it was written.
+    #[cfg(unix)]
+    #[test]
+    fn a_side_file_made_after_it_is_watched_binds_again() {
+        let dir = temp("side-later");
+        let sessions = dir.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let hc = fake_hc(&dir, &[]);
+        let hub = Hub::new(hc.clone(), dir.clone());
+        hub.start_watcher();
+        let s = hub.session("t1");
+        let file = sessions.join("4242.json");
+        hub.set_side(&s, vec![file.clone()]);
+        assert_eq!(s.st.lock().unwrap().side.len(), 1, "watched before it exists");
+        // FSEvents can report what happened just before a watch began: let that pass.
+        std::thread::sleep(Duration::from_millis(300));
+        let before = starts(&hc);
+        std::fs::write(&file, r#"{"sessionId":"x"}"#).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while starts(&hc) == before && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(starts(&hc) > before, "its making binds again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     mod props {
         use super::*;
         use crate::chat::Usage;
@@ -1328,7 +1412,7 @@ mod tests {
 /// Property tests: each guards a bug the hub once had. A chat view is a loopback
 /// connection whose far end the test reads; herdr-core is a script that answers
 /// terminal.get with what the test says the terminal runs.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod props {
     use super::*;
     use proptest::prelude::*;
@@ -1581,7 +1665,7 @@ done
 
 /// Agents this computer's files don't have: on another machine, or where herdr-core
 /// can't tell what a terminal runs (Windows).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod elsewhere {
     use super::props::{Scratch, fake_hc, received, viewer};
     use super::*;
@@ -1681,5 +1765,26 @@ mod elsewhere {
         info(true);
         hub.bind(&s);
         assert_eq!(s.st.lock().unwrap().path, None, "the terminal's program ended");
+    }
+
+    /// Bug: herdr-core on Windows names the terminal's own shell as its foreground. That
+    /// counted as the agent's own process, so a Claude started from the shell had no
+    /// sessions file under that pid, read as "starting", and the view stayed empty.
+    #[test]
+    fn on_windows_a_shell_named_as_the_foreground_is_what_the_agent_runs_below() {
+        let shell = json!({"argv": [r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\pwsh.exe", "-NoExit"],
+                           "name": "pwsh.exe", "pid": 38672, "cwd": r"F:\Games"});
+        let info = json!({"pid": 38672, "cwd": r"F:\Games", "argv": shell["argv"], "foreground": shell});
+        let cwd = r"F:\Games".to_string();
+        assert_eq!(runs(&info, Some(Agent::Claude), true), (Some(Agent::Claude), Some((38672, false)), cwd.clone()));
+        assert_eq!(runs(&info, Some(Agent::Claude), false).0, None, "elsewhere the foreground the core names is what runs");
+        let older = json!({"pid": 38672, "cwd": r"F:\Games", "argv": shell["argv"], "foreground": null});
+        assert_eq!(runs(&older, Some(Agent::Claude), false), (Some(Agent::Claude), Some((38672, false)), cwd.clone()));
+        let claude = json!({"pid": 38672, "cwd": r"F:\Games",
+                            "foreground": {"argv": [r"C:\Users\me\.local\bin\claude.exe"], "name": "claude.exe", "pid": 31932}});
+        assert_eq!(runs(&claude, None, true), (Some(Agent::Claude), Some((31932, true)), cwd));
+        let mut ended = info.clone();
+        ended["exit_code"] = json!(0);
+        assert_eq!(runs(&ended, Some(Agent::Claude), true).0, None, "the terminal's program ended");
     }
 }

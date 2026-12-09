@@ -35,7 +35,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use token::same;
@@ -107,7 +107,7 @@ fn serve(args: &[String]) {
     let state = PathBuf::from(arg_after(args, "--state").expect("--state <dir>"));
     let idle_exit = arg_after(args, "--idle-exit").map(|s| s.parse::<u64>().expect("--idle-exit <secs>"));
     let hc = hc::Bin::at(arg_after(args, "--hc").map(PathBuf::from).unwrap_or_else(hc::find));
-    let (server, listener) = start(&state, Hub::with(hc, home(), false), None).unwrap_or_else(|e| panic!("{e}"));
+    let (server, listener, _) = start(&state, Hub::with(hc, home(), false), None).unwrap_or_else(|e| panic!("{e}"));
     if let Some(secs) = idle_exit {
         let s = server.clone();
         std::thread::spawn(move || idle_watch(s, secs));
@@ -125,28 +125,35 @@ pub struct Inside {
     pub core_elsewhere: bool,
 }
 
-static RUNNING: AtomicBool = AtomicBool::new(false);
+/// Where the sidecar listens, as chatd.json says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Served {
+    pub port: u16,
+    pub token: String,
+    pub pid: u32,
+    pub version: &'static str,
+}
 
-/// Serves from inside this process, once; later calls find it running. <state>/chatd.json
-/// says where, as the child's does. It runs until the app quits.
-pub fn serve_here(state: PathBuf, inside: Inside) -> Result<(), String> {
-    if RUNNING.swap(true, Ordering::SeqCst) {
-        return Ok(());
+/// The sidecar serving inside this process. Held while it starts: a second call waits for
+/// the first, and gets where it listens.
+static SERVING: Mutex<Option<Served>> = Mutex::new(None);
+
+/// Serves from inside this process, once; later calls find it running. Says where, as
+/// <state>/chatd.json does (the child's too), for the app to connect without reading that.
+/// It runs until the app quits.
+pub fn serve_here(state: PathBuf, inside: Inside) -> Result<Served, String> {
+    let mut serving = SERVING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = serving.as_ref() {
+        return Ok(s.clone());
     }
     let hub = Hub::with(hc::Bin::app(inside.hc), home(), inside.core_elsewhere);
-    match start(&state, hub, Some(inside.child)) {
-        Ok((server, listener)) => {
-            std::thread::Builder::new()
-                .name("yuzora-chatd".into())
-                .spawn(move || accept(&server, &listener))
-                .map_err(|e| e.to_string())?;
-            Ok(())
-        }
-        Err(e) => {
-            RUNNING.store(false, Ordering::SeqCst);
-            Err(e)
-        }
-    }
+    let (server, listener, served) = start(&state, hub, Some(inside.child))?;
+    std::thread::Builder::new()
+        .name("yuzora-chatd".into())
+        .spawn(move || accept(&server, &listener))
+        .map_err(|e| e.to_string())?;
+    *serving = Some(served.clone());
+    Ok(served)
 }
 
 /// Listens on loopback and writes <state>/chatd.json.
@@ -154,7 +161,7 @@ fn start(
     state: &Path,
     hub: Arc<Hub>,
     apart: Option<fn() -> std::process::Command>,
-) -> Result<(Arc<Server>, TcpListener), String> {
+) -> Result<(Arc<Server>, TcpListener, Served), String> {
     let err = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
     fs::create_dir_all(state).map_err(err("state dir"))?;
     let listener = TcpListener::bind("127.0.0.1:0").map_err(err("bind loopback"))?;
@@ -174,12 +181,13 @@ fn start(
         apart,
     });
     let pid = std::process::id();
-    let info = json!({"port": port, "token": token, "pid": pid, "version": env!("CARGO_PKG_VERSION")});
+    let version = env!("CARGO_PKG_VERSION");
+    let info = json!({"port": port, "token": token, "pid": pid, "version": version});
     write_private(&state.join("chatd.json"), &info.to_string()).map_err(err("state file"))?;
     // Only now: a failed start leaves no thread or hc connection behind (inside the app it is tried again).
     hub.start();
     server.log(&format!("listening on 127.0.0.1:{port} pid {pid}, hc {}", hub.hc.display()));
-    Ok((server, listener))
+    Ok((server, listener, Served { port, token, pid, version }))
 }
 
 fn accept(server: &Arc<Server>, listener: &TcpListener) {
@@ -189,7 +197,7 @@ fn accept(server: &Arc<Server>, listener: &TcpListener) {
         std::thread::spawn(move || {
             s.open.fetch_add(1, Ordering::SeqCst);
             s.touch();
-            if let Err(e) = handle(&s, stream) {
+            if let Err(e) = handle(&s, stream, HELLO_WITHIN) {
                 s.log(&e);
             }
             s.open.fetch_sub(1, Ordering::SeqCst);
@@ -211,10 +219,16 @@ fn idle_watch(s: Arc<Server>, secs: u64) {
     }
 }
 
-fn handle(s: &Server, stream: TcpStream) -> Result<(), String> {
-    stream.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+/// How long a connection has to say hello.
+const HELLO_WITHIN: Duration = Duration::from_secs(5);
+
+fn handle(s: &Server, stream: TcpStream, hello_within: Duration) -> Result<(), String> {
     let _ = stream.set_nodelay(true);
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
+    // The time limit goes on the handle that reads, and comes off it: on Windows a clone is a
+    // socket handle of its own (WSADuplicateSocketW), whose limit the other's doesn't change.
+    // Left on, it ended every connection idle for that long after hello (os error 10060).
+    reader.get_ref().set_read_timeout(Some(hello_within)).map_err(|e| e.to_string())?;
     let first = read_line(&mut reader)?.ok_or("closed before hello")?;
     let hello: Option<Value> = serde_json::from_str(&first).ok();
     let ok = hello
@@ -223,7 +237,7 @@ fn handle(s: &Server, stream: TcpStream) -> Result<(), String> {
     if !ok {
         return Err(format!("rejected hello ({} bytes)", first.len()));
     }
-    stream.set_read_timeout(None).map_err(|e| e.to_string())?;
+    reader.get_ref().set_read_timeout(None).map_err(|e| e.to_string())?;
     let client = Client::new(stream);
     client.send(&json!({"hello": PROTOCOL, "version": env!("CARGO_PKG_VERSION")}));
     let result = serve_client(s, &client, &mut reader);
@@ -454,11 +468,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yzc-inside-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let inside = || Inside { hc: no_hc, child, core_elsewhere: true };
-        serve_here(dir.join("a"), inside()).unwrap();
-        serve_here(dir.join("b"), inside()).unwrap();
+        let served = serve_here(dir.join("a"), inside()).unwrap();
+        assert_eq!(serve_here(dir.join("b"), inside()).unwrap(), served, "where the one serving listens");
         assert!(!dir.join("b/chatd.json").exists(), "served once");
         let info: Value = serde_json::from_str(&fs::read_to_string(dir.join("a/chatd.json")).unwrap()).unwrap();
         assert_eq!(info["pid"], std::process::id());
+        assert_eq!(
+            (info["port"].as_u64(), info["token"].as_str(), served.version),
+            (Some(u64::from(served.port)), Some(served.token.as_str()), env!("CARGO_PKG_VERSION"))
+        );
         let stream = TcpStream::connect(("127.0.0.1", info["port"].as_u64().unwrap() as u16)).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut w = stream;
@@ -474,6 +492,85 @@ mod tests {
             (drawn["file"].as_str(), drawn["w"].as_f64(), drawn["h"].as_f64()),
             (Some("mmd/x.png"), Some(3.0), Some(4.0))
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// The connection itself, on every platform (Windows' sockets differ).
+#[cfg(test)]
+mod connection {
+    use super::*;
+
+    fn server(what: &str) -> (PathBuf, Arc<Server>, TcpListener) {
+        let dir = std::env::temp_dir().join(format!("yzc-conn-{what}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let hub = Hub::new(PathBuf::from("/nonexistent/hc"), dir.clone());
+        let (server, listener, _) = start(&dir.join("state"), hub, None).unwrap();
+        (dir, server, listener)
+    }
+
+    /// Says hello, waits idle, then asks for a page: the answer, or why there was none.
+    fn idle_then_ask(port: u16, token: &str, idle: Duration) -> Result<Value, String> {
+        let stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+        stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(|e| e.to_string())?;
+        let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
+        let mut w = stream;
+        let mut ask = |v: Value| -> Result<Value, String> {
+            writeln!(w, "{v}").map_err(|e| e.to_string())?;
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("closed".into());
+            }
+            serde_json::from_str(&line).map_err(|e| e.to_string())
+        };
+        let hello = ask(json!({"hello": PROTOCOL, "token": token}))?;
+        assert_eq!(hello["hello"], PROTOCOL);
+        std::thread::sleep(idle);
+        ask(json!({"id": 7, "op": "page", "before": 0, "count": 1}))
+    }
+
+    /// Bug: on Windows the hello's time limit stayed on the socket handle that reads, so a
+    /// connection idle that long after hello was closed (os error 10060), and the chat kept
+    /// "Starting the chat service…".
+    #[test]
+    fn a_connection_stays_open_past_the_hello_time_limit() {
+        let (dir, server, listener) = server("idle");
+        let port = listener.local_addr().unwrap().port();
+        let s = server.clone();
+        let served = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle(&s, stream, Duration::from_millis(200))
+        });
+        let r = idle_then_ask(port, &server.token, Duration::from_millis(800));
+        assert_eq!(r.map(|v| (v["id"].clone(), v["entries"].clone())), Ok((json!(7), json!([]))));
+        drop(served);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The same through the server as it runs, with its own time limit.
+    #[test]
+    fn a_served_connection_stays_open_past_the_hello_time_limit() {
+        let (dir, server, listener) = server("served");
+        let port = listener.local_addr().unwrap().port();
+        let token = server.token.clone();
+        std::thread::spawn(move || accept(&server, &listener));
+        let r = idle_then_ask(port, &token, HELLO_WITHIN + Duration::from_millis(1500));
+        assert_eq!(r.map(|v| v["id"].clone()), Ok(json!(7)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_connection_that_says_nothing_is_closed_after_the_hello_time_limit() {
+        let (dir, server, listener) = server("silent");
+        let port = listener.local_addr().unwrap().port();
+        let s = server.clone();
+        let served = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            handle(&s, stream, Duration::from_millis(200))
+        });
+        let _quiet = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        assert!(served.join().unwrap().is_err(), "no hello in time");
         let _ = fs::remove_dir_all(&dir);
     }
 }

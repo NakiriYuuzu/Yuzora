@@ -4,11 +4,11 @@
 //!
 //! The running process names its conversation in ~/.claude/sessions/<pid>.json.
 
+use crate::agent::Proc;
 use crate::chat::{Kind, Log, clip, detail, humanize, plain, tag};
 use crate::host::Look;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 const WINDOW: u64 = 200_000;
 const WINDOW_1M: u64 = 1_000_000;
@@ -18,34 +18,75 @@ pub fn session_file(pid: i64, home: &Path) -> PathBuf {
     home.join(".claude/sessions").join(format!("{pid}.json"))
 }
 
-/// The sessions file names the conversation. Where the pid can't be asked about (Windows,
-/// where the terminal's foreground can't be told and the pid isn't Claude's own), the newest
-/// transcript of the folder's project written since the terminal was made. A Claude that can be
-/// asked about and has no sessions file yet (it is starting) has no conversation: the folder's
-/// newest could be another Claude's.
-pub fn locate(pid: i64, cwd: &str, born: Option<SystemTime>, look: &dyn Look, home: &Path) -> Option<PathBuf> {
-    match look.read(&session_file(pid, home)) {
-        Some(text) => {
-            let v: Value = serde_json::from_str(&text).ok()?;
-            transcript(home, v["sessionId"].as_str()?, look)
+/// The sessions file names the conversation: the process's own, or, under the terminal's shell
+/// (Windows, where the core can't tell the foreground), the one of the Claude below it, so two
+/// Claudes in one folder each get their own. A Claude that is the terminal's own process and has
+/// no sessions file yet (it is starting) has no conversation: the folder's newest could be another
+/// Claude's. Where no sessions file names one, and the process can't be asked about or the
+/// terminal's is its shell, the newest transcript of the folder's project written since the
+/// terminal was made.
+pub fn locate(r: &Proc, look: &dyn Look, home: &Path) -> Option<PathBuf> {
+    if let Some(text) = look.read(&session_file(r.pid, home)) {
+        return named(&text, home, look);
+    }
+    if r.own {
+        if look.process_start(r.pid).is_some() {
+            return None;
         }
-        None => {
-            if look.process_start(pid).is_some() {
-                return None;
-            }
-            let since = born?.checked_sub(std::time::Duration::from_secs(2))?;
-            look.list(&home.join(".claude/projects").join(project(cwd)))
-                .into_iter()
-                .filter(|e| !e.dir && e.modified >= since && e.path.extension().is_some_and(|x| x == "jsonl"))
-                .max_by_key(|e| e.modified)
-                .map(|e| e.path)
+    } else {
+        let files: Vec<PathBuf> = look.descendants(r.pid).into_iter().map(|p| session_file(p, home)).collect();
+        if let Some(t) = look.read_all(&files).into_iter().flatten().find_map(|t| named(&t, home, look)) {
+            return Some(t);
         }
     }
+    let since = r.born?.checked_sub(std::time::Duration::from_secs(2))?;
+    let newest = |dir: &Path| {
+        look.list(dir)
+            .into_iter()
+            .filter(|e| !e.dir && e.modified >= since && e.path.extension().is_some_and(|x| x == "jsonl"))
+            .max_by_key(|e| e.modified)
+            .map(|e| e.path)
+    };
+    let root = home.join(".claude/projects");
+    let name = project(r.cwd);
+    newest(&root.join(&name)).or_else(|| {
+        // Claude names it from the folder as it was given ("C:\\Proj" is "C--Proj"); the terminal may
+        // say it in another case ("c:\\proj").
+        let dir = look.list(&root).into_iter().find(|e| {
+            e.dir && e.path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n != name && n.eq_ignore_ascii_case(&name))
+        })?;
+        newest(&dir.path)
+    })
 }
 
-/// Claude Code's folder name for a project: the cwd with every character but a letter or digit as "-".
+/// The transcript a sessions file names.
+fn named(text: &str, home: &Path, look: &dyn Look) -> Option<PathBuf> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    transcript(home, v["sessionId"].as_str()?, look)
+}
+
+/// The sessions files to watch: the process's own, or, under the terminal's shell, those of
+/// the processes below it that have one (else all of theirs: a Claude starting writes one).
+pub fn side_files(r: &Proc, look: &dyn Look, home: &Path) -> Vec<PathBuf> {
+    let own = session_file(r.pid, home);
+    if r.own {
+        return vec![own];
+    }
+    let mut files = vec![own];
+    files.extend(look.descendants(r.pid).into_iter().map(|p| session_file(p, home)));
+    let there: Vec<PathBuf> =
+        files.iter().zip(look.read_all(&files)).filter(|(_, t)| t.is_some()).map(|(f, _)| f.clone()).collect();
+    if there.is_empty() { files } else { there }
+}
+
+/// Claude Code's folder name for a project: the cwd (without Windows' `\\?\` and a trailing
+/// separator, as Claude is given it) with every character but a letter or digit as "-".
 fn project(cwd: &str) -> String {
-    cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+    let p = crate::host::plain(cwd);
+    let t = p.trim_end_matches(['/', '\\']);
+    // A root keeps its separator ("/", "C:\\").
+    let t = if t.len() < p.len() && (t.is_empty() || t.ends_with(':')) { &p[..t.len() + 1] } else { t };
+    t.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
 /// projects/*/<id>.jsonl; the folder name is Claude's own slug of the cwd, so it is looked up, not derived.
@@ -381,7 +422,7 @@ mod tests {
         std::fs::write(&mine, "").unwrap();
         // No such process: its age can't be asked.
         let pid = 2_000_000_042;
-        let locate = |born| locate(pid, "/tmp/b", born, &crate::host::LOCAL, &home);
+        let locate = |born| locate(&Proc { pid, own: true, cwd: "/tmp/b", born }, &crate::host::LOCAL, &home);
         assert_eq!(locate(None), None, "no sessions file, and nothing says when it started");
         let born = Some(std::time::SystemTime::now() - std::time::Duration::from_secs(60));
         assert_eq!(
@@ -404,7 +445,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// Windows: the terminal's pid is its shell's (the core can't tell the foreground). The
+    /// Claude below it writes the sessions file that names the conversation.
+    #[cfg(unix)]
+    #[test]
+    fn under_the_terminals_shell_the_claude_below_it_names_the_conversation() {
+        let home = std::env::temp_dir().join(format!("yzc-claude-below-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
+        let sid = "4c1e2f3a-91db-4339-a646-b0b8dada8d60";
+        let mine = home.join(".claude/projects/-tmp-b").join(format!("{sid}.jsonl"));
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "").unwrap();
+        // This process stands for the shell; a child of it for Claude.
+        let shell = i64::from(std::process::id());
+        let mut claude = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let kid = i64::from(claude.id());
+        let r = Proc { pid: shell, own: false, cwd: "/tmp/b", born: None };
+        let side = side_files(&r, &crate::host::LOCAL, &home);
+        assert!(side.contains(&session_file(kid, &home)), "while none is written, every one below is watched");
+        assert_eq!(locate(&r, &crate::host::LOCAL, &home), None, "nothing names it yet");
+        std::fs::write(session_file(kid, &home), json!({"pid": kid, "sessionId": sid}).to_string()).unwrap();
+        assert_eq!(locate(&r, &crate::host::LOCAL, &home), Some(mine));
+        assert_eq!(side_files(&r, &crate::host::LOCAL, &home), [session_file(kid, &home)], "then the one written");
+        let _ = claude.kill();
+        let _ = claude.wait();
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Bug: Claude names a project from the folder as it was given; the terminal may say it in
+    /// another case, with `\\?\` or a trailing separator (Windows).
+    #[test]
+    fn a_project_is_named_from_the_folder_as_claude_was_given_it() {
+        assert_eq!(project("/tmp/b"), "-tmp-b");
+        assert_eq!(project("/tmp/b/"), "-tmp-b");
+        assert_eq!(project(r"\\?\C:\Users\me\Proj\"), "C--Users-me-Proj");
+        assert_eq!(project(r"C:\"), "C--");
+        assert_eq!(project("/"), "-");
+        let home = std::env::temp_dir().join(format!("yzc-claude-case-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let t = home.join(".claude/projects/C--Users-me-Proj/a.jsonl");
+        std::fs::create_dir_all(t.parent().unwrap()).unwrap();
+        std::fs::write(&t, "").unwrap();
+        let born = Some(std::time::SystemTime::now() - std::time::Duration::from_secs(60));
+        let r = Proc { pid: 2_000_000_042, own: false, cwd: r"c:\users\me\proj", born };
+        // A case-insensitive disk (macOS, Windows) finds it by the name itself.
+        let found = locate(&r, &crate::host::LOCAL, &home).map(|p| p.to_string_lossy().to_lowercase());
+        assert_eq!(found, Some(t.to_string_lossy().to_lowercase()));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     fn locate_alive(pid: i64, born: Option<std::time::SystemTime>, home: &Path) -> Option<PathBuf> {
-        locate(pid, "/tmp/b", born, &crate::host::LOCAL, home)
+        locate(&Proc { pid, own: true, cwd: "/tmp/b", born }, &crate::host::LOCAL, home)
     }
 }

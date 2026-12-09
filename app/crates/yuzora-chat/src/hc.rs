@@ -41,16 +41,23 @@ pub fn find() -> PathBuf {
     if let Some(a) = std::env::var("HC_BIN").ok().filter(|s| !s.is_empty()) {
         return PathBuf::from(a);
     }
+    let exe = format!("hc{}", std::env::consts::EXE_SUFFIX);
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
-            let c = dir.join("hc");
+            let c = dir.join(&exe);
             if c.is_file() {
                 return c;
             }
         }
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    PathBuf::from(home).join(".local/bin/hc")
+    let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default());
+    let local = home.join(".local").join("bin").join(&exe);
+    // Where herdr-core's Windows installer puts it.
+    let installed = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join("herdr-core").join(&exe));
+    match installed {
+        Some(p) if cfg!(windows) && !local.is_file() && p.is_file() => p,
+        _ => local,
+    }
 }
 
 pub struct Conn {

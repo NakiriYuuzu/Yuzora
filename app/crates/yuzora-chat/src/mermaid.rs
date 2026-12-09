@@ -19,7 +19,23 @@ const SCALE: f32 = 2.0;
 /// The longest side, in points, a diagram is drawn at; bigger ones are scaled down.
 const MAX_SIDE: f32 = 2400.0;
 const KEEP: Duration = Duration::from_secs(14 * 24 * 3600);
-const FONT: &str = "'Helvetica Neue', Helvetica, Arial, sans-serif";
+/// The diagram's text: macOS', Windows', then Linux's usual sans (the first this computer has is drawn).
+const FONT: &str = "'Helvetica Neue', 'Segoe UI', 'Noto Sans', 'Liberation Sans', 'DejaVu Sans', Arial, sans-serif";
+/// What sans-serif stands for, the first of these this computer has.
+const SANS: [&str; 8] =
+    ["Helvetica Neue", "Segoe UI", "Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans", "Ubuntu", "Cantarell"];
+/// What monospace stands for, likewise.
+const MONO: [&str; 9] = [
+    "Menlo",
+    "SF Mono",
+    "Consolas",
+    "Cascadia Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Noto Sans Mono",
+    "Ubuntu Mono",
+    "Courier New",
+];
 
 /// The chat theme's colors a diagram takes ("#rrggbb").
 #[derive(Hash)]
@@ -80,14 +96,28 @@ fn theme(c: &Colors) -> Theme {
     t
 }
 
-fn fonts() -> Arc<usvg::fontdb::Database> {
-    static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+/// This computer's fonts, and the family text without one of its own is drawn in. fontdb's
+/// sans-serif and monospace are macOS' and Windows' fonts by default: elsewhere (Linux) they
+/// are found among what is there, or text isn't drawn.
+fn fonts() -> (Arc<usvg::fontdb::Database>, String) {
+    static DB: OnceLock<(Arc<usvg::fontdb::Database>, String)> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_system_fonts();
-        Arc::new(db)
+        let have: Vec<String> = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
+        let sans = pick(&have, &SANS).unwrap_or_else(|| "Helvetica Neue".into());
+        db.set_sans_serif_family(sans.clone());
+        if let Some(mono) = pick(&have, &MONO) {
+            db.set_monospace_family(mono);
+        }
+        (Arc::new(db), sans)
     })
     .clone()
+}
+
+/// The first of wants that is among the families there are, else the first there is.
+fn pick(have: &[String], wants: &[&str]) -> Option<String> {
+    wants.iter().find(|w| have.iter().any(|h| h == *w)).map(|w| w.to_string()).or_else(|| have.first().cloned())
 }
 
 /// A drawn diagram: its file under the state directory and its size in points.
@@ -186,9 +216,10 @@ pub fn draw(src: &str, colors: &Colors, state: &Path) -> Result<Drawn, String> {
     })
     .map_err(|_| "the diagram couldn't be laid out".to_string())?
     .map_err(|e| e.to_string().lines().next().unwrap_or("").to_string())?;
+    let (fontdb, font_family) = fonts();
     let opt = usvg::Options {
-        font_family: "Helvetica Neue".into(),
-        fontdb: fonts(),
+        font_family,
+        fontdb,
         // A diagram never loads anything: no files, no data URIs.
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _| None),
@@ -206,7 +237,13 @@ pub fn draw(src: &str, colors: &Colors, state: &Path) -> Result<Drawn, String> {
     // Its own name: on Windows each diagram is drawn in a process of its own, beside others.
     let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
     pixmap.save_png(&tmp).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &png).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::rename(&tmp, &png) {
+        let _ = std::fs::remove_file(&tmp);
+        // Another drawing of it got there first: Windows doesn't replace a file that is open (shown).
+        if png_size(&png).is_none() {
+            return Err(e.to_string());
+        }
+    }
     Ok(Drawn { file, w: pw as f32 / SCALE, h: ph as f32 / SCALE })
 }
 
@@ -292,5 +329,15 @@ mod tests {
             .collect();
         assert_eq!(files, [drawn[0].file.trim_start_matches("mmd/")]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sans_and_monospace_are_the_first_of_ours_this_computer_has() {
+        let have = |f: &[&str]| f.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick(&have(&["Arial", "Segoe UI", "Consolas"]), &SANS).as_deref(), Some("Segoe UI"));
+        assert_eq!(pick(&have(&["Noto Sans", "DejaVu Sans"]), &SANS).as_deref(), Some("DejaVu Sans"));
+        assert_eq!(pick(&have(&["Noto Sans Mono", "DejaVu Sans Mono"]), &MONO).as_deref(), Some("DejaVu Sans Mono"));
+        assert_eq!(pick(&have(&["Some Font"]), &SANS).as_deref(), Some("Some Font"), "else the first there is");
+        assert_eq!(pick(&[], &SANS), None);
     }
 }

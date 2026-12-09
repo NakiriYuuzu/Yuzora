@@ -28,15 +28,14 @@ impl Agent {
 
     /// The agent a foreground program is, by its argv and process name.
     pub fn of(argv: &[&str], name: &str) -> Option<Agent> {
-        // A Windows program's name ends in .exe (or .cmd for a wrapper), as a script's in .js.
+        // A Windows program's path may use either slash, its name any case, and end in .exe (or
+        // .cmd, .bat, .ps1, .com for a wrapper), as a script's in .js.
         let base = |s: &str| {
-            let b = Path::new(s).file_name().and_then(|b| b.to_str()).unwrap_or("");
-            let lower = b.to_ascii_lowercase();
-            [".js", ".exe", ".cmd"]
-                .iter()
-                .find(|x| lower.ends_with(*x))
-                .map_or(b, |x| &b[..b.len() - x.len()])
-                .to_string()
+            let b = s.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+            match [".js", ".exe", ".cmd", ".bat", ".ps1", ".com"].iter().find(|x| b.ends_with(*x)) {
+                Some(x) => b[..b.len() - x.len()].to_string(),
+                None => b,
+            }
         };
         let mut bases = vec![base(argv.first().copied().unwrap_or(""))];
         if matches!(bases[0].as_str(), "node" | "bun")
@@ -59,21 +58,14 @@ impl Agent {
         TABLE.iter().find(|(_, k)| *k == key).map(|(a, _)| *a)
     }
 
-    /// The transcript the process with this pid is writing, on the machine look sees, whose
-    /// home is home. born: when its terminal was made, for where the process's age can't be asked.
-    pub fn locate(
-        self,
-        pid: i64,
-        cwd: &str,
-        born: Option<SystemTime>,
-        look: &dyn Look,
-        home: &Path,
-    ) -> Option<PathBuf> {
+    /// The transcript the agent the terminal runs (r) is writing, on the machine look sees,
+    /// whose home is home.
+    pub fn locate(self, r: &Proc, look: &dyn Look, home: &Path) -> Option<PathBuf> {
         match self {
-            Agent::Agy => agy::locate(pid, look, home),
-            Agent::Claude => claude::locate(pid, cwd, born, look, home),
-            Agent::Codex => codex::locate(pid, cwd, born, look, home),
-            Agent::Pi => pi::locate(pid, cwd, born, look, home),
+            Agent::Agy => agy::locate(r, look, home),
+            Agent::Claude => claude::locate(r, look, home),
+            Agent::Codex => codex::locate(r, look, home),
+            Agent::Pi => pi::locate(r, look, home),
         }
     }
 
@@ -102,19 +94,46 @@ impl Agent {
         })
     }
 
-    /// Files that name the conversation: bind again when one changes (/clear, /resume).
-    pub fn side_files(self, pid: i64, home: &Path) -> Vec<PathBuf> {
+    /// Files that name the conversation: bind again when one changes (/clear, /resume), or
+    /// appears (a Claude that was starting).
+    pub fn side_files(self, r: &Proc, look: &dyn Look, home: &Path) -> Vec<PathBuf> {
         match self {
-            Agent::Claude => vec![claude::session_file(pid, home)],
+            Agent::Claude => claude::side_files(r, look, home),
             _ => Vec::new(),
         }
     }
 }
 
-/// When the process started, give or take 2 s, by the clock of its machine: as that machine
-/// says, else from when its terminal was made (born), where that can't be asked.
-pub fn since(pid: i64, born: Option<SystemTime>, look: &dyn Look) -> Option<SystemTime> {
-    look.process_start(pid).or(born)?.checked_sub(Duration::from_secs(2))
+/// The process a terminal runs, as herdr-core tells it.
+#[derive(Clone, Copy, Debug)]
+pub struct Proc<'a> {
+    pub pid: i64,
+    /// pid is the agent's own: the core named the foreground. Else it is the terminal's shell
+    /// (Windows, where the core can't tell the foreground), and the agent runs below it.
+    pub own: bool,
+    pub cwd: &'a str,
+    /// When its terminal was made.
+    pub born: Option<SystemTime>,
+}
+
+impl Proc<'_> {
+    /// The processes below pid the agent may be: a wrapper's children (node codex.js), or, under
+    /// the shell, every process below it (pwsh → node → codex.exe), nearest first.
+    pub fn below(&self, look: &dyn Look) -> Vec<i64> {
+        if self.own { look.children(self.pid) } else { look.descendants(self.pid) }
+    }
+}
+
+/// When the agent started, give or take 2 s, by the clock of its machine: as that machine says
+/// (under a shell, the first process the shell started), else from when its terminal was made,
+/// where that can't be asked.
+pub fn since(r: &Proc, look: &dyn Look) -> Option<SystemTime> {
+    let start = if r.own {
+        look.process_start(r.pid)
+    } else {
+        look.children(r.pid).into_iter().filter_map(|c| look.process_start(c)).min().or_else(|| look.process_start(r.pid))
+    };
+    start.or(r.born)?.checked_sub(Duration::from_secs(2))
 }
 
 #[cfg(test)]
@@ -126,6 +145,19 @@ mod tests {
         assert_eq!(Agent::of(&["claude.exe"], "claude.exe"), Some(Agent::Claude));
         assert_eq!(Agent::of(&["C:/Users/me/AppData/Roaming/npm/codex.cmd"], ""), Some(Agent::Codex));
         assert_eq!(Agent::of(&["pwsh.exe"], "pwsh.exe"), None);
+    }
+
+    /// Bug: a Windows path's backslashes and a program's case kept CLAUDE.EXE, NODE.EXE and
+    /// codex.ps1 from being known.
+    #[test]
+    fn windows_programs_are_known_by_any_slash_and_case() {
+        assert_eq!(Agent::of(&[r"C:\Users\me\.local\bin\CLAUDE.EXE"], ""), Some(Agent::Claude));
+        assert_eq!(Agent::of(&[r"C:\Program Files\nodejs\NODE.EXE", r"C:\Users\me\AppData\Roaming\npm\node_modules\@openai\codex\bin\codex.js"], ""), Some(Agent::Codex));
+        assert_eq!(Agent::of(&[r"C:\Users\me\AppData\Roaming\npm\codex.ps1"], ""), Some(Agent::Codex));
+        assert_eq!(Agent::of(&["Pi.CMD"], ""), Some(Agent::Pi));
+        assert_eq!(Agent::of(&["agy.bat"], ""), Some(Agent::Agy));
+        assert_eq!(Agent::of(&[r"C:\Tools\Antigravity\Antigravity.exe"], ""), Some(Agent::Agy));
+        assert_eq!(Agent::of(&["cmd.exe"], "cmd.exe"), None);
     }
 
     #[test]

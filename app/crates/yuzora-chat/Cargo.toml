@@ -18,5 +18,13 @@ base64 = "0.22"
 mermaid-rs-renderer = { version = "0.3.1", default-features = false, features = ["png"] }
 resvg = { version = "0.47.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 
+# A process's start and its clock's ticks, from /proc (no ps).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+# Processes, their start and which of them holds a file, without starting a program (src/host/win.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_RestartManager", "Win32_System_Threading"] }
+
 [dev-dependencies]
 proptest = "1"

@@ -180,6 +180,9 @@ jobs:
   # Not the workspace's tests (some fail on Windows today): only the ones that
   # start programs and look at the console they get, which no other job can see.
   # They are the `cfg(windows)` tests of the spawn guard (yuzora-core/src/spawn.rs).
+  # Also yuzora-chat's, whose sidecar runs inside the app on Windows: its loopback
+  # connection (a cloned socket there keeps its own read time limit) and what it asks
+  # Windows of processes and paths.
   windows-console:
     name: App windows-x86_64 (console windows)
     runs-on: windows-2022
@@ -213,7 +216,7 @@ jobs:
       - name: Keep unchanged sources fresh
         run: scripts/ci-sources restore
       - name: Build tests
-        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p yuzora-core -p yuzora-git -p yuzora-files --no-run
+        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat --no-run
       - name: Note the sources the cache was built from
         if: env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true'
         run: scripts/ci-sources record
@@ -230,22 +233,30 @@ jobs:
       # yuzora-files' reads on a machine with no sh, run here in powershell.exe,
       # highlight:: the syntax colors of yuzora-files (grammars built by MSVC).
       - name: yuzora-core (spawn)
-        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files spawn:: -- --test-threads=1'
+        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat spawn:: -- --test-threads=1'
       - name: yuzora-core (remote)
         if: ${{ !cancelled() }}
-        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files remote:: -- --test-threads=1'
+        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat remote:: -- --test-threads=1'
       - name: yuzora-git (exec)
         if: ${{ !cancelled() }}
-        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files exec:: -- --test-threads=1'
+        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat exec:: -- --test-threads=1'
       - name: yuzora-files (fsops run)
         if: ${{ !cancelled() }}
-        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files fsops::tests::run_starts -- --test-threads=1'
+        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat fsops::tests::run_starts -- --test-threads=1'
       - name: yuzora-files (reads in PowerShell)
         if: ${{ !cancelled() }}
-        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files in_windows_powershell -- --test-threads=1'
+        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat in_windows_powershell -- --test-threads=1'
       - name: yuzora-files (syntax colors)
         if: ${{ !cancelled() }}
-        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files highlight:: -- --test-threads=1'
+        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat highlight:: -- --test-threads=1'
+      # connection:: the chat sidecar's loopback connection, host::win::tests the
+      # processes and held files it asks Windows about, and the parsers and path rules
+      # (host::parse_tests::, host::ps::tests::, agent::tests::windows_programs,
+      # hub::tests::changed_paths) of Windows' answers. Filters match anywhere in a test's
+      # path: a bare ps::tests:: also ran yuzora-files' fsops::tests, which fail on Windows.
+      - name: yuzora-chat (connection, processes, paths)
+        if: ${{ !cancelled() }}
+        run: 'cargo test --locked --config ''profile.dev.package."*".opt-level=0'' -p yuzora-core -p yuzora-git -p yuzora-files -p yuzora-chat -- connection:: host::win::tests:: host::parse_tests:: host::ps::tests:: agent::tests::windows_programs hub::tests::changed_paths --test-threads=1'
 
   # The PostgreSQL and SQL Server tests of yuzora-db skip without a fixture, which
   # the jobs above don't have. This one starts the fixtures in
