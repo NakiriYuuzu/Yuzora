@@ -5,18 +5,19 @@
 //! pi keeps no session file open, so the session is the file for the terminal's
 //! folder that was started (or written) since the process started.
 
-use crate::chat::{Kind, Log, clip, detail, first_line, humanize, plain, utc_ms};
+use crate::chat::{Kind, Log, clip, detail, humanize, plain, utc_ms};
+use crate::host::{Look, same_dir};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn locate(pid: i64, cwd: &str, home: &Path) -> Option<PathBuf> {
-    let since = SystemTime::now().checked_sub(process_age(pid)? + Duration::from_secs(2))?;
+pub fn locate(pid: i64, cwd: &str, born: Option<SystemTime>, look: &dyn Look, home: &Path) -> Option<PathBuf> {
+    let since = crate::agent::since(pid, born, look)?;
     let root = home.join(".pi/agent/sessions");
-    let real = std::fs::canonicalize(cwd).ok().and_then(|p| p.to_str().map(str::to_string));
+    let real = look.real(cwd);
     std::iter::once(cwd)
         .chain(real.as_deref().filter(|r| *r != cwd))
-        .find_map(|c| newest(&root.join(folder(c)), c, since))
+        .find_map(|c| newest(&root.join(folder(c)), c, since, look))
 }
 
 /// pi's own name for a folder's sessions.
@@ -27,43 +28,28 @@ pub fn folder(cwd: &str) -> String {
 
 /// The most recently written session in dir for cwd that was started or written since `since`.
 /// Only the first lines of those are read.
-pub fn newest(dir: &Path, cwd: &str, since: SystemTime) -> Option<PathBuf> {
+pub fn newest(dir: &Path, cwd: &str, since: SystemTime, look: &dyn Look) -> Option<PathBuf> {
     let since_ms = since.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
     let mut best: Option<(SystemTime, PathBuf)> = None;
-    for e in std::fs::read_dir(dir).ok()?.flatten() {
-        let path = e.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|n| n.ends_with(".jsonl")) else { continue };
-        let Some(modified) = e.metadata().ok().and_then(|m| m.modified().ok()) else { continue };
+    for e in look.list(dir) {
+        let Some(name) = e.path.file_name().and_then(|n| n.to_str()).filter(|n| n.ends_with(".jsonl")) else {
+            continue;
+        };
         let started = name.split('_').next().and_then(utc_ms).unwrap_or(0);
-        if started < since_ms && modified < since {
+        if e.dir || started < since_ms && e.modified < since {
             continue;
         }
-        if best.as_ref().is_some_and(|(t, _)| *t > modified) {
+        if best.as_ref().is_some_and(|(t, _)| *t > e.modified) {
             continue;
         }
-        if first_line(&path).is_some_and(|v| v["type"] == "session" && v["cwd"] == cwd) {
-            best = Some((modified, path));
+        if look
+            .first_line(&e.path)
+            .is_some_and(|v| v["type"] == "session" && v["cwd"].as_str().is_some_and(|c| same_dir(c, cwd)))
+        {
+            best = Some((e.modified, e.path));
         }
     }
     best.map(|(_, p)| p)
-}
-
-/// How long the process has run, from ps's elapsed time ([[dd-]hh:]mm:ss).
-pub(crate) fn process_age(pid: i64) -> Option<Duration> {
-    let out = std::process::Command::new("ps").args(["-o", "etime=", "-p", &pid.to_string()]).output().ok()?;
-    parse_etime(String::from_utf8_lossy(&out.stdout).trim())
-}
-
-fn parse_etime(s: &str) -> Option<Duration> {
-    let (days, rest) = match s.split_once('-') {
-        Some((d, r)) => (d.parse::<u64>().ok()?, r),
-        None => (0, s),
-    };
-    let mut secs = 0;
-    for part in rest.split(':') {
-        secs = secs * 60 + part.parse::<u64>().ok()?;
-    }
-    Some(Duration::from_secs(days * 86_400 + secs))
 }
 
 pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
@@ -162,6 +148,7 @@ mod tests {
     use super::*;
     use crate::chat::ToolState;
     use serde_json::json;
+    use std::time::Duration;
 
     fn run(lines: &[Value]) -> Log {
         let mut log = Log::default();
@@ -246,25 +233,21 @@ mod tests {
         };
         set_old(&old);
         let since = SystemTime::now() - Duration::from_secs(60);
-        assert_eq!(newest(&dir, cwd, since), None, "started before the process and not written since");
+        assert_eq!(
+            newest(&dir, cwd, since, &crate::host::LOCAL),
+            None,
+            "started before the process and not written since"
+        );
         let now = "2999-01-01T00-00-00-000Z";
         let fresh = dir.join(format!("{now}_new.jsonl"));
         std::fs::write(&fresh, header(cwd)).unwrap();
         let elsewhere = dir.join(format!("{now}_other.jsonl"));
         std::fs::write(&elsewhere, header("/somewhere/else")).unwrap();
-        assert_eq!(newest(&dir, cwd, since), Some(fresh.clone()));
+        assert_eq!(newest(&dir, cwd, since, &crate::host::LOCAL), Some(fresh.clone()));
         // pi -c: an old session written to again.
         std::fs::write(&old, header(cwd) + "{}\n").unwrap();
         set_old(&fresh);
-        assert_eq!(newest(&dir, cwd, since), Some(old));
+        assert_eq!(newest(&dir, cwd, since, &crate::host::LOCAL), Some(old));
         let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn etime_reads_every_form() {
-        assert_eq!(parse_etime("05:07"), Some(Duration::from_secs(307)));
-        assert_eq!(parse_etime("01:58:15"), Some(Duration::from_secs(7095)));
-        assert_eq!(parse_etime("2-01:00:00"), Some(Duration::from_secs(176_400)));
-        assert_eq!(parse_etime(""), None);
     }
 }

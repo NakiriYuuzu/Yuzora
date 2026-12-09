@@ -4,15 +4,15 @@
 //! one JSON step per line, append-only. A PLANNER_RESPONSE names tool calls; the
 //! steps after it (VIEW_FILE, RUN_COMMAND, CODE_ACTION, …) are their results, in order.
 
-use crate::agent::open_paths;
 use crate::chat::{Kind, Log, clip, humanize, plain};
+use crate::host::Look;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The transcript of the conversation an agy process has open, from the files it
 /// holds: ~/.gemini/antigravity-cli/{presence,conversations,brain}/<uuid>…
-pub fn locate(pid: i64, home: &Path) -> Option<PathBuf> {
-    let paths = open_paths(pid);
+pub fn locate(pid: i64, look: &dyn Look, home: &Path) -> Option<PathBuf> {
+    let paths = look.open_paths(pid);
     for dir in ["/antigravity-cli/presence/", "/antigravity-cli/conversations/", "/antigravity-cli/brain/"] {
         for p in &paths {
             if let Some(i) = p.find(dir) {

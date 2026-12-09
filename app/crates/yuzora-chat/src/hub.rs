@@ -2,24 +2,31 @@
 //!
 //! Nothing here wakes up on its own while agents are idle: the transcript is
 //! followed by the OS file watcher, statuses by the core's event stream, and the
-//! screen is read only while an agent works and a chat view is on screen.
+//! screen is read only while an agent works and a chat view is on screen. An agent
+//! on another machine (or, on Windows, in WSL) is read through herdr-core (host.rs):
+//! there is no watcher there, so its transcript is read every POLL_IDLE while a view
+//! shows it, every POLL_BUSY while it works.
 
 use crate::agent::Agent;
 use crate::chat::Log;
+use crate::host::{Core, LOCAL, Look};
 use crate::{files, hc, screen};
 use notify::{RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const TICK: Duration = Duration::from_millis(125);
 const TICK_WAITING: Duration = Duration::from_millis(600);
+/// The screen of a terminal on another machine is read over the network: less often.
+const TICK_ELSEWHERE: Duration = Duration::from_millis(400);
+const POLL_BUSY: Duration = Duration::from_millis(700);
+const POLL_IDLE: Duration = Duration::from_secs(2);
 /// Without a status from the program, a turn counts as working while its
 /// transcript grows or a spinner shows, and for this long after.
 const SIGNAL: Duration = Duration::from_secs(6);
@@ -71,9 +78,22 @@ fn broadcast(subs: &mut Vec<Arc<Client>>, v: &Value) {
 
 pub struct Session {
     pub terminal: String,
+    /// The machine it is read through, when that isn't this computer's own files.
+    core: Option<Arc<Core>>,
     st: Mutex<State>,
     /// One bind at a time: two at once would each watch a folder and keep one.
     binding: Mutex<()>,
+    /// One read of the transcript at a time; the state isn't held while it reads.
+    pumping: Mutex<()>,
+}
+
+impl Session {
+    fn look(&self) -> &dyn Look {
+        match &self.core {
+            Some(c) => &**c,
+            None => &LOCAL,
+        }
+    }
 }
 
 /// A file beside the transcript, watched under key (the file itself, or its folder
@@ -87,7 +107,12 @@ struct SideWatch {
 #[derive(Default)]
 struct State {
     agent: Option<Agent>,
+    /// The agent the view says the terminal runs (its program key), for where the
+    /// foreground can't be told (Windows).
+    hint: Option<Agent>,
     cwd: String,
+    /// The home folder on the agent's machine.
+    home: Option<PathBuf>,
     path: Option<PathBuf>,
     watching: Option<PathBuf>,
     side: Vec<SideWatch>,
@@ -110,6 +135,10 @@ struct State {
     expect: Option<Instant>,
     /// Its last view left: it is on its way out of the map, and keeps no watch.
     closed: bool,
+    /// Another machine's transcript is being read on a timer.
+    polling: bool,
+    /// Another machine's side files, and when each was last written.
+    side_seen: Vec<(PathBuf, Option<SystemTime>)>,
 }
 
 impl State {
@@ -144,22 +173,32 @@ impl State {
 }
 
 pub struct Hub {
-    pub hc: PathBuf,
+    pub hc: hc::Bin,
     pub home: PathBuf,
+    /// herdr-core runs its terminals somewhere this process can't read directly (WSL on Windows).
+    core_elsewhere: bool,
+    cores: Mutex<HashMap<Option<String>, Arc<Core>>>,
     rpc: Mutex<Option<hc::Conn>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     statuses: Mutex<HashMap<String, Value>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
     watched: Mutex<HashMap<PathBuf, usize>>,
-    indexes: Mutex<HashMap<PathBuf, Arc<files::Index>>>,
+    indexes: Mutex<HashMap<String, Arc<files::Index>>>,
     me: Weak<Hub>,
 }
 
 impl Hub {
+    #[cfg(test)]
     pub fn new(hc: PathBuf, home: PathBuf) -> Arc<Hub> {
+        Hub::with(hc::Bin::at(hc), home, false)
+    }
+
+    pub fn with(hc: hc::Bin, home: PathBuf, core_elsewhere: bool) -> Arc<Hub> {
         Arc::new_cyclic(|me| Hub {
             hc,
             home,
+            core_elsewhere,
+            cores: Mutex::new(HashMap::new()),
             rpc: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
             statuses: Mutex::new(HashMap::new()),
@@ -222,11 +261,25 @@ impl Hub {
         }
         let s = Arc::new(Session {
             terminal: terminal.to_string(),
+            core: self.core_of(terminal),
             st: Mutex::new(State::default()),
             binding: Mutex::new(()),
+            pumping: Mutex::new(()),
         });
         map.insert(terminal.to_string(), s.clone());
         s
+    }
+
+    /// The machine a terminal is read through: another machine's ("box/t3"), or herdr-core's
+    /// own where that isn't this computer (WSL); None for this computer's files.
+    fn core_of(&self, terminal: &str) -> Option<Arc<Core>> {
+        let on = match terminal.split_once('/') {
+            Some((machine, _)) => Some(machine.to_string()),
+            None if self.core_elsewhere => None,
+            None => return None,
+        };
+        let mut cores = self.cores.lock().unwrap();
+        Some(cores.entry(on.clone()).or_insert_with(|| Arc::new(Core::new(self.hc.clone(), on))).clone())
     }
 
     fn existing(&self, terminal: &str) -> Option<Arc<Session>> {
@@ -238,8 +291,9 @@ impl Hub {
         self.existing(&t)
     }
 
-    /// The client now follows terminal; answers request id with its snapshot.
-    pub fn watch(&self, client: &Arc<Client>, terminal: &str, id: &Value) {
+    /// The client now follows terminal (which the view says runs hint); answers request
+    /// id with its snapshot.
+    pub fn watch(&self, client: &Arc<Client>, terminal: &str, hint: Option<Agent>, id: &Value) {
         self.unwatch(client);
         *client.terminal.lock().unwrap() = Some(terminal.to_string());
         loop {
@@ -247,6 +301,7 @@ impl Hub {
             if let Some(st) = self.statuses.lock().unwrap().get(terminal) {
                 s.st.lock().unwrap().status = st.clone();
             }
+            s.st.lock().unwrap().hint = hint;
             self.bind(&s);
             let mut st = s.st.lock().unwrap();
             if st.closed {
@@ -306,6 +361,11 @@ impl Hub {
                 st.glance = true;
             }
             self.kick(&s);
+            if s.core.is_some() {
+                // Read now, not on the next poll.
+                let (Some(hub), s) = (self.me.upgrade(), s.clone()) else { return };
+                std::thread::spawn(move || hub.pump(&s, false));
+            }
         }
     }
 
@@ -317,15 +377,30 @@ impl Hub {
             return;
         }
         let info = self.rpc("terminal.get", json!({"terminal": s.terminal})).unwrap_or(Value::Null);
-        let fg = &info["foreground"];
+        // What runs in the foreground; where the core can't tell, the terminal's own program.
+        let told = info["foreground"].is_object();
+        let fg = if told { &info["foreground"] } else { &info };
         let argv: Vec<&str> =
             fg["argv"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-        let agent = Agent::of(&argv, fg["name"].as_str().unwrap_or(""));
+        let running = !info.is_null() && info["exit_code"].is_null();
+        let hint = s.st.lock().unwrap().hint.filter(|_| running && (!told || cfg!(windows)));
+        let agent = Agent::of(&argv, fg["name"].as_str().unwrap_or("")).or(hint);
         let cwd = fg["cwd"].as_str().or(info["cwd"].as_str()).unwrap_or("").to_string();
         let pid = fg["pid"].as_i64();
-        let path = agent.zip(pid).and_then(|(a, pid)| a.locate(pid, &cwd, &self.home));
+        let born = info["created_ms"].as_u64().map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
+        let home = match &s.core {
+            Some(c) => c.home(),
+            None => Some(self.home.clone()),
+        };
+        let path = match (agent, pid, &home) {
+            (Some(a), Some(pid), Some(h)) => a.locate(pid, &cwd, born, s.look(), h),
+            _ => None,
+        };
         {
             let mut st = s.st.lock().unwrap();
+            if home.is_some() {
+                st.home = home.clone();
+            }
             if !cwd.is_empty() {
                 st.cwd = cwd;
             }
@@ -337,7 +412,11 @@ impl Hub {
                 return;
             }
         }
-        self.set_side(s, agent.zip(pid).map(|(a, pid)| a.side_files(pid, &self.home)).unwrap_or_default());
+        let side = match (agent, pid, &home) {
+            (Some(a), Some(pid), Some(h)) => a.side_files(pid, h),
+            _ => Vec::new(),
+        };
+        self.set_side(s, side);
         let mut st = s.st.lock().unwrap();
         if st.agent == agent && st.path == path {
             return;
@@ -358,7 +437,9 @@ impl Hub {
         if let Some(d) = old {
             self.unwatch_dir(&d);
         }
-        if let Some(p) = &path
+        if s.core.is_some() {
+            self.poll_start(s);
+        } else if let Some(p) = &path
             && let Some(d) = self.watch_dir(p)
         {
             self.keep_watch(s, p, d);
@@ -387,6 +468,15 @@ impl Hub {
     /// Watches the files beside the transcript the agent wants watched; a file that
     /// isn't there yet is tried again on the next bind.
     fn set_side(&self, s: &Arc<Session>, want: Vec<PathBuf>) {
+        if s.core.is_some() {
+            // Not watched there: the poll looks whether one was written (side_moved).
+            if s.st.lock().unwrap().side_seen.iter().map(|(p, _)| p).eq(want.iter()) {
+                return;
+            }
+            let seen: Vec<_> = want.into_iter().map(|p| (s.look().modified(&p), p)).map(|(m, p)| (p, m)).collect();
+            s.st.lock().unwrap().side_seen = seen;
+            return;
+        }
         let old = {
             let mut st = s.st.lock().unwrap();
             if st.side.iter().map(|w| &w.path).eq(want.iter()) {
@@ -416,41 +506,55 @@ impl Hub {
 
     /// Reads what the transcript gained; sends the entries that changed.
     fn pump(&self, s: &Arc<Session>, quiet: bool) {
+        let _one = s.pumping.lock().unwrap();
+        // A read on another machine carries at most a few MiB: read on until it has it all.
+        for _ in 0..64 {
+            if !self.pump_once(s, quiet) {
+                break;
+            }
+        }
+    }
+
+    /// One read, outside the state's lock; whether there is more to read.
+    fn pump_once(&self, s: &Arc<Session>, quiet: bool) -> bool {
+        let (path, agent, offset) = {
+            let st = s.st.lock().unwrap();
+            let (Some(path), Some(agent)) = (st.path.clone(), st.agent) else { return false };
+            (path, agent, st.offset)
+        };
+        // A long transcript is read from its last MAX_READ bytes, from the first whole line;
+        // after that, all it gained, however much: nothing else would read the rest.
+        let Some(chunk) = s.look().read_from(&path, offset, MAX_READ) else { return false };
         let mut st = s.st.lock().unwrap();
-        let (Some(path), Some(agent)) = (st.path.clone(), st.agent) else { return };
-        let Ok(mut f) = File::open(&path) else { return };
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if st.path.as_ref() != Some(&path) || st.agent != Some(agent) || st.offset != offset {
+            // Bound to another one, or read by another thread, meanwhile.
+            return false;
+        }
         let mut reset = false;
-        if len < st.offset {
+        if chunk.len < offset {
             st.offset = 0;
             st.partial.clear();
             st.log = Log::default();
             reset = true;
         }
-        if len == st.offset {
-            return;
+        if chunk.bytes.is_empty() {
+            return false;
         }
-        // A long transcript is read from its last MAX_READ bytes, from the first whole line;
-        // after that, all it gained, however much: nothing else would read the rest.
-        let tail = st.offset == 0 && len > MAX_READ;
-        if tail {
-            st.offset = len - MAX_READ;
-        }
-        // Read on from the unfinished line left last time, into room made once: a first
-        // read is up to 16 MiB, and every copy of it costs milliseconds.
-        let mut data = std::mem::take(&mut st.partial);
-        let held = data.len();
-        data.reserve((len - st.offset) as usize);
-        if f.seek(SeekFrom::Start(st.offset)).is_err() || f.read_to_end(&mut data).is_err() {
-            data.truncate(held);
-            st.partial = data;
-            return;
-        }
-        st.offset += (data.len() - held) as u64;
+        let more = chunk.start + (chunk.bytes.len() as u64) < chunk.len;
         // A tail starts mid-line (nothing is held at offset 0).
+        let tail = st.offset == 0 && chunk.start > 0;
+        st.offset = chunk.start + chunk.bytes.len() as u64;
+        // Read on from the unfinished line left last time; a first read (up to 16 MiB) isn't copied.
+        let data = if st.partial.is_empty() {
+            chunk.bytes
+        } else {
+            let mut d = std::mem::take(&mut st.partial);
+            d.extend_from_slice(&chunk.bytes);
+            d
+        };
         let from = if tail { memchr::memchr(b'\n', &data).map_or(data.len(), |i| i + 1) } else { 0 };
         let before = (st.log.turn_open, st.log.model.clone(), st.log.usage.clone());
-        let home = self.home.to_string_lossy().into_owned();
+        let home = st.home.as_deref().unwrap_or(&self.home).to_string_lossy().into_owned();
         let mut changed = Vec::new();
         let mut start = from;
         for end in memchr::memchr_iter(b'\n', &data[from..]).map(|i| from + i) {
@@ -462,7 +566,7 @@ impl Hub {
         st.partial = data[start..].to_vec();
         let moved = before != (st.log.turn_open, st.log.model.clone(), st.log.usage.clone());
         if changed.is_empty() && !reset && !moved {
-            return;
+            return more;
         }
         st.signal = Some(Instant::now());
         if !quiet {
@@ -477,6 +581,7 @@ impl Hub {
         }
         drop(st);
         self.kick(s);
+        more
     }
 
     /// Starts the screen reader if the agent works (or waits on a menu) and a chat view is on screen.
@@ -511,14 +616,17 @@ impl Hub {
                     st.glance = false;
                     Duration::ZERO
                 } else if w {
-                    TICK
+                    if s.core.is_some() { TICK_ELSEWHERE } else { TICK }
                 } else {
                     TICK_WAITING
                 }
             };
             std::thread::sleep(wait);
-            self.retry_watch(s);
-            self.pump(s, false);
+            if s.core.is_none() {
+                // Another machine's transcript is read by poll.
+                self.retry_watch(s);
+                self.pump(s, false);
+            }
             let Ok(r) = self.rpc("terminal.read", json!({"terminal": s.terminal, "lines": 80})) else { continue };
             let text = r["text"].as_str().unwrap_or("");
             let spinning = screen::working(text);
@@ -542,6 +650,66 @@ impl Hub {
                 broadcast(&mut st.subs, &msg);
             }
         }
+    }
+
+    /// Another machine's transcript has no file watcher here: poll reads it.
+    fn poll_start(&self, s: &Arc<Session>) {
+        {
+            let mut st = s.st.lock().unwrap();
+            if st.polling || st.closed {
+                return;
+            }
+            st.polling = true;
+        }
+        let (Some(hub), s) = (self.me.upgrade(), s.clone()) else { return };
+        std::thread::spawn(move || hub.poll(&s));
+    }
+
+    /// Reads the transcript while a view shows it, more often while the agent works; binds
+    /// again when a side file was written (/clear, /resume) and, now and then, while the
+    /// agent has no transcript yet. Ends with the session.
+    fn poll(&self, s: &Arc<Session>) {
+        let mut n: u32 = 0;
+        loop {
+            let wait = {
+                let mut st = s.st.lock().unwrap();
+                if st.closed {
+                    st.polling = false;
+                    return;
+                }
+                if st.reading() { POLL_BUSY } else { POLL_IDLE }
+            };
+            std::thread::sleep(wait);
+            let (looking, unbound) = {
+                let st = s.st.lock().unwrap();
+                (st.looking() && !st.closed, st.agent.is_some() && st.path.is_none())
+            };
+            if !looking {
+                continue;
+            }
+            n = n.wrapping_add(1);
+            self.pump(s, false);
+            if self.side_moved(s) || unbound && n.is_multiple_of(4) {
+                self.rebind_later(&s.terminal, 0);
+            }
+        }
+    }
+
+    /// Whether a side file on another machine was written since it was last looked at.
+    fn side_moved(&self, s: &Session) -> bool {
+        let seen = s.st.lock().unwrap().side_seen.clone();
+        if seen.is_empty() {
+            return false;
+        }
+        let now: Vec<_> = seen.iter().map(|(p, _)| (p.clone(), s.look().modified(p))).collect();
+        if now == seen {
+            return false;
+        }
+        let mut st = s.st.lock().unwrap();
+        if st.side_seen.iter().map(|(p, _)| p).eq(now.iter().map(|(p, _)| p)) {
+            st.side_seen = now;
+        }
+        true
     }
 
     fn retry_watch(&self, s: &Arc<Session>) {
@@ -695,47 +863,67 @@ impl Hub {
         client.terminal.lock().unwrap().clone()
     }
 
-    fn cwd_of(&self, client: &Client) -> PathBuf {
-        self.client_session(client)
-            .map(|s| s.st.lock().unwrap().cwd.clone())
-            .filter(|c| !c.is_empty())
-            .map_or_else(|| self.home.clone(), PathBuf::from)
+    /// Where the client's agent is: its session, its folder and the home folder on its machine.
+    fn place(&self, client: &Client) -> (Option<Arc<Session>>, PathBuf, PathBuf) {
+        let s = self.client_session(client);
+        let (home, cwd) = s.as_ref().map_or((None, String::new()), |s| {
+            let st = s.st.lock().unwrap();
+            (st.home.clone(), st.cwd.clone())
+        });
+        let home = home.unwrap_or_else(|| self.home.clone());
+        let cwd = if cwd.is_empty() { home.clone() } else { PathBuf::from(cwd) };
+        (s, cwd, home)
     }
 
     pub fn files(&self, client: &Client, q: &str) -> Value {
-        let cwd = self.cwd_of(client);
-        let cached = self.indexes.lock().unwrap().get(&cwd).cloned();
+        let (s, cwd, _) = self.place(client);
+        let core = s.and_then(|s| s.core.clone());
+        let key = match &core {
+            Some(c) => format!("{}\u{0}{}", c.name(), cwd.display()),
+            None => cwd.display().to_string(),
+        };
+        let cached = self.indexes.lock().unwrap().get(&key).cloned();
         let idx = match cached {
             Some(i) => {
                 if i.built.elapsed() > STALE_INDEX {
-                    self.reindex_later(&cwd);
+                    self.reindex_later(&key, &cwd, core);
                 }
                 i
             }
             None => {
-                let i = Arc::new(files::index(&cwd));
-                self.indexes.lock().unwrap().insert(cwd.clone(), i.clone());
+                let look: &dyn Look = match &core {
+                    Some(c) => &**c,
+                    None => &LOCAL,
+                };
+                let i = Arc::new(files::Index { paths: look.index(&cwd), built: Instant::now() });
+                self.indexes.lock().unwrap().insert(key, i.clone());
                 i
             }
         };
         json!(files::search(&idx.paths, q, 20))
     }
 
-    fn reindex_later(&self, cwd: &Path) {
-        let (Some(hub), cwd) = (self.me.upgrade(), cwd.to_path_buf()) else { return };
+    fn reindex_later(&self, key: &str, cwd: &Path, core: Option<Arc<Core>>) {
+        let (Some(hub), key, cwd) = (self.me.upgrade(), key.to_string(), cwd.to_path_buf()) else { return };
         // Mark it fresh first so only one rebuild runs.
-        if let Some(i) = self.indexes.lock().unwrap().get_mut(&cwd) {
+        if let Some(i) = self.indexes.lock().unwrap().get_mut(&key) {
             *i = Arc::new(files::Index { paths: i.paths.clone(), built: Instant::now() });
         }
         std::thread::spawn(move || {
-            let i = Arc::new(files::index(&cwd));
-            hub.indexes.lock().unwrap().insert(cwd, i);
+            let look: &dyn Look = match &core {
+                Some(c) => &**c,
+                None => &LOCAL,
+            };
+            let i = Arc::new(files::Index { paths: look.index(&cwd), built: Instant::now() });
+            hub.indexes.lock().unwrap().insert(key, i);
         });
     }
 
     pub fn commands(&self, client: &Client) -> Value {
-        let agent = self.client_session(client).and_then(|s| s.st.lock().unwrap().agent);
-        Value::Array(files::commands(agent, &self.cwd_of(client), &self.home))
+        let (s, cwd, home) = self.place(client);
+        let Some(s) = s else { return Value::Array(files::commands(None, &cwd, &home, &LOCAL)) };
+        let agent = s.st.lock().unwrap().agent;
+        Value::Array(files::commands(agent, &cwd, &home, s.look()))
     }
 }
 
@@ -1002,7 +1190,7 @@ mod tests {
         let hub = Hub::new(PathBuf::from("/nonexistent/hc"), dir.clone());
         *hub.watcher.lock().unwrap() = notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).ok();
         let (client, _peer) = view();
-        hub.watch(&client, "t1", &Value::Null);
+        hub.watch(&client, "t1", None, &Value::Null);
         let s = hub.existing("t1").unwrap();
         s.st.lock().unwrap().path = Some(dir.join("t.jsonl"));
         // The view leaves while the screen reader sleeps; awake, it looks for the folder again.
@@ -1151,10 +1339,10 @@ mod props {
     static CASE: AtomicUsize = AtomicUsize::new(0);
 
     /// A folder for one case, removed when the case ends.
-    struct Scratch(PathBuf);
+    pub(super) struct Scratch(pub(super) PathBuf);
 
     impl Scratch {
-        fn new(what: &str) -> Scratch {
+        pub(super) fn new(what: &str) -> Scratch {
             let n = CASE.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!("yzc-{what}-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -1171,7 +1359,7 @@ mod props {
 
     /// A chat view: the hub's end of a loopback connection, and ours. It is not on
     /// screen, so nothing starts reading the (absent) terminal.
-    fn viewer() -> (Arc<Client>, BufReader<TcpStream>) {
+    pub(super) fn viewer() -> (Arc<Client>, BufReader<TcpStream>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let ours = TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let theirs = l.accept().unwrap().0;
@@ -1183,7 +1371,7 @@ mod props {
     }
 
     /// What the view was sent since it last looked.
-    fn received(s: &Session, from: &mut BufReader<TcpStream>) -> Vec<Value> {
+    pub(super) fn received(s: &Session, from: &mut BufReader<TcpStream>) -> Vec<Value> {
         broadcast(&mut s.st.lock().unwrap().subs, &json!({"ev": "mark"}));
         let mut got = Vec::new();
         loop {
@@ -1198,7 +1386,7 @@ mod props {
     }
 
     /// An "hc" that answers every request with the JSON in answer beside it.
-    fn fake_hc(dir: &Path) -> PathBuf {
+    pub(super) fn fake_hc(dir: &Path) -> PathBuf {
         let script = r#"#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -1388,5 +1576,110 @@ done
             let snap = snapshot("t1", &st);
             prop_assert_eq!((snap["working"].as_bool(), snap["blocked"].as_bool()), (Some(want.0), Some(want.1)));
         }
+    }
+}
+
+/// Agents this computer's files don't have: on another machine, or where herdr-core
+/// can't tell what a terminal runs (Windows).
+#[cfg(test)]
+mod elsewhere {
+    use super::props::{Scratch, fake_hc, received, viewer};
+    use super::*;
+
+    fn put(path: &Path, lines: &[Value]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
+    }
+
+    fn said(text: &str) -> Value {
+        json!({"type": "user", "timestamp": "2026-12-08T10:00:00Z", "message": {"content": text}})
+    }
+
+    /// The texts of the entries in what a view was sent.
+    fn texts(got: &[Value]) -> Vec<String> {
+        got.iter()
+            .flat_map(|m| m["entries"].as_array().or(m["state"]["entries"].as_array()).into_iter().flatten())
+            .filter_map(|e| e["t"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// Bug: an agent in a Space on another machine (terminal "box/t1") was looked for in
+    /// this computer's files, so its chat stayed empty. It is found and read on its machine.
+    #[test]
+    fn an_agent_on_another_machine_is_read_there() {
+        let dir = Scratch::new("there");
+        let (here, there) = (dir.0.join("here"), dir.0.join("there"));
+        let cwd = there.join("proj");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        let sid = "0f6c1e7a-4444-4444-8444-000000000004";
+        let transcript = there.join(".claude/projects/p").join(format!("{sid}.jsonl"));
+        put(&transcript, &[said("hello there")]);
+        let pid = 4_000_010;
+        std::fs::create_dir_all(there.join(".claude/sessions")).unwrap();
+        std::fs::write(crate::claude::session_file(pid, &there), json!({"sessionId": sid}).to_string()).unwrap();
+        let fg = json!({"argv": ["claude"], "name": "2.1.0", "cwd": cwd, "pid": pid});
+        std::fs::write(dir.0.join("answer"), json!({"cwd": cwd, "foreground": fg}).to_string()).unwrap();
+
+        let hub = Hub::new(fake_hc(&dir.0), here);
+        hub.cores.lock().unwrap().insert(Some("box".into()), Arc::new(crate::host::tests::machine_here("box", &there)));
+        assert!(hub.session("t1").core.is_none(), "this computer's own terminal");
+        let wsl = Hub::with(hc::Bin::at(PathBuf::from("/nonexistent/hc")), dir.0.clone(), true);
+        assert!(wsl.session("t1").core.as_ref().is_some_and(|c| c.name().is_empty()), "herdr-core's own machine (WSL)");
+        let s = hub.session("box/t1");
+        assert!(s.core.is_some());
+        let (client, mut from) = viewer();
+        s.st.lock().unwrap().subs.push(client);
+        hub.bind(&s);
+        let got = received(&s, &mut from);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0]["state"]["agent"], "claude");
+        assert_eq!(texts(&got), ["hello there"]);
+        // It gains a line there; the next read sends it.
+        put(&transcript, &[said("and more")]);
+        hub.pump(&s, false);
+        assert_eq!(texts(&received(&s, &mut from)), ["and more"]);
+        // /clear there: the sessions file names another conversation, and the poll binds again.
+        let next = "0f6c1e7a-5555-4555-8555-000000000005";
+        put(&there.join(".claude/projects/p").join(format!("{next}.jsonl")), &[said("a new one")]);
+        std::thread::sleep(Duration::from_millis(1100));
+        std::fs::write(crate::claude::session_file(pid, &there), json!({"sessionId": next}).to_string()).unwrap();
+        assert!(hub.side_moved(&s));
+        hub.bind(&s);
+        assert_eq!(texts(&received(&s, &mut from)), ["a new one"]);
+        s.st.lock().unwrap().closed = true;
+    }
+
+    /// Bug: on Windows herdr-core can't tell what runs in a terminal's foreground, so no
+    /// agent was ever found. The program the view names stands in while the terminal
+    /// runs; without a sessions file, Claude's newest transcript for the folder since the
+    /// terminal was made is the one.
+    #[test]
+    fn the_program_the_view_names_stands_in_for_an_unknown_foreground() {
+        let dir = Scratch::new("hint");
+        let home = dir.0.clone();
+        let transcript = home.join(".claude/projects/C--work-proj/abc.jsonl");
+        put(&transcript, &[said("from windows")]);
+        let made = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 - 60_000;
+        let info = |exited: bool| {
+            let mut v = json!({"cwd": r"C:\work\proj", "argv": [r"C:\Program Files\PowerShell\7\pwsh.exe"],
+                               "pid": 2_000_000_043, "created_ms": made, "foreground": null});
+            if exited {
+                v["exit_code"] = json!(0);
+            }
+            std::fs::write(home.join("answer"), v.to_string()).unwrap();
+        };
+        info(false);
+        let hub = Hub::new(fake_hc(&home), home.clone());
+        let s = hub.session("t1");
+        hub.bind(&s);
+        assert_eq!(s.st.lock().unwrap().path, None, "nothing names an agent");
+        s.st.lock().unwrap().hint = Some(Agent::Claude);
+        hub.bind(&s);
+        assert_eq!(s.st.lock().unwrap().path, Some(transcript));
+        info(true);
+        hub.bind(&s);
+        assert_eq!(s.st.lock().unwrap().path, None, "the terminal's program ended");
     }
 }

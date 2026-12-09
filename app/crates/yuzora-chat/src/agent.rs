@@ -2,8 +2,10 @@
 //! and which module reads it.
 
 use crate::chat::Log;
+use crate::host::Look;
 use crate::{agy, claude, codex, pi};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
@@ -26,9 +28,15 @@ impl Agent {
 
     /// The agent a foreground program is, by its argv and process name.
     pub fn of(argv: &[&str], name: &str) -> Option<Agent> {
+        // A Windows program's name ends in .exe (or .cmd for a wrapper), as a script's in .js.
         let base = |s: &str| {
             let b = Path::new(s).file_name().and_then(|b| b.to_str()).unwrap_or("");
-            b.strip_suffix(".js").unwrap_or(b).to_string()
+            let lower = b.to_ascii_lowercase();
+            [".js", ".exe", ".cmd"]
+                .iter()
+                .find(|x| lower.ends_with(*x))
+                .map_or(b, |x| &b[..b.len() - x.len()])
+                .to_string()
         };
         let mut bases = vec![base(argv.first().copied().unwrap_or(""))];
         if matches!(bases[0].as_str(), "node" | "bun")
@@ -39,16 +47,33 @@ impl Agent {
         if bases[0].contains("antigravity") {
             return Some(Agent::Agy);
         }
+        let name = base(name);
         TABLE.iter().find(|(_, k)| *k == name || bases.iter().any(|b| b == k)).map(|(a, _)| *a)
     }
 
-    /// The transcript the process with this pid is writing.
-    pub fn locate(self, pid: i64, cwd: &str, home: &Path) -> Option<PathBuf> {
+    /// The agent a program key names (Herdr's programs.json: "antigravity", "claude", …).
+    pub fn from_program(key: &str) -> Option<Agent> {
+        if key == "antigravity" {
+            return Some(Agent::Agy);
+        }
+        TABLE.iter().find(|(_, k)| *k == key).map(|(a, _)| *a)
+    }
+
+    /// The transcript the process with this pid is writing, on the machine look sees, whose
+    /// home is home. born: when its terminal was made, for where the process's age can't be asked.
+    pub fn locate(
+        self,
+        pid: i64,
+        cwd: &str,
+        born: Option<SystemTime>,
+        look: &dyn Look,
+        home: &Path,
+    ) -> Option<PathBuf> {
         match self {
-            Agent::Agy => agy::locate(pid, home),
-            Agent::Claude => claude::locate(pid, home),
-            Agent::Codex => codex::locate(pid, cwd, home),
-            Agent::Pi => pi::locate(pid, cwd, home),
+            Agent::Agy => agy::locate(pid, look, home),
+            Agent::Claude => claude::locate(pid, cwd, born, look, home),
+            Agent::Codex => codex::locate(pid, cwd, born, look, home),
+            Agent::Pi => pi::locate(pid, cwd, born, look, home),
         }
     }
 
@@ -67,7 +92,7 @@ impl Agent {
         let stem = path.file_stem()?.to_str()?;
         Some(match self {
             Agent::Agy => {
-                let s = path.to_str()?;
+                let s = path.to_str()?.replace('\\', "/");
                 let i = s.find("/brain/")? + "/brain/".len();
                 s[i..].split('/').next()?.to_string()
             }
@@ -86,26 +111,30 @@ impl Agent {
     }
 }
 
-/// The files a process has open.
-#[cfg(target_os = "linux")]
-pub fn open_paths(pid: i64) -> Vec<String> {
-    let Ok(dir) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { return Vec::new() };
-    dir.flatten().filter_map(|e| std::fs::read_link(e.path()).ok()).map(|p| p.to_string_lossy().into_owned()).collect()
-}
-
-/// The files a process has open.
-#[cfg(not(target_os = "linux"))]
-pub fn open_paths(pid: i64) -> Vec<String> {
-    let lsof = if Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "lsof" };
-    let Ok(out) = std::process::Command::new(lsof).args(["-n", "-P", "-Fn", "-p", &pid.to_string()]).output() else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix('n')).map(str::to_string).collect()
+/// When the process started, give or take 2 s, by the clock of its machine: as that machine
+/// says, else from when its terminal was made (born), where that can't be asked.
+pub fn since(pid: i64, born: Option<SystemTime>, look: &dyn Look) -> Option<SystemTime> {
+    look.process_start(pid).or(born)?.checked_sub(Duration::from_secs(2))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_programs_are_known_without_their_extension() {
+        assert_eq!(Agent::of(&["claude.exe"], "claude.exe"), Some(Agent::Claude));
+        assert_eq!(Agent::of(&["C:/Users/me/AppData/Roaming/npm/codex.cmd"], ""), Some(Agent::Codex));
+        assert_eq!(Agent::of(&["pwsh.exe"], "pwsh.exe"), None);
+    }
+
+    #[test]
+    fn a_program_key_names_its_agent() {
+        assert_eq!(Agent::from_program("antigravity"), Some(Agent::Agy));
+        assert_eq!(Agent::from_program("claude"), Some(Agent::Claude));
+        assert_eq!(Agent::from_program("pi"), Some(Agent::Pi));
+        assert_eq!(Agent::from_program("shell"), None);
+    }
 
     #[test]
     fn agents_are_known_by_their_programs() {

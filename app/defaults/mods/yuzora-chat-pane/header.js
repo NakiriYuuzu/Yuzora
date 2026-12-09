@@ -11,10 +11,9 @@ const ICON = (name) => "mods/yuzora-chat/icons/" + name + ".svg";
 /** Herdr program keys whose sessions the chat can read. */
 export const CHATTABLE = new Set(["antigravity", "claude", "codex", "pi"]);
 
-/** An agent the chat can read: its sessions are on this computer's disk, so not one in a Space on
- *  another machine (whose ids carry the machine's name: "machine/id"). */
+/** An agent the chat can read, here or in a Space on another machine (read there through herdr-core). */
 export function chattable(p) {
-  return Boolean(p?.terminal) && !p.tab.includes("/") && CHATTABLE.has(p.program?.key);
+  return Boolean(p?.terminal) && CHATTABLE.has(p.program?.key);
 }
 
 const FACES = "yuzora-chat.faces";

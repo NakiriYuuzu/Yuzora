@@ -2,27 +2,25 @@
 //! the codex process, or by the app-server daemon it hands its turns to. Lines are {"timestamp","type","payload"}: response_item
 //! (the conversation as the model sees it) and event_msg (turns, token counts).
 
-use crate::agent::open_paths;
-use crate::chat::{Kind, Log, clip, detail, first_line, humanize, short};
+use crate::chat::{Kind, Log, clip, detail, humanize, short};
+use crate::host::{Look, same_dir};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 /// The rollout the process has open. A subagent's rollout (it names a parent thread)
 /// can be open beside it; the newest root thread wins. When the process holds none,
 /// a shared app-server daemon runs its turns (Codex 0.174): the rollout is then the
 /// newest root thread for the terminal's folder written since the process started.
-pub fn locate(pid: i64, cwd: &str, home: &Path) -> Option<PathBuf> {
-    held(pid).or_else(|| {
-        let since = SystemTime::now().checked_sub(crate::pi::process_age(pid)? + Duration::from_secs(2))?;
-        newest(&home.join(".codex/sessions"), cwd, since)
-    })
+/// That is also how it is found where open files can't be asked (Windows).
+pub fn locate(pid: i64, cwd: &str, born: Option<SystemTime>, look: &dyn Look, home: &Path) -> Option<PathBuf> {
+    held(pid, look).or_else(|| newest(&home.join(".codex/sessions"), cwd, crate::agent::since(pid, born, look)?, look))
 }
 
-fn held(pid: i64) -> Option<PathBuf> {
+fn held(pid: i64, look: &dyn Look) -> Option<PathBuf> {
     let open = |pids: &[i64]| -> Vec<PathBuf> {
         pids.iter()
-            .flat_map(|&p| open_paths(p))
+            .flat_map(|&p| look.open_paths(p))
             .filter(|p| p.contains("/sessions/") && p.ends_with(".jsonl"))
             .map(PathBuf::from)
             .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-")))
@@ -31,41 +29,46 @@ fn held(pid: i64) -> Option<PathBuf> {
     let mut paths = open(&[pid]);
     if paths.is_empty() {
         // Started through a wrapper (node codex.js): the rollout is held by its child.
-        paths = open(&children(pid));
+        paths = open(&look.children(pid));
     }
     paths.sort();
     paths.dedup();
-    let root = |p: &PathBuf| first_line(p).is_none_or(|v| v["payload"]["parent_thread_id"].is_null());
+    let root = |p: &PathBuf| look.first_line(p).is_none_or(|v| v["payload"]["parent_thread_id"].is_null());
     paths.iter().rev().find(|p| root(p)).or(paths.last()).cloned()
 }
 
 /// The newest root rollout for cwd written since `since`, in the last two day folders
 /// (a session that started before midnight is in the day before). Only first lines are read.
-fn newest(root: &Path, cwd: &str, since: SystemTime) -> Option<PathBuf> {
-    let real = std::fs::canonicalize(cwd).ok().and_then(|p| p.to_str().map(str::to_string));
+fn newest(root: &Path, cwd: &str, since: SystemTime, look: &dyn Look) -> Option<PathBuf> {
+    let real = look.real(cwd);
     let ours = |v: &Value| {
         let p = &v["payload"];
         v["type"] == "session_meta"
             && p["parent_thread_id"].is_null()
-            && p["cwd"].as_str().is_some_and(|c| c == cwd || real.as_deref() == Some(c))
+            && p["cwd"].as_str().is_some_and(|c| same_dir(c, cwd) || real.as_deref() == Some(c))
     };
     let mut best: Option<(SystemTime, PathBuf)> = None;
-    for day in last_dirs(root, 3).into_iter().flat_map(|y| last_dirs(&y, 12)).flat_map(|m| last_dirs(&m, 31)).take(2) {
-        for e in std::fs::read_dir(&day).into_iter().flatten().flatten() {
-            let path = e.path();
-            if !path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+    let days = last_dirs(root, 3, look)
+        .into_iter()
+        .flat_map(|y| last_dirs(&y, 12, look))
+        .flat_map(|m| last_dirs(&m, 31, look))
+        .take(2);
+    for day in days {
+        for e in look.list(&day) {
+            if e.dir
+                || !e
+                    .path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
             {
                 continue;
             }
-            let Some(modified) = e.metadata().ok().and_then(|m| m.modified().ok()) else { continue };
-            if modified < since || best.as_ref().is_some_and(|(t, _)| *t > modified) {
+            if e.modified < since || best.as_ref().is_some_and(|(t, _)| *t > e.modified) {
                 continue;
             }
-            if first_line(&path).is_some_and(|v| ours(&v)) {
-                best = Some((modified, path));
+            if look.first_line(&e.path).is_some_and(|v| ours(&v)) {
+                best = Some((e.modified, e.path));
             }
         }
     }
@@ -73,18 +76,10 @@ fn newest(root: &Path, cwd: &str, since: SystemTime) -> Option<PathBuf> {
 }
 
 /// A folder's subfolders, newest name first, at most n.
-fn last_dirs(dir: &Path, n: usize) -> Vec<PathBuf> {
-    let mut d: Vec<PathBuf> =
-        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+fn last_dirs(dir: &Path, n: usize, look: &dyn Look) -> Vec<PathBuf> {
+    let mut d: Vec<PathBuf> = look.list(dir).into_iter().filter(|e| e.dir).map(|e| e.path).collect();
     d.sort();
     d.into_iter().rev().take(n).collect()
-}
-
-fn children(pid: i64) -> Vec<i64> {
-    let Ok(out) = std::process::Command::new("pgrep").args(["-P", &pid.to_string()]).output() else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
 }
 
 pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
@@ -272,6 +267,7 @@ mod tests {
     use super::*;
     use crate::chat::{ToolState, Usage};
     use serde_json::json;
+    use std::time::Duration;
 
     fn run(lines: &[Value]) -> Log {
         let mut log = Log::default();
@@ -420,15 +416,15 @@ mod tests {
             f.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
             path
         };
-        assert_eq!(newest(&root, "/tmp/p", since), None, "nothing yet");
+        assert_eq!(newest(&root, "/tmp/p", since, &crate::host::LOCAL), None, "nothing yet");
         write(&day, "before", json!({"cwd": "/tmp/p"}), 600);
         write(&day, "other", json!({"cwd": "/tmp/q"}), 1);
         write(&day, "sub", json!({"cwd": "/tmp/p", "parent_thread_id": "x"}), 1);
-        assert_eq!(newest(&root, "/tmp/p", since), None, "older, another folder's, a subagent's");
+        assert_eq!(newest(&root, "/tmp/p", since, &crate::host::LOCAL), None, "older, another folder's, a subagent's");
         let yesterday = write(&old_day, "late", json!({"cwd": "/tmp/p"}), 20);
-        assert_eq!(newest(&root, "/tmp/p", since), Some(yesterday), "started before midnight");
+        assert_eq!(newest(&root, "/tmp/p", since, &crate::host::LOCAL), Some(yesterday), "started before midnight");
         let mine = write(&day, "mine", json!({"cwd": "/tmp/p"}), 5);
-        assert_eq!(newest(&root, "/tmp/p", since), Some(mine));
+        assert_eq!(newest(&root, "/tmp/p", since, &crate::host::LOCAL), Some(mine));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

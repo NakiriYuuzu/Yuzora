@@ -2,6 +2,12 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.8] - 2026-12-09
+
+### Fixed
+- **The chat on Windows.** The chat layout works on Windows, with herdr-core on Windows itself or in WSL, and no console window opens. With herdr-core on Windows itself, Antigravity's chat stays empty.
+- **The chat for agents on another machine.** An agent's pane in a Space on another machine gets the Chat | Terminal switch, and the chat reads the agent's session there, with that machine's `/` commands and `@` files. That machine needs `sh`, as every Linux and macOS machine has.
+
 ## [0.1.7] - 2026-12-09
 
 ### New
