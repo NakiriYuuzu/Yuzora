@@ -2,9 +2,11 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
-## [0.1.8] - Unreleased
+## [0.1.8] - 2026-12-09
 
 The chat layout works on Windows, and for agents in a Space on another machine.
+
+> **Before you upgrade.** 0.1.0 to 0.1.7 update to 0.1.8 by themselves on macOS, Linux and Windows. So do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself, and the Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.8. In both cases, download the installer by hand. See the installation notes below.
 
 ### Fixed
 
@@ -16,7 +18,20 @@ The chat layout works on Windows, and for agents in a Space on another machine.
 - On another machine and in WSL, the chat runs `sh`, `stat`, `find` and `ps` there, as every Linux and macOS machine has them. An agent on a machine without `sh` (a Windows machine) gets an empty chat. `@` lists at most 50,000 files there and follows only the folder's own `.gitignore`.
 - On Windows with herdr-core on Windows itself, Antigravity's chat stays empty, because Windows can't tell which files a program has open. Claude Code, Codex and pi work.
 - The chat on Windows was checked only by building it for Windows. Nobody has tried it on a real Windows machine yet.
-- The other known limitations of 0.1.7 still apply.
+- Updates: before you install this update, 0.1.3 and older show Herdr 0.1.8's notes (Option works as Alt on macOS, and other Herdr changes) as this update's. Herdr numbers its own releases. 0.1.4 to 0.1.7 show Yuzora's.
+- The known limitations of 0.1.7 still apply, except the two this release fixes (the chat on another machine and on Windows).
+
+### Installation notes
+
+- Installs of 0.1.0 to 0.1.7 update themselves to 0.1.8, and so do beta.2 to beta.4 on macOS and Linux. They check 10 seconds after Yuzora starts and then every hour, and apply the update the next time Yuzora restarts. 0.1.3 to 0.1.7 ask about unsaved changes before they quit or restart. Older versions don't, so save your files before you quit or restart them.
+- **Windows, on 0.1.0 to 0.1.7:** if you installed it over a beta and haven't restarted your PC since, the update can fail once: the beta started a background program (herdr-core) that still holds Yuzora's install folder. Settings › Updates says so. Restart your PC, or run `hc server stop` in a terminal outside Yuzora (it ends every terminal and the agents running in them, the same as a restart would), then start Yuzora again.
+- **Windows, if you are still on a beta (0.1.0-beta.2 to beta.4):** the beta cannot update itself on Windows. It may show `Herdr 0.1.8 is ready`, but Restart doesn't install it. Close Yuzora, download `Yuzora-windows-x64-setup.exe` from this release and run it over your install. (With the beta still open, the installer may not be able to replace its files.) Then restart your PC once, for the reason above.
+- The Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.8. Download and install 0.1.8 yourself. It is a different app, and the Tauri app's settings and data don't carry over: set up database connections, SSH hosts and settings again. The Tauri app's files stay where they were, so you can go back by installing it again. The new app has no Browser, Companion or AgentZone, and its editor has no LSP. On Windows, the installer offers to remove the old all-users install. The Tauri app's source code left this repository after 0.1.2 and stays in its git history (tag `v0.1.2`).
+- The macOS app supports only Apple Silicon. Download `Yuzora-macos-aarch64.dmg`. The app has only an ad-hoc signature, with no Apple Developer ID signature or notarization, so Gatekeeper blocks the first open. Go to "System Settings › Privacy & Security" and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
+- On Windows, `Yuzora-windows-x64-setup.exe` is a per-user installer that needs no admin rights. Authenticode isn't enabled, so SmartScreen may show a warning. Choose More info › Run anyway.
+- Linux (experimental) gets `yuzora-0.1.8-linux-x86_64.tar.gz` and `yuzora-0.1.8-linux-aarch64.tar.gz`. Unpack one and run `yuzora/install`.
+- This release was checked on a real Mac. On Windows and Linux, it was checked only by automated runs on CI runners (on Windows, installing, updating twice and uninstalling; on Linux, running `install`). Nobody tried it on a real Windows or Linux machine.
+- Requires herdr-core 0.1.11 or newer. If it isn't installed, the first screen offers to install it. Saving a file on another machine needs herdr-core 0.1.19 or newer on both machines.
 
 ## [0.1.7] - 2026-12-09
 

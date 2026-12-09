@@ -1,6 +1,12 @@
 # Yuzora 更新說明
 
 <!-- yuzora(L7): CHANGELOG.md 裡 Yuzora 每一筆的繁體中文版，版本、### New／### Fixed 標題與項目數都要一樣（App 依標題判斷 Fixed）。這裡沒有的版本，App 會改顯示 CHANGELOG.md 的英文。 -->
+## [0.1.8] - 2026-12-09
+
+### Fixed
+- **Windows 上的聊天。** 聊天 layout 可以在 Windows 上使用，herdr-core 在 Windows 本機或 WSL 裡都可以，也不會開出主控台視窗。herdr-core 在 Windows 本機執行時，Antigravity 的聊天會是空的。
+- **另一台機器上的 agent 也能聊天。** 另一台機器的 Space 裡，agent 的 pane 也有 Chat | Terminal 切換，聊天讀取那台機器上的 agent session，`/` 指令與 `@` 檔案也是那台機器的。那台機器需要有 `sh`，Linux 與 macOS 都有。
+
 ## [0.1.7] - 2026-12-09
 
 ### New
