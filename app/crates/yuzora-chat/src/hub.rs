@@ -396,23 +396,14 @@ impl Hub {
             return;
         }
         let info = self.rpc("terminal.get", json!({"terminal": s.terminal})).unwrap_or(Value::Null);
-        // What runs in the foreground; where the core can't tell, the terminal's own program.
-        let told = info["foreground"].is_object();
-        let fg = if told { &info["foreground"] } else { &info };
-        let argv: Vec<&str> =
-            fg["argv"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-        let running = !info.is_null() && info["exit_code"].is_null();
-        let hint = s.st.lock().unwrap().hint.filter(|_| running && (!told || cfg!(windows)));
-        let agent = Agent::of(&argv, fg["name"].as_str().unwrap_or("")).or(hint);
-        let cwd = fg["cwd"].as_str().or(info["cwd"].as_str()).unwrap_or("").to_string();
-        let pid = fg["pid"].as_i64();
+        let hint = s.st.lock().unwrap().hint;
+        let (agent, pid, cwd) = runs(&info, hint, cfg!(windows));
         let born = info["created_ms"].as_u64().map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
         let home = match &s.core {
             Some(c) => c.home(),
             None => Some(self.home.clone()),
         };
-        // Where the core can't tell the foreground (Windows), pid is the terminal's shell: the agent runs below it.
-        let r = pid.map(|pid| Proc { pid, own: told, cwd: &cwd, born });
+        let r = pid.map(|(pid, own)| Proc { pid, own, cwd: &cwd, born });
         let path = match (agent, &r, &home) {
             (Some(a), Some(r), Some(h)) => a.locate(r, s.look(), h),
             _ => None,
@@ -951,6 +942,22 @@ impl Hub {
         let agent = s.st.lock().unwrap().agent;
         Value::Array(files::commands(agent, &cwd, &home, s.look()))
     }
+}
+
+/// What a terminal runs, from terminal.get: the agent, the process to start from (and whether
+/// it is the agent's own), and the folder. On Windows the core can't tell the foreground: it
+/// says nothing, or names the terminal's own program (the shell). There the agent the view
+/// names (`hint`) stands in, and it runs below that process.
+fn runs(info: &Value, hint: Option<Agent>, windows: bool) -> (Option<Agent>, Option<(i64, bool)>, String) {
+    let told = info["foreground"].is_object();
+    let fg = if told { &info["foreground"] } else { info };
+    let argv: Vec<&str> =
+        fg["argv"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let running = !info.is_null() && info["exit_code"].is_null();
+    let named = Agent::of(&argv, fg["name"].as_str().unwrap_or(""));
+    let agent = named.or(hint.filter(|_| running && (!told || windows)));
+    let cwd = fg["cwd"].as_str().or(info["cwd"].as_str()).unwrap_or("").to_string();
+    (agent, fg["pid"].as_i64().map(|pid| (pid, told && named.is_some())), cwd)
 }
 
 fn snapshot(terminal: &str, st: &State) -> Value {
@@ -1758,5 +1765,26 @@ mod elsewhere {
         info(true);
         hub.bind(&s);
         assert_eq!(s.st.lock().unwrap().path, None, "the terminal's program ended");
+    }
+
+    /// Bug: herdr-core on Windows names the terminal's own shell as its foreground. That
+    /// counted as the agent's own process, so a Claude started from the shell had no
+    /// sessions file under that pid, read as "starting", and the view stayed empty.
+    #[test]
+    fn on_windows_a_shell_named_as_the_foreground_is_what_the_agent_runs_below() {
+        let shell = json!({"argv": [r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\pwsh.exe", "-NoExit"],
+                           "name": "pwsh.exe", "pid": 38672, "cwd": r"F:\Games"});
+        let info = json!({"pid": 38672, "cwd": r"F:\Games", "argv": shell["argv"], "foreground": shell});
+        let cwd = r"F:\Games".to_string();
+        assert_eq!(runs(&info, Some(Agent::Claude), true), (Some(Agent::Claude), Some((38672, false)), cwd.clone()));
+        assert_eq!(runs(&info, Some(Agent::Claude), false).0, None, "elsewhere the foreground the core names is what runs");
+        let older = json!({"pid": 38672, "cwd": r"F:\Games", "argv": shell["argv"], "foreground": null});
+        assert_eq!(runs(&older, Some(Agent::Claude), false), (Some(Agent::Claude), Some((38672, false)), cwd.clone()));
+        let claude = json!({"pid": 38672, "cwd": r"F:\Games",
+                            "foreground": {"argv": [r"C:\Users\me\.local\bin\claude.exe"], "name": "claude.exe", "pid": 31932}});
+        assert_eq!(runs(&claude, None, true), (Some(Agent::Claude), Some((31932, true)), cwd));
+        let mut ended = info.clone();
+        ended["exit_code"] = json!(0);
+        assert_eq!(runs(&ended, Some(Agent::Claude), true).0, None, "the terminal's program ended");
     }
 }
