@@ -3,7 +3,6 @@
 // it listens), then keeps one socket: requests answer by id, everything else is an event.
 import net from "net";
 import * as fs from "fs/promises";
-import { Buffer } from "buffer";
 import { appHome, hc, window } from "herdr";
 import { programs, version } from "yuzora:core";
 import { serveHere } from "yuzora:chat";
@@ -27,6 +26,14 @@ function join(parts) {
     at += p.length;
   }
   return out;
+}
+
+// A line's UTF-8 as a string. Not Buffer: on Windows it reads no bytes from a Uint8Array
+// (quickjs-jit's Windows bindings declare size_t as 32 bits), so every line came out empty.
+export function utf8(bytes) {
+  let latin1 = "";
+  for (let i = 0; i < bytes.length; i += 8192) latin1 += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  return decodeURIComponent(escape(latin1));
 }
 
 export class Chatd {
@@ -58,8 +65,7 @@ export class Chatd {
           this.held = [];
         }
         this.buf = this.buf.subarray(nl + 1);
-        const text = Buffer.from(bytes).toString("utf8");
-        try { return JSON.parse(text); } catch { continue; }
+        try { return JSON.parse(utf8(bytes)); } catch { continue; }
       }
       if (this.buf.length) this.held.push(this.buf);
       const chunk = await this.sock.read(1 << 16);
