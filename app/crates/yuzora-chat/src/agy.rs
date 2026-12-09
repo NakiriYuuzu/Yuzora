@@ -27,13 +27,10 @@ pub fn locate(r: &Proc, look: &dyn Look, home: &Path) -> Option<PathBuf> {
         return Some(transcript(&root, &id));
     }
     let mut asked = !open.is_empty();
-    if r.own && asked {
-        // Its own files say: it has none open yet.
-        return None;
-    }
     let mut pids = vec![r.pid];
-    // Under the terminal's shell: agy is a process below it.
-    for p in if r.own { Vec::new() } else { r.below(look) } {
+    // Started through a wrapper (node → agy: its children), or under the terminal's shell
+    // (its descendants): agy is a process below it.
+    for p in r.below(look) {
         let open = look.open_paths(p);
         if let Some(id) = conversation(&open) {
             return Some(transcript(&root, &id));
@@ -42,6 +39,7 @@ pub fn locate(r: &Proc, look: &dyn Look, home: &Path) -> Option<PathBuf> {
         pids.push(p);
     }
     if asked {
+        // Their own files say: none is open yet. Not a guess from what was written lately.
         return None;
     }
     let mut locks: Vec<Entry> = look
@@ -243,7 +241,51 @@ fn clean_output(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::chat::ToolState;
+    use crate::host::{Chunk, LOCAL, Shape};
     use serde_json::json;
+    use std::time::SystemTime;
+
+    /// Processes as given (pid, its open files, its children); files from this computer.
+    struct Procs(Vec<(i64, Vec<String>, Vec<i64>)>);
+
+    impl Look for Procs {
+        fn open_paths(&self, pid: i64) -> Vec<String> {
+            self.0.iter().find(|p| p.0 == pid).map(|p| p.1.clone()).unwrap_or_default()
+        }
+        fn children(&self, pid: i64) -> Vec<i64> {
+            self.0.iter().find(|p| p.0 == pid).map(|p| p.2.clone()).unwrap_or_default()
+        }
+        fn process_start(&self, _: i64) -> Option<SystemTime> {
+            None
+        }
+        fn real(&self, dir: &str) -> Option<String> {
+            LOCAL.real(dir)
+        }
+        fn read(&self, path: &Path) -> Option<String> {
+            LOCAL.read(path)
+        }
+        fn first_line(&self, path: &Path) -> Option<Value> {
+            LOCAL.first_line(path)
+        }
+        fn list(&self, dir: &Path) -> Vec<Entry> {
+            LOCAL.list(dir)
+        }
+        fn each(&self, dir: &Path, name: &str) -> Vec<Entry> {
+            LOCAL.each(dir, name)
+        }
+        fn modified(&self, path: &Path) -> Option<SystemTime> {
+            LOCAL.modified(path)
+        }
+        fn read_from(&self, path: &Path, from: u64, tail: u64) -> Option<Chunk> {
+            LOCAL.read_from(path, from, tail)
+        }
+        fn heads(&self, jobs: &[(Shape, PathBuf)]) -> Vec<Vec<(String, String)>> {
+            LOCAL.heads(jobs)
+        }
+        fn index(&self, root: &Path) -> Vec<String> {
+            LOCAL.index(root)
+        }
+    }
 
     fn run(lines: &[Value]) -> Log {
         let mut log = Log::default();
@@ -372,6 +414,29 @@ mod tests {
         assert_eq!(locate(&r("/work/proj", None), &crate::host::LOCAL, &home), None, "nothing says when it started");
         let later = Some(std::time::SystemTime::now() + std::time::Duration::from_secs(60));
         assert_eq!(locate(&r("/work/project", later), &crate::host::LOCAL, &home), None, "written before it started");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// macOS and Linux, agy started through a wrapper (node → agy): the wrapper's own files name
+    /// no conversation, and its child holding the presence lock does. Where they were asked and
+    /// none holds one, nothing: not the conversation written lately, which can be another agy's.
+    #[test]
+    fn a_child_holding_the_presence_lock_names_the_conversation() {
+        let home = std::env::temp_dir().join(format!("yzc-agy-child-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let root = home.join(".gemini/antigravity-cli");
+        let (id, other) = ("b1b1ebef-47a5-4b1a-8e53-ef478fb084e3", "11111111-2222-3333-4444-555555555555");
+        let written = transcript(&root, other);
+        std::fs::create_dir_all(written.parent().unwrap()).unwrap();
+        std::fs::write(&written, user(0, "look at /work/proj/src").to_string() + "\n").unwrap();
+        let born = Some(SystemTime::now() - std::time::Duration::from_secs(60));
+        let r = Proc { pid: 10, own: true, cwd: "/work/proj", born };
+        let wrapper = |child: Vec<String>| Procs(vec![(10, vec!["/usr/lib/agy/cli.js".into()], vec![11]), (11, child, vec![])]);
+        let lock = root.join("presence").join(format!("{id}.lock")).to_string_lossy().into_owned();
+        assert_eq!(locate(&r, &wrapper(vec![lock]), &home), Some(transcript(&root, id)), "the child's lock");
+        assert_eq!(locate(&r, &wrapper(vec!["/dev/null".into()]), &home), None, "asked, and none held");
+        let unasked = Procs(vec![(10, Vec::new(), vec![11]), (11, Vec::new(), Vec::new())]);
+        assert_eq!(locate(&r, &unasked, &home), Some(written), "can't be asked: the one written since it started");
         let _ = std::fs::remove_dir_all(&home);
     }
 

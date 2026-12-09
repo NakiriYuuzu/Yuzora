@@ -138,6 +138,8 @@ export default class Chat extends View {
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ keystroke: String(n), action: "yzc_answer_" + n, context: "YzcPrompt > Input" })),
       { keystroke: "cmd-shift-j", action: "yzc_terminal", context: "YzcRoot" },
       { keystroke: "ctrl-shift-j", action: "yzc_terminal", context: "YzcRoot" },
+      // Esc with the focus off the text box (a panel's key, selected text): the view's.
+      { keystroke: "escape", action: "yzc_escape", context: "YzcRoot" },
     ]);
     cx.spawn(async (cx) => this.run(cx));
     cx.spawn(async (cx) => {
@@ -146,6 +148,7 @@ export default class Chat extends View {
         if (c === "terminal") this.toTerminal();
         if (c === "focus") this.input.focus();
         if (c === "chat") this.toChat();
+        if (c === "toggle") { if (this.isShown()) this.toTerminal(); else this.toChat(); }
         cx.notify();
       }
     });
@@ -347,6 +350,18 @@ export default class Chat extends View {
     } catch { return true; }
   }
 
+  // Scrolling moves the list, not this view: draw again when the way back to the end comes or
+  // goes. The list may move after the event, so look again a moment later too.
+  checkScroll(cx) {
+    if (this.atBottom() !== this.wasBottom) cx.notify();
+    if (this.scrollAgain) return;
+    this.scrollAgain = true;
+    cx.timer.after(40, (acx) => {
+      this.scrollAgain = false;
+      if (this.atBottom() !== this.wasBottom) acx.notify();
+    });
+  }
+
   // ---- what to show ----
 
   target() {
@@ -354,6 +369,9 @@ export default class Chat extends View {
     const here = panes().filter((p) => chattable(p) && (!f || p.tab === f.tab));
     const chosen = shared("yuzora-chat.terminal");
     if (here.some((p) => p.terminal === chosen)) return chosen;
+    // Its agent exited (the terminal is back at the shell): still that terminal, so the view
+    // says the session ended rather than that there is no agent.
+    if (this.had?.has(chosen) && panes().some((p) => p.terminal === chosen && (!f || p.tab === f.tab))) return chosen;
     const faces = chatFaces();
     return (here.find((p) => faces.includes(p.terminal)) ?? here.find((p) => p.focused) ?? here[0])?.terminal ?? null;
   }
@@ -537,8 +555,9 @@ export default class Chat extends View {
   // turn in progress.
   escape() {
     const s = this.state;
-    const empty = !this.input.value();
-    if (empty && (s?.prompt || s?.panel)) return this.keys(["esc"]);
+    if (this.menu) return this.closeMenu();
+    // The agent's question or panel takes it, unless something is being typed in the box.
+    if ((!this.inputFocused || !this.input.value()) && (s?.prompt || s?.panel)) return this.keys(["esc"]);
     if (s?.working || this.waiting()) this.stop();
   }
 
@@ -782,8 +801,9 @@ export default class Chat extends View {
         this.bodyH = h;
         cx.notify();
       })
-      // Scrolling moves the list, not this view: draw again when the way back comes or goes.
-      .on_scroll_wheel((_e, cx) => { if (this.atBottom() !== this.wasBottom) cx.notify(); })
+      .on_scroll_wheel((_e, cx) => this.checkScroll(cx))
+      // The end of a scrollbar drag, wherever it is let go.
+      .on_window_mouse_up("left", (_e, cx) => this.checkScroll(cx))
       .child(list)
       .child(meter)
       .child(Scrollbar.vertical("yzc-thread").absolute().inset_0())
@@ -1106,8 +1126,7 @@ export default class Chat extends View {
         .on_action("yzc_menu_pick", (_e, cx) => { this.pick(this.menu?.items[this.menu.sel]); cx.notify(); })
         .on_action("yzc_menu_close", (_e, cx) => { this.closeMenu(); cx.notify(); })
         .on_action("yzc_hist_prev", (_e, cx) => { this.recall(-1); cx.notify(); })
-        .on_action("yzc_hist_next", (_e, cx) => { this.recall(1); cx.notify(); })
-        .on_action("yzc_escape", (_e, cx) => { this.escape(); cx.notify(); }))
+        .on_action("yzc_hist_next", (_e, cx) => { this.recall(1); cx.notify(); }))
         .when(!ready, (el) => el.opacity(0.6))
         .child(Textarea.new(this.input).w_full().px(16).pt(13).pb(4).border_0().bg("#00000000").text_size(13.5).text_color(t.foreground))
         .child(h_flex().px(10).pb(10).gap(4).items_center()
@@ -1127,7 +1146,13 @@ export default class Chat extends View {
   // written, and otherwise only goes to the composer.
   slash() {
     const v = this.input.value();
-    if (!v) return this.insert("/");
+    if (!v.trim()) {
+      this.input.set_value("/");
+      this.input.set_selected_range({ start: 1, end: 1 });
+      this.input.focus();
+      this.menuClosed = null;
+      return this.updateMenu();
+    }
     this.input.focus();
     if (v.startsWith("/")) {
       this.menuClosed = null;
@@ -1174,6 +1199,8 @@ export default class Chat extends View {
     const ready = this.conn === "ready" && this.state && AGENTS.has(this.state.agent);
     return v_flex().id("yzc-root").key_context("YzcRoot").size_full().min_h(0).bg(t.background)
       .on_action("yzc_terminal", () => this.toTerminal())
+      // Esc anywhere in the view: the composer's contexts bind it too, over the text box's own.
+      .on_action("yzc_escape", (_e, cx) => { this.escape(); cx.notify(); })
       .child(div().h(32).flex_none().w_full().border_b_1().border_color(t.border).child(p ? paneHeader(p, {
         face: "chat",
         hovered: this.hovered,
@@ -1216,6 +1243,8 @@ export default class Chat extends View {
     } else if (this.conn === "ready" && !this.want) {
       title = "No agent in this tab";
       detail = "The chat reads Antigravity, Claude Code, Codex and pi sessions. Start one in this tab, then come back.";
+      const f = focused();
+      if (panes().some((x) => !f || x.tab === f.tab)) actions = [this.action(t, "yzc-to-terminal", "Back to Terminal", false, () => this.toTerminal())];
     } else if (this.conn === "ready" && this.state && !AGENTS.has(this.state.agent)) {
       if (chattable(p)) {
         // The agent runs, and hasn't written its session yet (it is starting, or nothing was sent).
