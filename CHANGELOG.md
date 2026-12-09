@@ -2,6 +2,22 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
+## [0.1.8] - Unreleased
+
+The chat layout works on Windows, and for agents in a Space on another machine.
+
+### Fixed
+
+- **The chat on Windows.** The chat layout works on Windows, with herdr-core on Windows itself (the default) or in WSL. Its service runs inside Yuzora there, so no console window opens. Where herdr-core can't tell what runs in a terminal, the chat goes by the agent Herdr shows for the pane. Before, the layout only said that the chat wasn't available on Windows yet.
+- **The chat for agents on another machine.** An agent's pane in a Space on another machine gets the Chat | Terminal switch. The chat reads the agent's session on that machine through herdr-core, and `/` and `@` list that machine's commands and files. While the chat is on screen, it looks for new lines every 0.7 seconds while the agent works and every 2 seconds otherwise. Before, these panes had no Chat switch.
+
+### Known limitations
+
+- On another machine and in WSL, the chat runs `sh`, `stat`, `find` and `ps` there, as every Linux and macOS machine has them. An agent on a machine without `sh` (a Windows machine) gets an empty chat. `@` lists at most 50,000 files there and follows only the folder's own `.gitignore`.
+- On Windows with herdr-core on Windows itself, Antigravity's chat stays empty, because Windows can't tell which files a program has open. Claude Code, Codex and pi work.
+- The chat on Windows was checked only by building it for Windows. Nobody has tried it on a real Windows machine yet.
+- The other known limitations of 0.1.7 still apply.
+
 ## [0.1.7] - 2026-12-09
 
 Yuzora ships a chat layout. In it, an agent's pane can show the agent's session as a conversation, with a box to write in, and switch back to its terminal from the pane's header. Settings › Updates lets you choose how Yuzora updates, and Yuzora is up to date with Herdr 0.1.21.

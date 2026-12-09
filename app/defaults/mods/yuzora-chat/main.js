@@ -160,7 +160,9 @@ export default class Chat extends View {
       const t = this.want ?? null;
       this.watching = this.want;
       sleep(cx, QUIET_MS + 50).then(() => cx.notify());
-      const r = await this.chatd.call("watch", { terminal: t ?? "" });
+      // What Herdr says it runs: where herdr-core can't tell the foreground (Windows), it names the agent.
+      const program = t ? panes().find((p) => p.terminal === t)?.program?.key : undefined;
+      const r = await this.chatd.call("watch", { terminal: t ?? "", program });
       if (this.want !== this.watching) return;
       this.apply(r.state ?? null);
       cx.notify();

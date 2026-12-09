@@ -9,6 +9,9 @@
 //!   --yuzora-chatd --state <dir> [--hc <hc>] [--idle-exit <secs>]   serve (--hc, else $HC_BIN, picks the hc)
 //!   --yuzora-chatd --bench <transcript_full.jsonl>                parse cost (agy)
 //!   --yuzora-chatd --dump <agy|claude|codex|pi> <transcript>      entry kinds and usage
+//!
+//! On Windows it runs inside the app instead (serve_here): a child there would open a
+//! console window, and could not start herdr-core where the app does (in WSL).
 
 mod agent;
 mod agy;
@@ -17,6 +20,7 @@ mod claude;
 mod codex;
 mod files;
 mod hc;
+mod host;
 mod hub;
 mod mermaid;
 mod pi;
@@ -26,15 +30,15 @@ mod token;
 use agent::Agent;
 use chat::Log;
 use hub::{Client, Hub};
-use token::same;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use token::same;
 
 const PROTOCOL: &str = "yzc/1";
 const MAX_LINE: u64 = 1 << 20;
@@ -47,6 +51,8 @@ struct Server {
     log: Mutex<fs::File>,
     state: PathBuf,
     hub: Arc<Hub>,
+    /// Inside the app: how to start the sidecar apart from it, to draw diagrams in.
+    apart: Option<fn() -> std::process::Command>,
 }
 
 impl Server {
@@ -73,6 +79,7 @@ pub fn child_main() -> i32 {
     match args.get(1).map(String::as_str) {
         Some("--bench") => bench(&args),
         Some("--dump") => dump(&args),
+        Some("--mermaid") => mermaid::child(Path::new(args.get(2).map_or("", String::as_str))),
         _ if args.iter().any(|a| a == "--state") => serve(&args),
         _ => {
             eprintln!(
@@ -96,31 +103,82 @@ fn home() -> PathBuf {
 fn serve(args: &[String]) {
     let state = PathBuf::from(arg_after(args, "--state").expect("--state <dir>"));
     let idle_exit = arg_after(args, "--idle-exit").map(|s| s.parse::<u64>().expect("--idle-exit <secs>"));
-    fs::create_dir_all(&state).expect("state dir");
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let port = listener.local_addr().expect("local addr").port();
+    let hc = hc::Bin::at(arg_after(args, "--hc").map(PathBuf::from).unwrap_or_else(hc::find));
+    let (server, listener) = start(&state, Hub::with(hc, home(), false), None).unwrap_or_else(|e| panic!("{e}"));
+    if let Some(secs) = idle_exit {
+        let s = server.clone();
+        std::thread::spawn(move || idle_watch(s, secs));
+    }
+    accept(&server, &listener);
+}
+
+/// How the app runs the sidecar inside itself.
+pub struct Inside {
+    /// The app's own command for hc (the core in WSL or native; no console window).
+    pub hc: fn() -> std::process::Command,
+    /// The app's own executable as this sidecar (`CHILD_ARG` given), to draw diagrams in.
+    pub child: fn() -> std::process::Command,
+    /// herdr-core runs in WSL: its terminals' files are read through it.
+    pub core_elsewhere: bool,
+}
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Serves from inside this process, once; later calls find it running. <state>/chatd.json
+/// says where, as the child's does. It runs until the app quits.
+pub fn serve_here(state: PathBuf, inside: Inside) -> Result<(), String> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let hub = Hub::with(hc::Bin::app(inside.hc), home(), inside.core_elsewhere);
+    match start(&state, hub, Some(inside.child)) {
+        Ok((server, listener)) => {
+            std::thread::Builder::new()
+                .name("yuzora-chatd".into())
+                .spawn(move || accept(&server, &listener))
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        Err(e) => {
+            RUNNING.store(false, Ordering::SeqCst);
+            Err(e)
+        }
+    }
+}
+
+/// Listens on loopback and writes <state>/chatd.json.
+fn start(
+    state: &Path,
+    hub: Arc<Hub>,
+    apart: Option<fn() -> std::process::Command>,
+) -> Result<(Arc<Server>, TcpListener), String> {
+    let err = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
+    fs::create_dir_all(state).map_err(err("state dir"))?;
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(err("bind loopback"))?;
+    let port = listener.local_addr().map_err(err("local addr"))?.port();
     let token = random_hex(16);
-    let log = fs::OpenOptions::new().create(true).append(true).open(state.join("chatd.log")).expect("log file");
-    mermaid::prune(&state);
-    let hub = Hub::new(arg_after(args, "--hc").map(PathBuf::from).unwrap_or_else(hc::find), home());
+    let log =
+        fs::OpenOptions::new().create(true).append(true).open(state.join("chatd.log")).map_err(err("log file"))?;
+    mermaid::prune(state);
     let server = Arc::new(Server {
         token: token.clone(),
         started: Instant::now(),
         last_active_ms: AtomicU64::new(0),
         open: AtomicUsize::new(0),
         log: Mutex::new(log),
-        state: state.clone(),
+        state: state.to_path_buf(),
         hub: hub.clone(),
+        apart,
     });
     hub.start();
     let pid = std::process::id();
     let info = json!({"port": port, "token": token, "pid": pid, "version": env!("CARGO_PKG_VERSION")});
-    write_private(&state.join("chatd.json"), &info.to_string());
+    write_private(&state.join("chatd.json"), &info.to_string()).map_err(err("state file"))?;
     server.log(&format!("listening on 127.0.0.1:{port} pid {pid}, hc {}", hub.hc.display()));
-    if let Some(secs) = idle_exit {
-        let s = server.clone();
-        std::thread::spawn(move || idle_watch(s, secs));
-    }
+    Ok((server, listener))
+}
+
+fn accept(server: &Arc<Server>, listener: &TcpListener) {
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         let s = server.clone();
@@ -187,7 +245,8 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
                     hub.unwatch(client);
                     reply(json!({"state": null}));
                 } else {
-                    hub.watch(client, t, &id);
+                    let hint = req["program"].as_str().and_then(Agent::from_program);
+                    hub.watch(client, t, hint, &id);
                 }
             }
             "visible" => {
@@ -203,11 +262,15 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
             "commands" => reply(json!({"items": hub.commands(client)})),
             "mermaid" => {
                 // Drawn on its own thread: a first diagram loads the system fonts.
-                let (client, id, state) = (client.clone(), id.clone(), s.state.clone());
+                let (client, id, state, apart) = (client.clone(), id.clone(), s.state.clone(), s.apart);
                 let src = req["src"].as_str().unwrap_or("").to_string();
-                let colors = mermaid::Colors::from_json(&req["colors"]);
+                let colors = req["colors"].clone();
                 std::thread::spawn(move || {
-                    let mut v = match mermaid::draw(&src, &colors, &state) {
+                    let drawn = match apart {
+                        Some(child) => mermaid::draw_apart(child(), &src, &colors, &state),
+                        None => mermaid::draw(&src, &mermaid::Colors::from_json(&colors), &state),
+                    };
+                    let mut v = match drawn {
                         Ok(d) => json!({"file": d.file, "w": d.w, "h": d.h}),
                         Err(e) => json!({"error": e}),
                     };
@@ -275,16 +338,16 @@ fn random_hex(n: usize) -> String {
 }
 
 /// Written beside, then renamed over: a reader never sees half a file.
-fn write_private(path: &Path, text: &str) {
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut f = opts.open(&tmp).expect("state file");
-    f.write_all(text.as_bytes()).expect("state file");
+    let mut f = opts.open(&tmp)?;
+    f.write_all(text.as_bytes())?;
     drop(f);
-    fs::rename(&tmp, path).expect("state file");
+    fs::rename(&tmp, path)
 }
 
 /// What a transcript costs: a full parse, and one appended step after it.
@@ -362,4 +425,51 @@ fn dump(args: &[String]) {
         json!({"agent": key, "entries": log.entries.len(), "model": log.model, "turn_open": log.turn_open,
                "usage": log.usage.json(), "parse_ms": ms})
     );
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn no_hc() -> Command {
+        Command::new("/nonexistent/hc")
+    }
+
+    /// Stands in for the app's executable as the sidecar: answers a drawing.
+    fn child() -> Command {
+        let mut c = Command::new("sh");
+        c.args(["-c", r#"cat >/dev/null; printf '%s' '{"file":"mmd/x.png","w":3,"h":4}'"#, "sh"]);
+        c
+    }
+
+    /// Windows: the sidecar runs inside the app, once, says where in chatd.json as the
+    /// child does, and draws diagrams in a child.
+    #[test]
+    fn inside_the_app_it_serves_once_and_draws_apart() {
+        let dir = std::env::temp_dir().join(format!("yzc-inside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let inside = || Inside { hc: no_hc, child, core_elsewhere: true };
+        serve_here(dir.join("a"), inside()).unwrap();
+        serve_here(dir.join("b"), inside()).unwrap();
+        assert!(!dir.join("b/chatd.json").exists(), "served once");
+        let info: Value = serde_json::from_str(&fs::read_to_string(dir.join("a/chatd.json")).unwrap()).unwrap();
+        assert_eq!(info["pid"], std::process::id());
+        let stream = TcpStream::connect(("127.0.0.1", info["port"].as_u64().unwrap() as u16)).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut w = stream;
+        let mut ask = |v: Value| {
+            writeln!(w, "{v}").unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        assert_eq!(ask(json!({"hello": PROTOCOL, "token": info["token"]}))["hello"], PROTOCOL);
+        let drawn = ask(json!({"id": 1, "op": "mermaid", "src": "graph TD\n A-->B", "colors": {}}));
+        assert_eq!(
+            (drawn["file"].as_str(), drawn["w"].as_f64(), drawn["h"].as_f64()),
+            (Some("mmd/x.png"), Some(3.0), Some(4.0))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

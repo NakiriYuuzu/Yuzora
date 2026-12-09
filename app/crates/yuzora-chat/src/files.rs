@@ -2,6 +2,7 @@
 
 use crate::agent::Agent;
 use crate::chat::clip;
+use crate::host::{Look, Shape};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -248,54 +249,38 @@ fn frontmatter(text: &str, key: &str) -> Option<String> {
     })
 }
 
-fn head(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    Some(text.chars().take(8192).collect())
+/// A skill (its SKILL.md's start) as /<prefix><name>.
+fn skill(dir: &str, text: &str, prefix: &str, out: &mut Vec<Value>) {
+    let name = frontmatter(text, "name").unwrap_or_else(|| dir.to_string());
+    if name.is_empty() {
+        return;
+    }
+    let desc = frontmatter(text, "description").unwrap_or_default();
+    out.push(json!({"name": format!("{prefix}{name}"), "desc": clip(&desc, 140), "hint": "", "kind": "skill"}));
 }
 
-/// <root>/<name>/SKILL.md, as /<prefix><name>.
-fn skills_in(root: &Path, prefix: &str, out: &mut Vec<Value>) {
-    let Ok(dir) = std::fs::read_dir(root) else { return };
-    for e in dir.flatten() {
-        let Some(text) = head(&e.path().join("SKILL.md")) else { continue };
-        let name = frontmatter(&text, "name").unwrap_or_else(|| e.file_name().to_string_lossy().into_owned());
-        if name.is_empty() {
-            continue;
-        }
-        let desc = frontmatter(&text, "description").unwrap_or_default();
-        out.push(json!({"name": format!("{prefix}{name}"), "desc": clip(&desc, 140), "hint": "", "kind": "skill"}));
-    }
-}
-
-/// <root>/<name>.md (prompt templates, custom commands), as /<prefix><name>.
-fn prompts_in(root: &Path, prefix: &str, out: &mut Vec<Value>) {
-    let Ok(dir) = std::fs::read_dir(root) else { return };
-    for e in dir.flatten() {
-        let path = e.path();
-        if path.extension().and_then(|x| x.to_str()) != Some("md") {
-            continue;
-        }
-        let (Some(stem), Some(text)) = (path.file_stem().and_then(|s| s.to_str()), head(&path)) else { continue };
-        let desc = frontmatter(&text, "description").unwrap_or_else(|| {
-            let body = text.strip_prefix("---").and_then(|b| b.find("\n---").map(|i| &b[i + 4..])).unwrap_or(&text);
-            body.lines()
-                .map(|l| l.trim().trim_start_matches('#').trim())
-                .find(|l| !l.is_empty())
-                .unwrap_or("")
-                .to_string()
-        });
-        let hint = frontmatter(&text, "argument-hint").unwrap_or_default();
-        out.push(json!({"name": format!("{prefix}{stem}"), "desc": clip(&desc, 140), "hint": hint, "kind": "command"}));
-    }
+/// A prompt template or custom command (its file's start) as /<prefix><stem>.
+fn prompt(stem: &str, text: &str, prefix: &str, out: &mut Vec<Value>) {
+    let desc = frontmatter(text, "description").unwrap_or_else(|| {
+        let body = text.strip_prefix("---").and_then(|b| b.find("\n---").map(|i| &b[i + 4..])).unwrap_or(text);
+        body.lines().map(|l| l.trim().trim_start_matches('#').trim()).find(|l| !l.is_empty()).unwrap_or("").to_string()
+    });
+    let hint = frontmatter(text, "argument-hint").unwrap_or_default();
+    out.push(json!({"name": format!("{prefix}{stem}"), "desc": clip(&desc, 140), "hint": hint, "kind": "command"}));
 }
 
 /// Claude Code plugins that are installed and turned on: (plugin name, install folder).
-fn claude_plugins(cwd: &Path, home: &Path) -> Vec<(String, PathBuf)> {
-    let read = |p: PathBuf| -> Value {
-        std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+fn claude_plugins(cwd: &Path, home: &Path, look: &dyn Look) -> Vec<(String, PathBuf)> {
+    let files = look.read_all(&[
+        home.join(".claude/settings.json"),
+        cwd.join(".claude/settings.json"),
+        home.join(".claude/plugins/installed_plugins.json"),
+    ]);
+    let json = |i: usize| -> Value {
+        files.get(i).cloned().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     };
-    let settings = [read(home.join(".claude/settings.json")), read(cwd.join(".claude/settings.json"))];
-    let installed = read(home.join(".claude/plugins/installed_plugins.json"));
+    let settings = [json(0), json(1)];
+    let installed = json(2);
     let Some(plugins) = installed["plugins"].as_object() else { return Vec::new() };
     plugins
         .iter()
@@ -307,8 +292,9 @@ fn claude_plugins(cwd: &Path, home: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// What "/" offers: the agent's own commands, then its skills and custom commands by name.
-pub fn commands(agent: Option<Agent>, cwd: &Path, home: &Path) -> Vec<Value> {
+/// What "/" offers: the agent's own commands, then its skills and custom commands by name,
+/// read from the machine look sees (whose home is home).
+pub fn commands(agent: Option<Agent>, cwd: &Path, home: &Path, look: &dyn Look) -> Vec<Value> {
     let builtins = match agent {
         Some(Agent::Claude) => CLAUDE,
         Some(Agent::Codex) => CODEX,
@@ -317,29 +303,41 @@ pub fn commands(agent: Option<Agent>, cwd: &Path, home: &Path) -> Vec<Value> {
     };
     let mut out: Vec<Value> =
         builtins.iter().map(|(n, d, h)| json!({"name": n, "desc": d, "hint": h, "kind": "command"})).collect();
-    let mut extra = Vec::new();
+    // Where to look, and the prefix each folder's names get; read in one go.
+    let mut jobs: Vec<(Shape, PathBuf, String)> = Vec::new();
+    let mut add = |shape, root: PathBuf, prefix: &str| jobs.push((shape, root, prefix.to_string()));
     match agent {
         Some(Agent::Agy) | None => {
             for root in skill_roots(cwd, home) {
-                skills_in(&root, "", &mut extra);
+                add(Shape::Skill, root, "");
             }
         }
         Some(Agent::Claude) => {
-            skills_in(&home.join(".claude/skills"), "", &mut extra);
-            skills_in(&cwd.join(".claude/skills"), "", &mut extra);
-            prompts_in(&home.join(".claude/commands"), "", &mut extra);
-            prompts_in(&cwd.join(".claude/commands"), "", &mut extra);
-            for (plugin, dir) in claude_plugins(cwd, home) {
-                skills_in(&dir.join("skills"), &format!("{plugin}:"), &mut extra);
-                prompts_in(&dir.join("commands"), &format!("{plugin}:"), &mut extra);
+            add(Shape::Skill, home.join(".claude/skills"), "");
+            add(Shape::Skill, cwd.join(".claude/skills"), "");
+            add(Shape::Prompt, home.join(".claude/commands"), "");
+            add(Shape::Prompt, cwd.join(".claude/commands"), "");
+            for (plugin, dir) in claude_plugins(cwd, home, look) {
+                add(Shape::Skill, dir.join("skills"), &format!("{plugin}:"));
+                add(Shape::Prompt, dir.join("commands"), &format!("{plugin}:"));
             }
         }
-        Some(Agent::Codex) => prompts_in(&home.join(".codex/prompts"), "prompts:", &mut extra),
+        Some(Agent::Codex) => add(Shape::Prompt, home.join(".codex/prompts"), "prompts:"),
         Some(Agent::Pi) => {
-            prompts_in(&home.join(".pi/agent/prompts"), "", &mut extra);
-            prompts_in(&cwd.join(".pi/prompts"), "", &mut extra);
-            skills_in(&home.join(".pi/agent/skills"), "skill:", &mut extra);
-            skills_in(&cwd.join(".pi/skills"), "skill:", &mut extra);
+            add(Shape::Prompt, home.join(".pi/agent/prompts"), "");
+            add(Shape::Prompt, cwd.join(".pi/prompts"), "");
+            add(Shape::Skill, home.join(".pi/agent/skills"), "skill:");
+            add(Shape::Skill, cwd.join(".pi/skills"), "skill:");
+        }
+    }
+    let shapes: Vec<(Shape, PathBuf)> = jobs.iter().map(|(s, r, _)| (*s, r.clone())).collect();
+    let mut extra = Vec::new();
+    for ((shape, _, prefix), found) in jobs.iter().zip(look.heads(&shapes)) {
+        for (name, text) in found {
+            match shape {
+                Shape::Skill => skill(&name, &text, prefix, &mut extra),
+                Shape::Prompt => prompt(&name, &text, prefix, &mut extra),
+            }
         }
     }
     let mut seen: std::collections::HashSet<String> = builtins.iter().map(|(n, _, _)| n.to_string()).collect();
@@ -391,7 +389,7 @@ mod tests {
         let s = home.join(".gemini/skills/review");
         std::fs::create_dir_all(&s).unwrap();
         std::fs::write(s.join("SKILL.md"), "---\nname: review\ndescription: \"Review a diff\"\n---\nbody").unwrap();
-        let all = commands(None, &home.join("nowhere"), &home);
+        let all = commands(None, &home.join("nowhere"), &home, &crate::host::LOCAL);
         let last = all.last().unwrap();
         assert_eq!(last["name"], "review");
         assert_eq!(last["desc"], "Review a diff");
@@ -429,7 +427,7 @@ mod tests {
         put(".pi/agent/skills/grill/SKILL.md", "---\nname: grill\ndescription: Ask hard questions\n---\n");
         let cwd = home.join("nowhere");
 
-        let claude = commands(Some(Agent::Claude), &cwd, &home);
+        let claude = commands(Some(Agent::Claude), &cwd, &home, &crate::host::LOCAL);
         let n = names(&claude);
         assert_eq!(n[0], "help");
         assert!(n.contains(&"usage") && n.contains(&"compact"));
@@ -440,11 +438,11 @@ mod tests {
             (Some("Ship it"), Some("[branch]"), Some("command"))
         );
 
-        let codex = commands(Some(Agent::Codex), &cwd, &home);
+        let codex = commands(Some(Agent::Codex), &cwd, &home, &crate::host::LOCAL);
         assert_eq!(names(&codex).last(), Some(&"prompts:fix"));
         assert_eq!(codex.last().unwrap()["desc"], "Fix the build");
 
-        let pi = commands(Some(Agent::Pi), &cwd, &home);
+        let pi = commands(Some(Agent::Pi), &cwd, &home, &crate::host::LOCAL);
         let n = names(&pi);
         assert!(n.contains(&"tree") && n.contains(&"quit"));
         assert_eq!(n[n.len() - 2..], ["run-plan", "skill:grill"]);

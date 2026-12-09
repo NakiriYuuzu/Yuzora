@@ -11567,6 +11567,7 @@ dependencies = [
 name = "yuzora-chat"
 version = "0.1.7"
 dependencies = [
+ "base64",
  "getrandom 0.3.4",
  "ignore",
  "memchr",

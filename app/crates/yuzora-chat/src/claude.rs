@@ -5,8 +5,10 @@
 //! The running process names its conversation in ~/.claude/sessions/<pid>.json.
 
 use crate::chat::{Kind, Log, clip, detail, humanize, plain, tag};
+use crate::host::Look;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 const WINDOW: u64 = 200_000;
 const WINDOW_1M: u64 = 1_000_000;
@@ -16,24 +18,41 @@ pub fn session_file(pid: i64, home: &Path) -> PathBuf {
     home.join(".claude/sessions").join(format!("{pid}.json"))
 }
 
-pub fn locate(pid: i64, home: &Path) -> Option<PathBuf> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(session_file(pid, home)).ok()?).ok()?;
-    transcript(home, v["sessionId"].as_str()?)
+/// The sessions file names the conversation. Without one (a Claude Code that doesn't
+/// write it, or a pid that isn't Claude's own, as where the terminal's foreground can't be
+/// told), the newest transcript of the folder's project written since the process started.
+pub fn locate(pid: i64, cwd: &str, born: Option<SystemTime>, look: &dyn Look, home: &Path) -> Option<PathBuf> {
+    match look.read(&session_file(pid, home)) {
+        Some(text) => {
+            let v: Value = serde_json::from_str(&text).ok()?;
+            transcript(home, v["sessionId"].as_str()?, look)
+        }
+        None => {
+            let since = crate::agent::since(pid, born, look)?;
+            look.list(&home.join(".claude/projects").join(project(cwd)))
+                .into_iter()
+                .filter(|e| !e.dir && e.modified >= since && e.path.extension().is_some_and(|x| x == "jsonl"))
+                .max_by_key(|e| e.modified)
+                .map(|e| e.path)
+        }
+    }
+}
+
+/// Claude Code's folder name for a project: the cwd with every character but a letter or digit as "-".
+fn project(cwd: &str) -> String {
+    cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
 /// projects/*/<id>.jsonl; the folder name is Claude's own slug of the cwd, so it is looked up, not derived.
-pub fn transcript(home: &Path, id: &str) -> Option<PathBuf> {
+pub fn transcript(home: &Path, id: &str, look: &dyn Look) -> Option<PathBuf> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return None;
     }
-    let name = format!("{id}.jsonl");
-    std::fs::read_dir(home.join(".claude/projects"))
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join(&name))
-        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
-        .max_by_key(|(t, _)| *t)
-        .map(|(_, p)| p)
+    look.each(&home.join(".claude/projects"), &format!("{id}.jsonl"))
+        .into_iter()
+        .filter(|e| !e.dir)
+        .max_by_key(|e| e.modified)
+        .map(|e| e.path)
 }
 
 pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
@@ -353,17 +372,27 @@ mod tests {
         std::fs::create_dir_all(home.join(".claude/projects/-tmp-a")).unwrap();
         std::fs::create_dir_all(home.join(".claude/projects/-tmp-b")).unwrap();
         let sid = "9f9786ab-91db-4339-a646-b0b8dada8d60";
-        std::fs::write(home.join(".claude/projects/-tmp-b").join(format!("{sid}.jsonl")), "").unwrap();
-        assert_eq!(locate(4242, &home), None, "no sessions file");
+        let mine = home.join(".claude/projects/-tmp-b").join(format!("{sid}.jsonl"));
+        std::fs::write(&mine, "").unwrap();
+        // No such process: its age can't be asked.
+        let pid = 2_000_000_042;
+        let locate = |born| locate(pid, "/tmp/b", born, &crate::host::LOCAL, &home);
+        assert_eq!(locate(None), None, "no sessions file, and nothing says when it started");
+        let born = Some(std::time::SystemTime::now() - std::time::Duration::from_secs(60));
+        assert_eq!(
+            locate(born),
+            Some(mine.clone()),
+            "no sessions file: the folder's newest since its terminal was made"
+        );
         std::fs::write(
-            session_file(4242, &home),
-            json!({"pid": 4242, "sessionId": sid, "cwd": "/tmp/b", "status": "idle"}).to_string(),
+            session_file(pid, &home),
+            json!({"pid": pid, "sessionId": sid, "cwd": "/tmp/b", "status": "idle"}).to_string(),
         )
         .unwrap();
-        assert_eq!(locate(4242, &home), Some(home.join(".claude/projects/-tmp-b").join(format!("{sid}.jsonl"))));
-        std::fs::write(session_file(4242, &home), json!({"pid": 4242, "sessionId": "../../etc/passwd"}).to_string())
+        assert_eq!(locate(None), Some(mine));
+        std::fs::write(session_file(pid, &home), json!({"pid": pid, "sessionId": "../../etc/passwd"}).to_string())
             .unwrap();
-        assert_eq!(locate(4242, &home), None);
+        assert_eq!(locate(born), None);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

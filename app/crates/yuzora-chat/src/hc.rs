@@ -3,9 +3,38 @@
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
+
+/// How hc is started: from a path, or, inside the app (Windows), with the app's own
+/// command, which runs the core in WSL or natively and opens no console window.
+#[derive(Clone)]
+pub struct Bin {
+    path: PathBuf,
+    app: Option<fn() -> Command>,
+}
+
+impl Bin {
+    pub fn at(path: PathBuf) -> Bin {
+        Bin { path, app: None }
+    }
+
+    pub fn app(command: fn() -> Command) -> Bin {
+        Bin { path: PathBuf::from("hc"), app: Some(command) }
+    }
+
+    pub fn display(&self) -> std::path::Display<'_> {
+        self.path.display()
+    }
+
+    fn command(&self) -> Command {
+        match self.app {
+            Some(app) => app(),
+            None => Command::new(&self.path),
+        }
+    }
+}
 
 /// The hc to use: $HC_BIN, hc on PATH, then ~/.local/bin/hc.
 pub fn find() -> PathBuf {
@@ -32,8 +61,9 @@ pub struct Conn {
 }
 
 impl Conn {
-    pub fn open(bin: &Path) -> Result<Conn, String> {
-        let mut child = Command::new(bin)
+    pub fn open(bin: &Bin) -> Result<Conn, String> {
+        let mut child = bin
+            .command()
             .arg("connect")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -86,7 +116,7 @@ impl Drop for Conn {
 
 /// Follows every terminal's facts: on_snapshot gets the terminal list (again after
 /// a reconnect or a "missed"), on_event each change. Reconnects while the core restarts.
-pub fn follow(bin: PathBuf, on_snapshot: impl Fn(&[Value]), on_event: impl Fn(&str, &str, &Value)) -> ! {
+pub fn follow(bin: Bin, on_snapshot: impl Fn(&[Value]), on_event: impl Fn(&str, &str, &Value)) -> ! {
     loop {
         if let Ok(mut c) = Conn::open(&bin)
             && let Ok(id) = c.write("events.subscribe", json!({}))

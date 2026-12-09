@@ -1,6 +1,6 @@
 [package]
 name = "yuzora-chat"
-description = "The yuzora-chat layout's sidecar: reads an agent's own session and screen (Antigravity, Claude Code, Codex, pi) and serves them to the chat view. Runs as a child of the Yuzora executable."
+description = "The yuzora-chat layout's sidecar: reads an agent's own session and screen (Antigravity, Claude Code, Codex, pi) and serves them to the chat view. Runs as a child of the Yuzora executable (inside it on Windows)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,11 +8,12 @@ publish.workspace = true
 
 [dependencies]
 serde_json = "1"
-# notify, ignore, memchr and getrandom are in the lock already.
+# notify, ignore, memchr, getrandom and base64 are in the lock already.
 notify = "7"
 ignore = "0.4"
 memchr = "2"
 getrandom = "0.3"
+base64 = "0.22"
 # Mermaid is drawn in this child, never in the app (as repo SVGs are, crates/yuzora-files/src/svg.rs).
 mermaid-rs-renderer = { version = "0.3.1", default-features = false, features = ["png"] }
 resvg = { version = "0.47.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }

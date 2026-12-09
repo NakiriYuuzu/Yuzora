@@ -1,11 +1,12 @@
 // The connection to yuzora-chatd. Starts it under herdr-core when it isn't running (a child
-// of this Yuzora executable, crates/yuzora-chat), then keeps one socket: requests answer by
-// id, everything else is an event.
+// of this Yuzora executable, crates/yuzora-chat; on Windows, inside the app), then keeps one
+// socket: requests answer by id, everything else is an event.
 import net from "net";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
 import { appHome, hc, window } from "herdr";
 import { programs, version } from "yuzora:core";
+import { serveHere } from "yuzora:chat";
 
 const PROTOCOL = "yzc/1";
 
@@ -78,8 +79,9 @@ export class Chatd {
   }
 
   async start() {
-    // On Windows herdr-core and the agents run in WSL, out of a Windows program's reach.
-    if (window()?.platform === "windows") throw new Error("The chat isn't available on Windows yet.");
+    // On Windows it runs inside the app: a child would open a console window, and herdr-core
+    // may run in WSL, out of a Windows program's reach.
+    if (window()?.platform === "windows") { serveHere(); return; }
     const { app, hc: core } = programs();
     if (!app) throw new Error("couldn't find the Yuzora executable");
     // One sidecar per app home: Herdr and Yuzora on the same core each start their own.
@@ -98,12 +100,12 @@ export class Chatd {
     // One from another version of Yuzora (before an update) is replaced.
     if (info && info.version === version()) { try { await this.connect(info); ok = true; } catch {} }
     if (!ok) {
-      const before = info?.pid;
+      const before = info?.token;
       await this.start();
       for (let i = 0; i < 50 && !ok; i++) {
         await sleep(cx, 100);
         info = await this.info();
-        if (!info || info.pid === before) continue;
+        if (!info || info.token === before) continue;
         try { await this.connect(info); ok = true; } catch {}
       }
       if (!ok) throw new Error("yuzora-chatd didn't answer");

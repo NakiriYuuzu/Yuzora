@@ -2,6 +2,22 @@
 
 <samp><a href="CHANGELOG.md">English</a> · 繁體中文</samp>
 
+## [0.1.8] - 未發布
+
+聊天 layout 可以在 Windows 上使用，另一台機器的 Space 裡的 agent 也能用。
+
+### 修正
+
+- **Windows 上的聊天。** 聊天 layout 可以在 Windows 上使用，herdr-core 在 Windows 本機（預設）或在 WSL 裡都可以。它的服務在 Yuzora 裡面執行，不會開出主控台視窗。herdr-core 看不出終端機裡在跑什麼時，聊天以 Herdr 為這個 pane 顯示的 agent 為準。之前 layout 只會說 Windows 上還不能使用聊天。
+- **另一台機器上的 agent 也能聊天。** 另一台機器的 Space 裡，agent 的 pane 也有 Chat | Terminal 切換。聊天透過 herdr-core 讀取那台機器上的 agent session，`/` 與 `@` 列出的也是那台機器的指令與檔案。聊天顯示在畫面上時，agent 工作中每 0.7 秒、其他時候每 2 秒檢查一次有沒有新內容。之前這些 pane 沒有 Chat 切換。
+
+### 已知限制
+
+- 在另一台機器與 WSL 裡，聊天會在那裡執行 `sh`、`stat`、`find` 與 `ps`，Linux 與 macOS 都有這些程式。沒有 `sh` 的機器（Windows 機器）上的 agent，聊天會是空的。`@` 在那裡最多列出 50,000 個檔案，而且只依照資料夾本身的 `.gitignore`。
+- Windows 上 herdr-core 在 Windows 本機執行時，Antigravity 的聊天會是空的，因為 Windows 查不出程式開著哪些檔案。Claude Code、Codex 與 pi 可以使用。
+- Windows 上的聊天只做過 Windows 版的建置檢查，還沒有人在實體 Windows 機器上試過。
+- 0.1.7 的其他已知限制仍然適用。
+
 ## [0.1.7] - 2026-12-09
 
 Yuzora 內建了聊天 layout。在這個 layout 裡，agent 的 pane 可以把 agent 的 session 顯示成對話，並提供輸入框，也能從 pane 的標頭切回它的終端機。Settings › Updates 可以選擇 Yuzora 的更新方式，Yuzora 也跟上了 Herdr 0.1.21。

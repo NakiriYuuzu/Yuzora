@@ -8,9 +8,11 @@ use mermaid_rs_renderer::{RenderOptions, Theme, render_with_options};
 use resvg::{tiny_skia, usvg};
 use serde_json::Value;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{Read, Write};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 const MAX_SOURCE: usize = 20_000;
 const SCALE: f32 = 2.0;
@@ -94,6 +96,69 @@ pub struct Drawn {
     pub file: String,
     pub w: f32,
     pub h: f32,
+}
+
+/// How long a diagram drawn in a child may take.
+const APART_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Draws in a child (command: the app's own executable as this sidecar), so a diagram
+/// that crashes or hangs the renderer takes only the child down: where the sidecar runs
+/// inside the app (Windows).
+pub fn draw_apart(mut command: Command, src: &str, colors: &Value, state: &Path) -> Result<Drawn, String> {
+    let mut child = command
+        .arg("--mermaid")
+        .arg(state)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("couldn't start the drawing: {e}"))?;
+    let input = serde_json::json!({"src": src, "colors": colors}).to_string();
+    if let Some(mut w) = child.stdin.take() {
+        std::thread::spawn(move || {
+            let _ = w.write_all(input.as_bytes());
+        });
+    }
+    let mut out = child.stdout.take().ok_or("no output")?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let deadline = Instant::now() + APART_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("the diagram took too long to draw".into());
+            }
+        }
+    }
+    let v: Value = serde_json::from_str(reader.join().unwrap_or_default().trim())
+        .map_err(|_| "the diagram couldn't be drawn".to_string())?;
+    if let Some(e) = v["error"].as_str() {
+        return Err(e.to_string());
+    }
+    Ok(Drawn {
+        file: v["file"].as_str().ok_or("the diagram couldn't be drawn")?.to_string(),
+        w: v["w"].as_f64().unwrap_or(0.0) as f32,
+        h: v["h"].as_f64().unwrap_or(0.0) as f32,
+    })
+}
+
+/// The child's side of draw_apart: {"src","colors"} on stdin, the drawing (or its error) on stdout.
+pub fn child(state: &Path) {
+    let mut input = String::new();
+    let _ = std::io::stdin().read_to_string(&mut input);
+    let v: Value = serde_json::from_str(&input).unwrap_or_default();
+    let out = match draw(v["src"].as_str().unwrap_or(""), &Colors::from_json(&v["colors"]), state) {
+        Ok(d) => serde_json::json!({"file": d.file, "w": d.w, "h": d.h}),
+        Err(e) => serde_json::json!({"error": e}),
+    };
+    println!("{out}");
 }
 
 /// Draws `src` into `<state>/mmd/`, or finds it there from an earlier time.

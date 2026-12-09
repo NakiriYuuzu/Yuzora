@@ -490,10 +490,10 @@ mod tests {
         ("app/src/macos_check.rs", "request", 1, "launchctl print and kickstart (upstream 0.1.15): macOS only, as above"),
         ("app/src/core_bin.rs", "bundle_completion_writable", 1, "/bin/sh -c 'test -w' (upstream 0.1.15; /bin/test before): only the macOS core bundle completion calls it (`ensure_core_bundle`)"),
         ("app/src/update.rs", "relaunch_expected", 1, "the `#[cfg(unix)]` variant (`sh`); the Windows one uses `spawn::command`"),
-        ("yuzora-chat/src/hc.rs", "open", 1, "the chat sidecar: yuzora-chat/chatd.js does not start it on Windows (herdr-core runs in WSL there)"),
-        ("yuzora-chat/src/agent.rs", "open_paths", 1, "the chat sidecar, as above"),
-        ("yuzora-chat/src/codex.rs", "children", 1, "the chat sidecar, as above"),
-        ("yuzora-chat/src/pi.rs", "process_age", 1, "the chat sidecar, as above"),
+        ("yuzora-chat/src/hc.rs", "command", 1, "the chat sidecar's child (`--hc`); inside the app (Windows) `hc::Bin::app` uses the app's `core_bin::command`"),
+        ("yuzora-chat/src/host.rs", "open_paths", 1, "`#[cfg(unix)]` (lsof); Windows has none"),
+        ("yuzora-chat/src/host.rs", "children", 1, "`#[cfg(unix)]` (pgrep); Windows has none"),
+        ("yuzora-chat/src/host.rs", "process_age", 1, "`#[cfg(unix)]` (ps); Windows has none"),
         // Delegated: checked on their own below.
         ("yuzora-files/src/svg/process.rs", "start", 1, "`prepare` sets CREATE_NO_WINDOW on Windows before the spawn (checked in prepare_sets_the_flag)"),
     ];
