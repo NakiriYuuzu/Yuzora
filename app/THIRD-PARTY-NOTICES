@@ -3,7 +3,7 @@ Herdr third-party notices
 Regenerate with just notices. See licenses/README.md.
 
 Input-SHA256: 15a4c2f03af88736dd7a393be33dc13f1bf6f5dae64a26a034f86249a704b941 Cargo.lock
-Input-SHA256: d24837b008a15c78102bc843816a0c1a94bceab157449753771320493f4a9840 Cargo.toml
+Input-SHA256: 72db0b11937396dfa186b35a5045ff97f6e96f20569bed04bef559224cfec35c Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
 Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt
@@ -703,7 +703,7 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.8
+  herdr-app 0.1.9
   russh 0.62.7 — https://github.com/warp-tech/russh
   as-raw-xcb-connection 1.0.1 — https://github.com/psychon/as-raw-xcb-connection
   clang-sys 1.9.1 — https://github.com/KyleMayes/clang-sys
@@ -2757,7 +2757,7 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.8
+  herdr-app 0.1.9
 
                                  Apache License
                            Version 2.0, January 2004
@@ -2963,8 +2963,8 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.8
-  herdr-app 0.1.8
+  herdr-app 0.1.9
+  herdr-app 0.1.9
   russh-sftp 3.0.0 — https://github.com/AspectUnk/russh-sftp
   codespan-reporting 0.13.1 — https://github.com/brendanzab/codespan
   crypto-primes 0.7.2 — https://github.com/entropyxyz/crypto-primes
@@ -6318,7 +6318,7 @@ limitations under the License.
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.8
+  herdr-app 0.1.9
   tiberius 0.12.3 — https://github.com/prisma/tiberius
 
                               Apache License
@@ -12862,15 +12862,15 @@ Apache License 2.0 (Apache-2.0)
   llrt_utils 0.9.0-beta — https://github.com/awslabs/llrt
   llrt_zlib 0.9.0-beta — https://github.com/awslabs/llrt
   ghostty-sys 0.0.0
-  yuzora-chat 0.1.8
-  yuzora-core 0.1.8
-  yuzora-db 0.1.8
-  yuzora-files 0.1.8
-  yuzora-git 0.1.8
-  yuzora-perf 0.1.8
-  yuzora-settings 0.1.8
-  yuzora-shell 0.1.8
-  yuzora-ssh 0.1.8
+  yuzora-chat 0.1.9
+  yuzora-core 0.1.9
+  yuzora-db 0.1.9
+  yuzora-files 0.1.9
+  yuzora-git 0.1.9
+  yuzora-perf 0.1.9
+  yuzora-settings 0.1.9
+  yuzora-shell 0.1.9
+  yuzora-ssh 0.1.9
   gpui-fps 0.11.0 — https://github.com/longbridge/gpui-kit/tree/main/crates/fps
   accesskit 0.24.1 — https://github.com/AccessKit/accesskit
   accesskit_atspi_common 0.19.1 — https://github.com/AccessKit/accesskit
@@ -13095,12 +13095,12 @@ limitations under the License.
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.8
-  herdr-app 0.1.8
-  herdr-app 0.1.8
-  herdr-app 0.1.8
-  herdr-app 0.1.8
-  herdr-app 0.1.8
+  herdr-app 0.1.9
+  herdr-app 0.1.9
+  herdr-app 0.1.9
+  herdr-app 0.1.9
+  herdr-app 0.1.9
+  herdr-app 0.1.9
   gpui-pre 0.3.14 — https://github.com/zed-industries/zed
   gpui-pre-apple 0.3.14 — https://github.com/zed-industries/zed
   gpui-pre-linux 0.3.14 — https://github.com/zed-industries/zed
@@ -13348,9 +13348,9 @@ Apache License
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.8
-  herdr-app 0.1.8
-  herdr-app 0.1.8
+  herdr-app 0.1.9
+  herdr-app 0.1.9
+  herdr-app 0.1.9
   herdr-shell 0.7.1
   gpui-base 0.11.0 — https://github.com/longbridge/gpui-kit
 

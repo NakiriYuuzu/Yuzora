@@ -2,6 +2,50 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
+## [0.1.9] - 2026-12-09
+
+The chat layout really works on Windows now, finds an agent started from a terminal's shell, and its message box can bring back what you sent, stop the agent and answer its questions.
+
+> **Before you upgrade.** 0.1.0 to 0.1.8 update to 0.1.9 by themselves on macOS, Linux and Windows. So do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself, and the Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.9. In both cases, download the installer by hand. See the installation notes below.
+
+### Added
+
+- **Writing in the chat.** While the box is empty, Up and Down bring back the last 50 messages you sent from this view. Esc stops the agent, and Stop shows that it is stopping. While the agent works, you can still send what you typed. Each terminal keeps its own draft. Enter doesn't send while the `/` menu is open, and what can't be sent yet stays in the box with a notice you can dismiss.
+- **Answering the agent.** While nothing is typed, 1 to 9 pick an answer to the agent's question and Esc cancels it. A long question scrolls, and a Cancel button sits beside it. Text in a terminal panel (such as `/usage`) can be selected, and the panel takes PgUp, PgDn, Tab and Enter.
+- **Reading the thread.** Away from the end, a pill takes you back to it, and says "New messages" when something new came. Right-click copies a row, and your messages and errors can be selected. An open tool call shows its whole command and up to 40 lines of its output. A Mermaid diagram that comes out empty says so.
+- **When there is nothing to show.** If the chat service isn't running, the view offers Retry and Switch to Terminal. Until the agent writes its session, it says "Waiting for <agent> session…" with Refresh. When the agent exits, it says "Agent session ended" with Back to Terminal.
+- **Keys.** In the chat, ⌘⇧J (Ctrl+Shift+J on Windows and Linux) switches to the terminal, and the header's Terminal segment says so. Bind `yuzora-chat.chat` in `keys.json` to open the focused agent's chat, or `yuzora-chat.toggle` to switch between chat and terminal.
+
+### Fixed
+
+- **The chat on Windows connects.** In 0.1.8 it stayed on "Starting the chat service…" and then said the chat wasn't responding. The service dropped every connection after 5 seconds, and the view then read every message from the service as empty.
+- **An agent started from a terminal's shell.** On Windows, herdr-core names the terminal's shell as what runs in it. The chat looked for Claude Code's session under the shell itself, found none, and showed nothing of the conversation. It now looks at the processes below the shell, for Claude Code, Codex and Antigravity.
+- **Antigravity on Windows.** Yuzora asks Windows which program holds Antigravity's files, so its chat is no longer empty.
+- **The chat on Linux** reads the processes below a terminal, their start times and the files they hold from `/proc`, as macOS does with its own tools.
+- **Mermaid diagrams on Windows and Linux** use a sans-serif and a monospace font the computer has (Segoe UI, Noto, Liberation or DejaVu).
+- **Several agents in one tab.** Only the focused pane brings its chat back. Before, the last pane drawn won.
+- **Mods on Windows read bytes again.** `Buffer.from(uint8Array)`, `buf.toString()` and `Buffer.concat` saw no bytes, and reading a string into Yuzora wrote past a variable. QuickJS's Windows bindings declared `size_t` as 32 bits; Yuzora carries a corrected copy until Herdr's own fix arrives.
+
+### Known limitations
+
+- On Windows, the chat can't ask herdr-core which program runs in a terminal. It goes by the agent Herdr shows for the pane and looks below the terminal's shell. An agent that hasn't opened a session of its own (for example, one that failed to start) can show the newest session of the same kind of agent in that folder.
+- While nothing happens, the chat reconnects to its service every 30 seconds and reads the session again.
+- On another machine and in WSL, the chat runs `sh`, `stat`, `find` and `ps` there, as every Linux and macOS machine has them. An agent on a machine without `sh` (a Windows machine) gets an empty chat. `@` lists at most 50,000 files there and follows only the folder's own `.gitignore`.
+- Updates: before you install this update, 0.1.3 and older show Herdr 0.1.9's notes (macOS updates keep Herdr's Apple signature, and other Herdr fixes) as this update's. Herdr numbers its own releases. 0.1.4 to 0.1.8 show Yuzora's.
+- The known limitations of 0.1.8 still apply, except the ones this release fixes (Antigravity on Windows, and a chat on Windows that nobody had run).
+
+### Installation notes
+
+- Installs of 0.1.0 to 0.1.8 update themselves to 0.1.9, and so do beta.2 to beta.4 on macOS and Linux. They check 10 seconds after Yuzora starts and then every hour, and apply the update the next time Yuzora restarts. 0.1.3 to 0.1.8 ask about unsaved changes before they quit or restart. Older versions don't, so save your files before you quit or restart them.
+- **Windows, on 0.1.0 to 0.1.8:** if you installed it over a beta and haven't restarted your PC since, the update can fail once: the beta started a background program (herdr-core) that still holds Yuzora's install folder. Settings › Updates says so. Restart your PC, or run `hc server stop` in a terminal outside Yuzora (it ends every terminal and the agents running in them, the same as a restart would), then start Yuzora again.
+- **Windows, if you are still on a beta (0.1.0-beta.2 to beta.4):** the beta cannot update itself on Windows. It may show `Herdr 0.1.9 is ready`, but Restart doesn't install it. Close Yuzora, download `Yuzora-windows-x64-setup.exe` from this release and run it over your install. (With the beta still open, the installer may not be able to replace its files.) Then restart your PC once, for the reason above.
+- The Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.9. Download and install 0.1.9 yourself. It is a different app, and the Tauri app's settings and data don't carry over: set up database connections, SSH hosts and settings again. The Tauri app's files stay where they were, so you can go back by installing it again. The new app has no Browser, Companion or AgentZone, and its editor has no LSP. On Windows, the installer offers to remove the old all-users install. The Tauri app's source code left this repository after 0.1.2 and stays in its git history (tag `v0.1.2`).
+- The macOS app supports only Apple Silicon. Download `Yuzora-macos-aarch64.dmg`. The app has only an ad-hoc signature, with no Apple Developer ID signature or notarization, so Gatekeeper blocks the first open. Go to "System Settings › Privacy & Security" and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
+- On Windows, `Yuzora-windows-x64-setup.exe` is a per-user installer that needs no admin rights. Authenticode isn't enabled, so SmartScreen may show a warning. Choose More info › Run anyway.
+- Linux (experimental) gets `yuzora-0.1.9-linux-x86_64.tar.gz` and `yuzora-0.1.9-linux-aarch64.tar.gz`. Unpack one and run `yuzora/install`.
+- This release was checked on a real Mac. Its chat was also checked on a real Windows PC, with Claude Code and Antigravity and herdr-core on Windows itself. Installing, updating and uninstalling on Windows, and `install` on Linux, were checked only by automated runs on CI runners. Nobody tried it on a real Linux machine.
+- Requires herdr-core 0.1.11 or newer. If it isn't installed, the first screen offers to install it. Saving a file on another machine needs herdr-core 0.1.19 or newer on both machines.
+
 ## [0.1.8] - 2026-12-09
 
 The chat layout works on Windows, and for agents in a Space on another machine.
