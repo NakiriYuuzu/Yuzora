@@ -1,6 +1,16 @@
 # Yuzora 更新說明
 
 <!-- yuzora(L7): CHANGELOG.md 裡 Yuzora 每一筆的繁體中文版，版本、### New／### Fixed 標題與項目數都要一樣（App 依標題判斷 Fixed）。這裡沒有的版本，App 會改顯示 CHANGELOG.md 的英文。 -->
+## [0.1.9] - 2026-12-09
+
+### New
+- **在聊天裡輸入。** 輸入框是空的時候，上下鍵可以叫回送過的訊息。Esc 會停止 agent，agent 工作中也能送出。沒有輸入內容時，1 到 9 回答 agent 的問題。⌘⇧J（Ctrl+Shift+J）切換到終端機。
+- **閱讀聊天。** 膠囊按鈕會帶你回到底部，有新內容時也會標示。右鍵可以複製一列，展開的工具呼叫會顯示完整指令與輸出。沒有內容可顯示時，畫面會說明原因：服務沒在執行、agent 還沒寫出 session，或 agent 已經結束。
+
+### Fixed
+- **Windows 上的聊天。** 不再停在「Starting the chat service…」，從終端機 shell 啟動的 Claude Code、Codex 與 Antigravity 也找得到。Antigravity 的聊天在 Windows 上不再是空的。
+- **Windows 上的 mod 又讀得到位元組。** 對 `Uint8Array` 呼叫 `Buffer.from`、`toString` 與 `Buffer.concat` 都讀不到任何位元組。
+
 ## [0.1.8] - 2026-12-09
 
 ### Fixed

@@ -2,6 +2,50 @@
 
 <samp><a href="CHANGELOG.md">English</a> · 繁體中文</samp>
 
+## [0.1.9] - 2026-12-09
+
+聊天 layout 現在真的能在 Windows 上使用，找得到從終端機 shell 啟動的 agent，輸入框也能叫回送過的訊息、停止 agent、回答它的問題。
+
+> **升級前請先看。** macOS、Linux 與 Windows 上的 0.1.0 到 0.1.8 會自己更新到 0.1.9，macOS 與 Linux 上的 beta.2 到 beta.4 也會。Windows 上的 beta 無法自己更新，Tauri 版（v0.0.19、0.1.0-beta.1）也不會提供 0.1.9，這兩種情況都請手動下載安裝程式。詳見下方〈安裝說明〉。
+
+### 新增
+
+- **在聊天裡輸入。** 輸入框是空的時候，上下鍵可以叫回在這個畫面送過的最近 50 則訊息。Esc 會停止 agent，Stop 會顯示正在停止。agent 工作中也能送出已經打好的內容。每個終端機各自保留草稿。`/` 選單開著時 Enter 不會送出，還不能送出的內容會留在輸入框，並顯示一則可以關掉的提示。
+- **回答 agent。** 沒有輸入任何內容時，1 到 9 選擇 agent 問題的答案，Esc 取消。很長的問題可以捲動，旁邊有 Cancel 按鈕。終端機面板（例如 `/usage`）的文字可以選取，面板也接受 PgUp、PgDn、Tab 與 Enter。
+- **閱讀對話串。** 離開底部時，會出現一顆回到底部的膠囊按鈕，有新內容時顯示「New messages」。右鍵可以複製一列，你的訊息與錯誤可以選取。展開的工具呼叫會顯示完整指令與最多 40 行輸出。畫出來是空的 Mermaid 圖會直接說明。
+- **沒有內容可顯示時。** 聊天服務沒在執行時，畫面提供 Retry 與 Switch to Terminal。agent 還沒寫出 session 時，顯示「Waiting for <agent> session…」與 Refresh。agent 結束後，顯示「Agent session ended」與 Back to Terminal。
+- **按鍵。** 在聊天裡按 ⌘⇧J（Windows 與 Linux 是 Ctrl+Shift+J）切換到終端機，標頭的 Terminal 區塊也會標示。在 `keys.json` 綁定 `yuzora-chat.chat` 可以開啟目前 agent 的聊天，綁定 `yuzora-chat.toggle` 可以在聊天與終端機之間切換。
+
+### 修正
+
+- **Windows 上的聊天連得上了。** 0.1.8 會停在「Starting the chat service…」，接著說聊天沒有回應。聊天服務每條連線 5 秒後就斷開，畫面之後又把服務送來的每則訊息都讀成空的。
+- **從終端機 shell 啟動的 agent。** 在 Windows 上，herdr-core 會把終端機的 shell 當成裡面執行的程式。聊天在 shell 本身底下找 Claude Code 的 session，找不到，對話一則也不顯示。現在會看 shell 底下的程序，Claude Code、Codex 與 Antigravity 都適用。
+- **Windows 上的 Antigravity。** Yuzora 會向 Windows 查是哪個程式握著 Antigravity 的檔案，所以它的聊天不再是空的。
+- **Linux 上的聊天** 從 `/proc` 讀取終端機底下的程序、它們的啟動時間與握著的檔案，和 macOS 用它自己的工具查的一樣。
+- **Windows 與 Linux 上的 Mermaid 圖** 改用這台電腦有的無襯線與等寬字型（Segoe UI、Noto、Liberation 或 DejaVu）。
+- **同一個 tab 裡有好幾個 agent。** 只有取得焦點的 pane 會把它的聊天叫回來。之前是最後畫出的 pane 勝出。
+- **Windows 上的 mod 又讀得到位元組。** `Buffer.from(uint8Array)`、`buf.toString()` 與 `Buffer.concat` 讀不到任何位元組，而把字串讀進 Yuzora 時會寫過一個變數的範圍。QuickJS 的 Windows binding 把 `size_t` 宣告成 32 位元；在 Herdr 自己的修正到來之前，Yuzora 帶著一份修正過的副本。
+
+### 已知限制
+
+- 在 Windows 上，聊天無法向 herdr-core 問出終端機裡在跑哪個程式。它以 Herdr 為這個 pane 顯示的 agent 為準，並在終端機的 shell 底下尋找。還沒開啟自己 session 的 agent（例如啟動失敗的），可能會顯示那個資料夾裡同種 agent 最新的 session。
+- 沒有任何動靜時，聊天每 30 秒會重新連上它的服務，並重新讀一次 session。
+- 在另一台機器與 WSL 裡，聊天會在那裡執行 `sh`、`stat`、`find` 與 `ps`，Linux 與 macOS 都有這些程式。沒有 `sh` 的機器（Windows 機器）上的 agent，聊天會是空的。`@` 在那裡最多列出 50,000 個檔案，而且只依照資料夾本身的 `.gitignore`。
+- 更新：安裝這次更新之前，0.1.3 與更早的版本會把 Herdr 0.1.9 的說明（macOS 上更新後保留 Herdr 的 Apple 簽章，以及 Herdr 的其他修正）當成這次更新的說明。Herdr 有自己的版號。0.1.4 到 0.1.8 顯示的是 Yuzora 的說明。
+- 0.1.8 的已知限制仍然適用，但這個版本修好的項目（Windows 上的 Antigravity，以及沒有人實際跑過的 Windows 聊天）除外。
+
+### 安裝說明
+
+- 0.1.0 到 0.1.8 會自己更新到 0.1.9，macOS 與 Linux 上的 beta.2 到 beta.4 也會。Yuzora 啟動 10 秒後檢查一次，之後每小時一次，下次重新啟動 Yuzora 時套用。0.1.3 到 0.1.8 在結束或重新啟動之前會詢問未儲存的變更。更早的版本不會，請先存好檔案，再結束或重新啟動它們。
+- **Windows 上的 0.1.0 到 0.1.8：** 如果你是在 beta 上覆蓋安裝，之後還沒重新開機過，這次更新可能會先失敗一次：beta 版啟動的背景程式（herdr-core）還握著 Yuzora 的安裝資料夾。Settings › Updates 會說明這個原因。請重新開機，或在 Yuzora 以外的終端機執行 `hc server stop`（它會結束所有終端機與裡面執行的 agent，和重新開機的損失一樣），再重新啟動 Yuzora。
+- **Windows 上還在用 beta（0.1.0-beta.2 到 beta.4）的人：** beta 版在 Windows 上無法自動更新。它可能會顯示 `Herdr 0.1.9 is ready`，但按 Restart 不會安裝。請先完全關閉 Yuzora，再從這個 release 下載 `Yuzora-windows-x64-setup.exe`，直接執行覆蓋安裝（beta 還開著時，安裝程式可能無法取代它的檔案）。裝完請重新開機一次，原因同上一條。
+- Tauri 版（v0.0.19、0.1.0-beta.1）不會提供 0.1.9，請自行下載安裝。這是另一個 App，Tauri 版的設定與資料不會搬過來：資料庫連線、SSH 主機與設定要重新設定。Tauri 版的檔案原封不動，重新安裝 Tauri 版就能回去用。新 App 沒有 Browser、Companion 與 AgentZone，編輯器也沒有 LSP。Windows 的安裝程式會詢問是否移除舊版的全機安裝。Tauri 版的原始碼在 0.1.2 之後已從本 repo 移除，留在 git 歷史裡（tag `v0.1.2`）。
+- macOS App 僅支援 Apple Silicon，請下載 `Yuzora-macos-aarch64.dmg`。App 只有 ad-hoc 簽章，沒有 Apple Developer ID 簽章或公證，所以第一次開啟會被 Gatekeeper 擋下。到「系統設定 › 隱私權與安全性」按「強制打開」，或在終端機執行 `xattr -dr com.apple.quarantine /Applications/Yuzora.app`。只對從本 repo Releases 下載的 DMG 這樣做。更新之後，macOS 可能會再詢問一次麥克風、相機或資料夾的存取權限。
+- Windows 的 `Yuzora-windows-x64-setup.exe` 是免系統管理員權限的個人安裝程式。Authenticode 尚未啟用，SmartScreen 可能出現警告，請點「其他資訊 › 仍要執行」。
+- Linux（實驗性）提供 `yuzora-0.1.9-linux-x86_64.tar.gz` 與 `yuzora-0.1.9-linux-aarch64.tar.gz`，解開其中一個後執行 `yuzora/install`。
+- 這個版本在實體 Mac 上驗收過，它的聊天也在實體 Windows 電腦上驗收過（Claude Code 與 Antigravity，herdr-core 在 Windows 本機）。Windows 的安裝、更新與解除安裝，以及 Linux 的 `install`，只有 CI runner 上的自動化檢查。沒有人在實體 Linux 機器上試過。
+- 需要 herdr-core 0.1.11 以上。沒有安裝時，第一次開啟的畫面會提供安裝。在其他機器上存檔需要兩邊的 herdr-core 都是 0.1.19 以上。
+
 ## [0.1.8] - 2026-12-09
 
 聊天 layout 可以在 Windows 上使用，另一台機器的 Space 裡的 agent 也能用。

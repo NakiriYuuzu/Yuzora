@@ -2,6 +2,16 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.9] - 2026-12-09
+
+### New
+- **Writing in the chat.** While the box is empty, Up and Down bring back what you sent. Esc stops the agent, and you can send while it works. While nothing is typed, 1 to 9 answer the agent's question. ⌘⇧J (Ctrl+Shift+J) switches to the terminal.
+- **Reading the chat.** A pill takes you back to the end and says when something new came. Right-click copies a row, and an open tool call shows its whole command and output. When there is nothing to show, the view says why: the service isn't running, the agent hasn't written its session yet, or the agent exited.
+
+### Fixed
+- **The chat on Windows.** It connects instead of staying on "Starting the chat service…", and finds Claude Code, Codex and Antigravity started from a terminal's shell. Antigravity's chat is no longer empty there.
+- **Mods on Windows read bytes again.** `Buffer.from` on a `Uint8Array`, `toString` and `Buffer.concat` saw no bytes.
+
 ## [0.1.8] - 2026-12-09
 
 ### Fixed
