@@ -13,7 +13,9 @@ export default class Pane extends View {
     const pane = props()?.pane;
     const p = panes().find((x) => x.pane === pane);
     if (!p) return div();
-    if (chatFaces().includes(p.terminal) && focused()?.tab === p.tab && !this.restoring) {
+    // Only the focused pane's header: with several agents in the tab, each would bring its own
+    // chat back and the last one drawn would win.
+    if (chatFaces().includes(p.terminal) && p.focused && focused()?.tab === p.tab && !this.restoring) {
       // Back in the tab whose chat was put away: show it again.
       this.restoring = true;
       Promise.resolve().then(() => {
