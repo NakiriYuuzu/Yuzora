@@ -1221,6 +1221,21 @@ impl TerminalView {
         Ok(())
     }
 
+    /// yuzora(chat): text into the program's input as a person's paste goes, without Enter (the
+    /// chat's composer back to an agent's input box). A program that takes no bracketed paste
+    /// would read a line break as Enter: such text is refused.
+    pub fn send_text(&mut self, text: &str) -> Result<(), String> {
+        if self.grid.borrow().channel.is_none() {
+            return Err(format!("terminal {:?} has no attached input channel", self.address));
+        }
+        let bytes = self.grid.borrow().vt.paste_bytes(text);
+        if !bytes.starts_with(b"\x1b[200~") && text.contains(['\n', '\r']) {
+            return Err(format!("terminal {:?} takes no bracketed paste: a line break would be Enter", self.address));
+        }
+        self.send(&bytes);
+        Ok(())
+    }
+
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.find_field_focused(window, cx) && ev.keystroke.key == "escape" {
             self.close_search(window, cx);

@@ -9,7 +9,7 @@
 
 use crate::agent::{Agent, Proc};
 use crate::chat::Log;
-use crate::host::{Core, LOCAL, Look, same_path, under};
+use crate::host::{Core, LOCAL, Look, same_dir, same_path, under};
 use crate::{files, hc, screen};
 use notify::{RecursiveMode, Watcher};
 use serde_json::{Value, json};
@@ -406,6 +406,29 @@ impl Hub {
         }
     }
 
+    /// When the other live terminals running pi in cwd started (see `pi::locate`). Their agent
+    /// is what their program says, else what it reports (status.app).
+    fn rivals(&self, terminal: &str, cwd: &str, look: &dyn Look) -> Vec<SystemTime> {
+        let Ok(list) = self.rpc("terminal.list", json!({})) else { return Vec::new() };
+        let mut out = Vec::new();
+        for t in list["terminals"].as_array().into_iter().flatten() {
+            if t["address"].as_str() == Some(terminal) || t["name"].as_str() == Some(terminal) {
+                continue;
+            }
+            let hint = t["status"]["app"].as_str().and_then(Agent::from_program);
+            let (agent, pid, there) = runs(t, hint, cfg!(windows));
+            if agent != Some(Agent::Pi) || !same_dir(&there, cwd) {
+                continue;
+            }
+            let born = t["created_ms"].as_u64().map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
+            let Some((pid, own)) = pid else { continue };
+            if let Some(at) = crate::agent::since(&Proc { pid, own, cwd: &there, born }, look) {
+                out.push(at);
+            }
+        }
+        out
+    }
+
     /// Which agent and conversation the terminal runs now; reloads when it changed.
     fn bind(&self, s: &Arc<Session>) {
         let _one = s.binding.lock().unwrap();
@@ -422,8 +445,12 @@ impl Hub {
             None => Some(self.home.clone()),
         };
         let r = pid.map(|(pid, own)| Proc { pid, own, cwd: &cwd, born });
+        let rivals = match agent {
+            Some(Agent::Pi) if s.core.is_none() => self.rivals(&s.terminal, &cwd, s.look()),
+            _ => Vec::new(),
+        };
         let path = match (agent, &r, &home) {
-            (Some(a), Some(r), Some(h)) => a.locate(r, s.look(), h),
+            (Some(a), Some(r), Some(h)) => a.locate(r, s.look(), h, &rivals),
             _ => None,
         };
         let side = match (agent, &r, &home) {

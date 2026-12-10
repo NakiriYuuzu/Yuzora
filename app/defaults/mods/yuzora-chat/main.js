@@ -413,6 +413,7 @@ export default class Chat extends View {
   toTerminal() {
     this.hovered = false;
     const p = this.pane();
+    if (p?.terminal) this.giveBack(p.terminal);
     if (p?.terminal) setChatFace(p.terminal, false);
     run("layout.select", { stack: "view", child: "main" });
     if (p) run("pane.focus", { pane: p.pane });
@@ -431,6 +432,22 @@ export default class Chat extends View {
   }
 
   // ---- the agent's own input box ----
+
+  // Back to the terminal: what is typed here goes to the agent's input box, after what it holds
+  // ([Image #1]), as what was typed there comes here (adopt). Pasted as a person's paste goes,
+  // without Enter. When it can't go (the terminal has no view), it stays here.
+  giveBack(t) {
+    const text = this.input.value().replace(/\r\n?/g, "\n");
+    if (!text.trim()) return;
+    try {
+      run("terminal.send_text", { text, terminal: t });
+    } catch {
+      return;
+    }
+    this.input.set_value("");
+    this.menu = null;
+    this.step = null;
+  }
 
   adoptSoon(t) {
     this.adoptFor = t;

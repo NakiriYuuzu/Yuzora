@@ -3760,6 +3760,17 @@ impl AppWindow {
                 }
                 return;
             }
+            "terminal.send_text" => { // yuzora(chat): the chat's composer back to the agent's input box
+                let Some(text) = Self::arg(a, "text") else { return self.fail("terminal.send_text text must be a string") };
+                let view = match Self::arg(a, "terminal") {
+                    Some(address) => self.shown_terminal_view(address, window, cx),
+                    None => self.focused_terminal(window, cx).map(|t| t.view.clone()).ok_or_else(|| "no focused terminal to send text to".into()),
+                };
+                if let Err(error) = view.and_then(|view| view.update(cx, |view, _| view.send_text(text))) {
+                    self.fail(error);
+                }
+                return;
+            }
             "terminal.search" => {
                 let Some(t) = self.focused_terminal(window, cx) else { return self.fail("no focused terminal to search") };
                 t.view.update(cx, |view, cx| view.open_search(window, cx));
