@@ -9,6 +9,8 @@ const SPINNER: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷";
 /// Claude Code's spinner glyphs; it keeps one on its last line after a turn too ("✻ Brewed for 4s").
 const STARS: &str = "✻✳✢✶✽·*";
 const MAX_PANEL: usize = 60;
+/// The most options a question card shows: 1–9 answer them.
+const MAX_ANSWERS: usize = 9;
 
 fn is_rule(l: &str) -> bool {
     l.trim_start().chars().take_while(|&c| c == '─' || c == '━' || c == '▔').count() >= 10
@@ -73,15 +75,47 @@ pub fn working(screen: &str) -> bool {
 
 fn closes(l: &str) -> bool {
     let t = l.to_lowercase();
-    t.contains("esc close") || t.contains("esc to close") || t.contains("esc to go back")
+    t.contains("esc close")
+        || t.contains("esc to close")
+        || t.contains("esc to go back")
+        // Claude Code's /config while its search box holds text: "↓ to navigate · … · esc to clear".
+        || (t.contains("esc to clear") && t.contains("to navigate"))
 }
 
-/// A panel the agent opened (/usage, /status, …): {lines, hint}. It ends in a key hint
-/// that names Esc to close it; it starts after a rule or a run of empty lines.
+/// A panel the agent opened (/usage, /status, /config, …): {lines, hint}. It ends in a key
+/// hint that names Esc to close it; it starts after a rule or a run of empty lines.
 pub fn panel(screen: &str) -> Value {
     let lines = screen_lines(screen);
     let filled: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].trim().is_empty()).collect();
     let Some(&hint_at) = filled.iter().rev().take(6).find(|&&i| closes(lines[i])) else { return Value::Null };
+    panel_at(&lines, hint_at)
+}
+
+/// What the screen shows over the input box: (a question, a panel), at most one of them.
+/// A menu Esc closes (/config, /usage) is a panel, not a question: its options are
+/// settings, not answers. So is a menu longer than 1–9 can answer (a session picker):
+/// it shows as the screen does, with the keys to move in it.
+pub fn live(screen: &str) -> (Value, Value) {
+    let shown = panel(screen);
+    if !shown.is_null() {
+        return (Value::Null, shown);
+    }
+    let asked = prompt(screen);
+    if asked["options"].as_array().is_none_or(|o| o.len() <= MAX_ANSWERS) {
+        return (asked, Value::Null);
+    }
+    let lines = screen_lines(screen);
+    let end = input_box(&lines);
+    let filled: Vec<usize> = (0..end).filter(|&i| !lines[i].trim().is_empty()).collect();
+    match filled.iter().rev().take(4).find(|&&i| hint(lines[i])) {
+        Some(&hint_at) => (Value::Null, panel_at(&lines, hint_at)),
+        None => (asked, Value::Null),
+    }
+}
+
+/// The panel whose key hint is on line hint_at: the lines over it, up to a rule or a run of
+/// empty lines.
+fn panel_at(lines: &[&str], hint_at: usize) -> Value {
     let mut top = hint_at;
     let mut blank = 0;
     while top > 0 && hint_at - top < MAX_PANEL {
@@ -416,6 +450,57 @@ I found the failing assertion.
     fn a_list_in_a_reply_is_not_a_prompt() {
         assert_eq!(prompt("Options:\n> 1. one\n  2. two\nThat's all."), Value::Null);
         assert_eq!(prompt(AGY_WORKING), Value::Null);
+    }
+
+    /// Claude Code's /config (v2.1), as a 38-row terminal shows it.
+    fn claude_config(selected: &str, hint: &str) -> String {
+        let rows = ["Time format                                 auto ›", "Default permission mode                     Bypass Permissions",
+            "Worktree base ref                           fresh", "Use auto mode during plan                   on",
+            "Respect .gitignore in file picker           off", "Skip the /copy picker                       off",
+            "Copy on select                              on", "Auto-scroll                                 on",
+            "Open agents view by default                 off", "Theme                                       Dark mode ›",
+            "Language                                    繁體中文 ›", "Model                                       opus ›"];
+        let list: String = rows
+            .iter()
+            .map(|r| if r.starts_with(selected) { format!("  ❯ {r}\n") } else { format!("    {r}\n") })
+            .collect();
+        format!(
+            "✻ Cooked for 2s · done 1:45 PM\n▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\n  Settings  Status   Config   Usage   Stats\n  ⌕ Search settings…\n    ↑ 20 more\n{list}    ↓ 22 more\n  {hint}"
+        )
+    }
+
+    /// Bug: /config's list of settings read as a question with 50 answers, so the chat showed
+    /// a card taller than the window, each setting a numbered answer. It is a panel.
+    #[test]
+    fn claude_s_config_is_a_panel_not_a_question() {
+        for hint in [
+            "↓ to navigate · ↑ to switch tabs · esc to go back",
+            "↑/↓ to navigate · / to search · enter to open · esc to close",
+            "↓ to navigate · ↑ to switch tabs · esc to clear",
+        ] {
+            let screen = claude_config("Theme", hint);
+            let (asked, shown) = live(&screen);
+            assert_eq!(asked, Value::Null, "{hint}");
+            assert_eq!(shown["hint"], hint);
+            let lines = shown["lines"].as_array().unwrap();
+            assert_eq!(lines[0], "Settings  Status   Config   Usage   Stats");
+            assert!(lines.iter().any(|l| l.as_str().unwrap().starts_with("❯ Theme")), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_menu_longer_than_the_digits_is_a_panel() {
+        let options: String = (1..=12).map(|i| format!(" {} {i}. session {i}\n", if i == 3 { "❯" } else { " " })).collect();
+        let screen = format!("❯ run it\n──────────────\n Resume a session\n{options} Enter to select · Esc to cancel");
+        let (asked, shown) = live(&screen);
+        assert_eq!(asked, Value::Null);
+        assert_eq!(shown["hint"], "Enter to select · Esc to cancel");
+        assert_eq!(shown["lines"][0], "Resume a session");
+        assert_eq!(shown["lines"].as_array().map(Vec::len), Some(13));
+        // Up to nine, it is a question 1–9 answer.
+        let (asked, shown) = live(MENU);
+        assert_eq!(asked["options"], json!(["Allow once", "Allow always", "Deny"]));
+        assert_eq!(shown, Value::Null);
     }
 
     #[test]

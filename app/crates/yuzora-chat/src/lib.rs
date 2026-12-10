@@ -29,7 +29,7 @@ mod token;
 
 use agent::Agent;
 use chat::Log;
-use hub::{Client, Hub};
+use hub::{Client, Hub, LOOK_AFTER_KEYS, LOOK_WHILE_SENDING};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -42,6 +42,8 @@ use token::same;
 
 const PROTOCOL: &str = "yzc/1";
 const MAX_LINE: u64 = 1 << 20;
+/// A message sent while the agent shows a panel would go into it (see "send").
+const PANEL_OPEN: &str = "The agent shows a panel (/config): close it first (Esc), or what you send goes into it.";
 
 struct Server {
     token: String,
@@ -298,7 +300,12 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
             }
             "keys" => {
                 let r = match hub.terminal_of(client) {
-                    Some(t) => hub.rpc("terminal.keys", json!({"terminal": t, "keys": req["keys"]})),
+                    Some(t) => {
+                        let r = hub.rpc("terminal.keys", json!({"terminal": t, "keys": req["keys"]}));
+                        // What they change (a panel's selection, a menu they close) shows at once.
+                        hub.look(&t, LOOK_AFTER_KEYS);
+                        r
+                    }
                     None => Err("not watching a terminal".into()),
                 };
                 reply(match r {
@@ -315,11 +322,22 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
                 };
                 let (hub, client, text, bin) = (hub.clone(), client.clone(), req["text"].clone(), hub.hc.clone());
                 let id = id.clone();
+                // terminal.send answers seconds after the text went in (it waits to see a turn
+                // start, which a slash command's panel never does): read the screen meanwhile.
+                hub.look(&t, LOOK_WHILE_SENDING);
                 std::thread::spawn(move || {
-                    let r = hc::Conn::open(&bin)
-                        .and_then(|mut c| c.call("terminal.send", json!({"terminal": t, "text": text})));
+                    let r = hc::Conn::open(&bin).and_then(|mut c| {
+                        // A panel (/config) takes what is typed as its keys: the Enter after the
+                        // text would change the setting it has selected.
+                        let shown = c.call("terminal.read", json!({"terminal": t, "lines": 0}))?;
+                        if !screen::live(shown["text"].as_str().unwrap_or("")).1.is_null() {
+                            return Err(PANEL_OPEN.to_owned());
+                        }
+                        c.call("terminal.send", json!({"terminal": t, "text": text}))
+                    });
                     if r.is_ok() {
                         hub.expect_turn(&t);
+                        hub.look(&t, LOOK_AFTER_KEYS);
                     }
                     let mut v = match r {
                         Ok(_) => json!({"ok": true}),

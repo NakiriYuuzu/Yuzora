@@ -23,6 +23,8 @@ export default class Pane extends View {
         if (chatShown() || !chatFaces().includes(p.terminal) || focused()?.tab !== p.tab) return;
         this.hovered = false;
         setShared("yuzora-chat.terminal", p.terminal);
+        // What was typed in the terminal meanwhile comes to the chat's composer.
+        setShared("yuzora-chat.take", { terminal: p.terminal, at: Date.now() });
         run("layout.select", { stack: "view", child: "chat" });
       });
     }
@@ -38,6 +40,7 @@ export default class Pane extends View {
           this.hovered = false;
           setChatFace(p.terminal, true);
           setShared("yuzora-chat.terminal", p.terminal);
+          setShared("yuzora-chat.take", { terminal: p.terminal, at: Date.now() });
           run("pane.focus", { pane });
           run("layout.select", { stack: "view", child: "chat" });
         },

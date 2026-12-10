@@ -30,6 +30,12 @@ const POLL_IDLE: Duration = Duration::from_secs(2);
 /// Without a status from the program, a turn counts as working while its
 /// transcript grows or a spinner shows, and for this long after.
 const SIGNAL: Duration = Duration::from_secs(6);
+/// How long the screen is read, at TICK, after keys go to the agent from the chat view: what
+/// they change (a panel's selection, a menu that closes) shows at once.
+pub const LOOK_AFTER_KEYS: Duration = Duration::from_millis(2500);
+/// While a message from the chat view goes in (terminal.send can wait seconds): a slash
+/// command's panel shows as it opens, not once the send has answered.
+pub const LOOK_WHILE_SENDING: Duration = Duration::from_secs(15);
 const FIRST_PAGE: usize = 60;
 const MAX_READ: u64 = 16 << 20;
 const STALE_INDEX: Duration = Duration::from_secs(30);
@@ -148,6 +154,8 @@ struct State {
     signal: Option<Instant>,
     /// A message was just sent from the chat view: a turn should start.
     expect: Option<Instant>,
+    /// Read the screen often until then: keys or a message just went in from the chat view.
+    look: Option<Instant>,
     /// Its last view left: it is on its way out of the map, and keeps no watch.
     closed: bool,
     /// Another machine's transcript is being read on a timer.
@@ -171,11 +179,21 @@ impl State {
         }
     }
 
-    /// Whether to keep reading the screen: something works or waits, a panel is open,
-    /// a message was just sent (it may open one), or a view just opened.
+    /// Whether to keep reading the screen: something works or waits, a menu or a panel is
+    /// open (an agent that reports its state may not call a menu blocked: /model), a message
+    /// or keys were just sent (they may open or change one), or a view just opened.
     fn reading(&self) -> bool {
         let (w, b) = self.activity();
-        w || b || self.glance || !self.panel.is_null() || self.expect.is_some_and(|t| t.elapsed() < SIGNAL)
+        w || b
+            || self.glance
+            || !self.panel.is_null()
+            || !self.prompt.is_null()
+            || self.expect.is_some_and(|t| t.elapsed() < SIGNAL)
+            || self.looking_closely()
+    }
+
+    fn looking_closely(&self) -> bool {
+        self.look.is_some_and(|t| Instant::now() < t)
     }
 
     fn session(&self) -> Option<String> {
@@ -627,7 +645,7 @@ impl Hub {
                     // read of its own, and a read that fails isn't tried again at once.
                     st.glance = false;
                     Duration::ZERO
-                } else if w {
+                } else if w || st.looking_closely() {
                     if s.core.is_some() { TICK_ELSEWHERE } else { TICK }
                 } else {
                     TICK_WAITING
@@ -639,11 +657,13 @@ impl Hub {
                 self.retry_watch(s);
                 self.pump(s, false);
             }
-            let Ok(r) = self.rpc("terminal.read", json!({"terminal": s.terminal, "lines": 80})) else { continue };
+            // The screen only, no history: everything read here is at its bottom. History of a
+            // full-screen app (Claude Code) is read by scrolling it: seconds a read, and a
+            // scroll moves the selection of a panel it shows (/config).
+            let Ok(r) = self.rpc("terminal.read", json!({"terminal": s.terminal, "lines": 0})) else { continue };
             let text = r["text"].as_str().unwrap_or("");
             let spinning = screen::working(text);
-            let prompt = screen::prompt(text);
-            let panel = if prompt.is_null() { screen::panel(text) } else { Value::Null };
+            let (prompt, panel) = screen::live(text);
             let usage = screen::usage(text);
             let mut st = s.st.lock().unwrap();
             if spinning {
@@ -857,6 +877,20 @@ impl Hub {
     pub fn expect_turn(&self, terminal: &str) {
         let Some(s) = self.existing(terminal) else { return };
         s.st.lock().unwrap().expect = Some(Instant::now());
+        self.kick(&s);
+    }
+
+    /// Keys or a message went to the agent from the chat view: read its screen often for a
+    /// while, whatever it is doing, so what they open or change shows at once.
+    pub fn look(&self, terminal: &str, how_long: Duration) {
+        let Some(s) = self.existing(terminal) else { return };
+        {
+            let mut st = s.st.lock().unwrap();
+            let until = Instant::now() + how_long;
+            if st.look.is_none_or(|t| t < until) {
+                st.look = Some(until);
+            }
+        }
         self.kick(&s);
     }
 
