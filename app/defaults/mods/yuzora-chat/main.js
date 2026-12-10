@@ -53,6 +53,35 @@ const PASTE_LOOKS = [250, 400, 600, 900, 1400, 2000];
 const PANEL_AROUND = 7;
 // How old a request to bring the terminal's typed text over may be when the chat sees it.
 const TAKE_MS = 5000;
+// An agent folds a long paste into a marker that can't be edited, there or here ([Pasted text #1
+// +3 lines] from 4 lines or 800 characters in Claude Code, [paste #1 +11 lines] past 10 lines or
+// 1000 characters in pi). What goes back to the terminal goes in pieces under that, further apart
+// than Claude Code takes the pieces of one paste to be.
+const PART_LINES = 3;
+const PART_CHARS = 700;
+const PART_MS = 150;
+// What pi types for an image pasted in it: the path of the file it saved the image to.
+const PI_IMAGE = /pi-clipboard-[0-9a-f-]{36}\.[a-z]+/gi;
+const piImages = (s) => (String(s ?? "").match(PI_IMAGE) ?? []).length;
+
+// text in pieces of at most PART_LINES lines and PART_CHARS characters, in order (a piece starts
+// with the line break that ends the one before it).
+function pasteParts(text) {
+  const segs = [];
+  text.split("\n").forEach((line, i) => {
+    const cps = [...line];
+    for (let k = 0; k === 0 || k < cps.length; k += PART_CHARS - 1) segs.push((i && k === 0 ? "\n" : "") + cps.slice(k, k + PART_CHARS - 1).join(""));
+  });
+  const parts = [];
+  let cur = "";
+  for (const s of segs) {
+    const breaks = (cur.match(/\n/g) ?? []).length + (s.startsWith("\n") ? 1 : 0);
+    if (cur && (breaks >= PART_LINES || [...cur].length + [...s].length > PART_CHARS)) { parts.push(cur); cur = ""; }
+    cur += s;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
 
 function tokens(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
@@ -435,18 +464,50 @@ export default class Chat extends View {
 
   // Back to the terminal: what is typed here goes to the agent's input box, after what it holds
   // ([Image #1]), as what was typed there comes here (adopt). Pasted as a person's paste goes,
-  // without Enter. When it can't go (the terminal has no view), it stays here.
+  // without Enter, in pieces an agent doesn't fold (pasteParts). When the box stays empty after
+  // the first, it didn't go (run() doesn't say): the text comes back here.
   giveBack(t) {
     const text = this.input.value().replace(/\r\n?/g, "\n");
     if (!text.trim()) return;
+    const parts = this.acx ? pasteParts(text) : [text];
     try {
-      run("terminal.send_text", { text, terminal: t });
+      run("terminal.send_text", { text: parts[0], terminal: t });
     } catch {
       return;
     }
     this.input.set_value("");
+    this.drafts.set(t, "");
     this.menu = null;
     this.step = null;
+    if (!this.acx) return;
+    this.giving = t;
+    this.acx.spawn(async (cx) => {
+      try {
+        let d = null;
+        for (let waited = 0; waited < 1600; waited += PART_MS) {
+          await sleep(cx, PART_MS);
+          d = await readDraft(t, cx);
+          if (!d || d.text.trim()) break;
+        }
+        if (d && !d.text.trim()) {
+          if (this.want === t && !this.input.value().trim()) {
+            this.input.set_value(text);
+            this.input.set_selected_range({ start: text.length, end: text.length });
+          }
+          if (!this.drafts.get(t)?.trim()) this.drafts.set(t, text);
+          return;
+        }
+        for (const [i, p] of parts.slice(1).entries()) {
+          if (i) await sleep(cx, PART_MS);
+          run("terminal.send_text", { text: p, terminal: t });
+        }
+        // The last shows before the chat may read the box again (adopt()).
+        if (parts.length > 1) await sleep(cx, 300);
+      } catch {} finally {
+        if (this.giving === t) this.giving = null;
+        cx.notify();
+      }
+    });
   }
 
   adoptSoon(t) {
@@ -465,11 +526,14 @@ export default class Chat extends View {
     this.adoptFor = null;
     this.adopting = true;
     try {
-      // After swap() has put this terminal's chat draft in the composer.
+      // After swap() has put this terminal's chat draft in the composer, and giveBack() has
+      // pasted all of it there.
       await sleep(cx, 0);
+      for (let i = 0; this.giving === t && i < 100; i++) await sleep(cx, 50);
       const d = await readDraft(t, cx);
       if (this.want !== t || !this.isShown()) return;
-      if (!d?.text || hasAttachment(d.text)) return this.setHeld(t, d?.text ?? "");
+      // Part of it out of sight (a box taller than it shows): it stays there too, not cut in two.
+      if (!d?.text || d.partial || hasAttachment(d.text)) return this.setHeld(t, d?.text ?? "", d?.partial);
       const typed = this.input.value();
       const joined = !typed.trim() ? d.text : typed.replace(/\s+$/, "") + (/\n/.test(typed + d.text) ? "\n" : " ") + d.text;
       this.menuClosed = joined;
@@ -489,7 +553,7 @@ export default class Chat extends View {
           this.input.set_selected_range({ start: typed.length, end: typed.length });
           this.drafts.set(t, typed);
         }
-        this.setHeld(t, left.text);
+        this.setHeld(t, left.text, left.partial);
       } else this.flash("Brought over what you typed in the terminal");
     } finally {
       this.adopting = false;
@@ -498,8 +562,9 @@ export default class Chat extends View {
     }
   }
 
-  setHeld(t, text) {
-    this.held = text ? { terminal: t, text } : null;
+  // partial: the box holds more than it showed (draftIn).
+  setHeld(t, text, partial = false) {
+    this.held = text ? { terminal: t, text, partial: Boolean(partial) } : null;
   }
 
   heldText() {
@@ -528,23 +593,56 @@ export default class Chat extends View {
     this.pasting = Date.now();
     this.acx?.spawn(async (cx) => {
       // What the input held before (an image pasted earlier): the new one adds to it.
-      const had = attachments((await readDraft(t, cx))?.text);
+      const before = (await readDraft(t, cx))?.text;
+      const had = attachments(before);
       this.typeInto(t, [this.imageKey()]);
       let waited = 0;
       let got = false;
+      let path = null;
       for (const at of PASTE_LOOKS) {
         await sleep(cx, at - waited);
         waited = at;
         if (this.want !== t) break;
         const d = await readDraft(t, cx);
-        if (d) this.setHeld(t, d.text);
+        // pi types the image's path: text, which comes here when that is all its box holds.
+        const typed = d && piImages(d.text) > piImages(before);
+        if (typed && before === "") path = d.text;
+        else if (d) this.setHeld(t, d.text, d.partial);
         cx.notify();
-        if (d && attachments(d.text) > had) { got = true; break; }
+        if (typed || (d && attachments(d.text) > had)) { got = true; break; }
       }
       this.pasting = 0;
-      if (this.want === t && !got) this.notice = this.agentName() + " found no image on the clipboard.";
+      if (path && this.want === t) await this.takePath(t, path, cx);
+      else if (this.want === t && !got) this.notice = this.agentName() + " found no image on the clipboard.";
       cx.notify();
     });
+  }
+
+  // The path pi typed for an image: into the composer where the caret is, out of pi's box (as
+  // adopt() takes what was typed there). If pi keeps it, it stays there and shows over the composer.
+  async takePath(t, path, cx) {
+    const v = this.input.value();
+    const r = this.input.selected_range();
+    const pre = v.slice(0, r.start), post = v.slice(r.end);
+    const ins = (pre && !/\s$/.test(pre) ? " " : "") + path + (post && !/^\s/.test(post) ? " " : "");
+    const next = pre + ins + post;
+    this.menuClosed = next;
+    this.input.set_value(next);
+    this.input.set_selected_range({ start: (pre + ins).length, end: (pre + ins).length });
+    this.drafts.set(t, next);
+    this.setHeld(t, "");
+    this.typeInto(t, clearKeys(path));
+    await sleep(cx, 300);
+    const left = await readDraft(t, cx);
+    if (left?.text && this.want === t) {
+      if (this.input.value() === next) {
+        this.menuClosed = v;
+        this.input.set_value(v);
+        this.input.set_selected_range(r);
+        this.drafts.set(t, v);
+      }
+      this.setHeld(t, left.text, left.partial);
+    }
   }
 
   panelNotice() {
@@ -561,12 +659,19 @@ export default class Chat extends View {
     const t = this.want;
     const text = this.heldText();
     if (!t || !text) return;
+    const more = this.held?.partial;
     this.typeInto(t, clearKeys(text));
     this.setHeld(t, "");
     this.acx?.spawn(async (cx) => {
-      await sleep(cx, 300);
-      const d = await readDraft(t, cx);
-      if (this.want === t && d) this.setHeld(t, d.text);
+      // A box taller than it showed: what was out of sight comes into it, and goes a round later.
+      let d = null;
+      for (let i = 0; i < 8; i++) {
+        await sleep(cx, 400);
+        d = await readDraft(t, cx);
+        if (this.want !== t || !more || !d?.text) break;
+        this.typeInto(t, clearKeys(d.text));
+      }
+      if (this.want === t && d) this.setHeld(t, d.text, d.partial);
       cx.notify();
     });
   }

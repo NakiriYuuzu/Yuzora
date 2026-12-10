@@ -6,7 +6,9 @@ import { run, terminals, terminalRows } from "herdr";
 
 /** What starts an agent's input line: Claude Code's "❯", agy's ">", Codex's "›". pi draws none. */
 const MARKS = ["❯", ">", "›"];
-const RULE = /^\s*[─━▔]{10,}/;
+/** A rule across the screen, plain or with a label in it: pi's "── ⠦ Working ───" while it works,
+ *  "─── ↑ 2 more ───" over a box taller than it shows. */
+const RULE = /^\s*[─━▔]{10,}|^\s*[─━▔]{2,}.*[─━▔]{10,}\s*$/;
 /** How far from the cursor the box may reach, in rows. */
 const REACH = 40;
 
@@ -56,7 +58,8 @@ const span = (s) => [...s].reduce((n, ch) => n + (isWide(ch) ? 2 : 1), 0);
 /**
  * The draft in an input box, from rows of a screen and the cursor in them ({row, col}, row an
  * index into rows): {text} ("" when nothing is typed), or null when the cursor isn't in an
- * input box (a menu or a panel has the screen).
+ * input box (a menu or a panel has the screen). A box taller than it shows says so on its rules
+ * ("↑ 4 more" in Claude Code and pi): then {text, partial: true}, what shows, "…" for the rest.
  */
 export function draftIn(rows, cur) {
   const cells = rows.map(cellsOf);
@@ -91,9 +94,13 @@ export function draftIn(rows, cur) {
     if (c) start = Math.min(start, c.col);
   }
   if (!Number.isFinite(start)) start = 0;
+  const more = (i) => rule(i) && /[↑↓]\s*\d+\s*more/.test(str(i));
+  const above = more(top - 1), below = more(bottom + 1);
   // Nothing typed: the cursor is where the text starts, and what is drawn after it is a hint.
-  if (cur.row === top && cur.col <= start) return { text: "" };
-  const width = ruled ? str(top - 1).trimEnd().length : Math.max(0, ...cells.map((c) => (c.length ? c[c.length - 1].col + 1 : 0)));
+  if (!above && cur.row === top && cur.col <= start) return { text: "" };
+  // A rule's width in columns: its label may hold wide characters.
+  const edge = (i) => cells[i].filter((c) => c.t !== " ").reduce((m, c) => Math.max(m, c.col + c.w), 0);
+  const width = ruled ? edge(top - 1) : Math.max(0, ...cells.map((c) => (c.length ? c[c.length - 1].col + 1 : 0)));
   // How far text reaches: Claude Code leaves the last two columns of the box free.
   const reach = width - 2;
   const lines = [];
@@ -116,7 +123,9 @@ export function draftIn(rows, cur) {
     }
     text += sep + next;
   }
-  return { text: text.replace(/\s+$/, "") };
+  text = text.replace(/\s+$/, "");
+  if (above || below) return { text: (above ? "…\n" : "") + text + (below ? "\n…" : ""), partial: true };
+  return { text };
 }
 
 const sleep = (cx, ms) => new Promise((resolve) => cx.timer.after(ms, () => resolve()));
