@@ -273,7 +273,9 @@ export default class Chat extends View {
     if (this.shown !== this.shownSent) {
       this.shownSent = this.shown;
       await this.chatd.call("visible", { on: Boolean(this.shown) });
-      if (this.shown) { this.follow = true; this.input.focus(); }
+      // shown is what the last render saw, and a chat put away isn't drawn: it can still say
+      // true. Only a chat on screen takes the keyboard; a hidden one would take it from the terminal.
+      if (this.shown && this.isShown()) { this.follow = true; this.input.focus(); }
       cx.notify();
     }
   }
