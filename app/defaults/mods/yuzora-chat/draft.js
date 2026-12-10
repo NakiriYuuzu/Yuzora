@@ -57,9 +57,10 @@ const span = (s) => [...s].reduce((n, ch) => n + (isWide(ch) ? 2 : 1), 0);
 
 /**
  * The draft in an input box, from rows of a screen and the cursor in them ({row, col}, row an
- * index into rows): {text} ("" when nothing is typed), or null when the cursor isn't in an
- * input box (a menu or a panel has the screen). A box taller than it shows says so on its rules
- * ("↑ 4 more" in Claude Code and pi): then {text, partial: true}, what shows, "…" for the rest.
+ * index into rows): {text} ("" when nothing is typed), with atEnd when the cursor is past the
+ * text on its last row, or null when the cursor isn't in an input box (a menu or a panel has the
+ * screen). A box taller than it shows says so on its rules ("↑ 4 more" in Claude Code and pi):
+ * then {text, partial: true}, what shows, "…" for the rest.
  */
 export function draftIn(rows, cur) {
   const cells = rows.map(cellsOf);
@@ -125,7 +126,8 @@ export function draftIn(rows, cur) {
   }
   text = text.replace(/\s+$/, "");
   if (above || below) return { text: (above ? "…\n" : "") + text + (below ? "\n…" : ""), partial: true };
-  return { text };
+  const last = top + lines.length - 1;
+  return { text, atEnd: cur.row > last || (cur.row === last && cur.col >= edge(last)) };
 }
 
 const sleep = (cx, ms) => new Promise((resolve) => cx.timer.after(ms, () => resolve()));

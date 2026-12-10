@@ -7,6 +7,10 @@
 //! the same folder writes there too: a session started after it is its, and one
 //! started before both (its own, or one resumed) is only taken by a pi alone there.
 //! A pi with no message yet has no file: none is the answer then.
+//!
+//! What this can't tell: two pis opened in a folder before either wrote. The first
+//! session started after the second opened is taken for the second's, though the
+//! first may have written it: the first then shows none, the second the first's.
 
 use crate::agent::Proc;
 use crate::chat::{Kind, Log, clip, detail, humanize, plain, utc_ms};
@@ -303,6 +307,25 @@ mod tests {
         f.set_modified(at(5200)).unwrap();
         assert_eq!(newest(&dir, cwd, me, &rivals, &crate::host::LOCAL), Some(mine));
         assert_eq!(newest(&dir, cwd, at(6000), &[at(1000), me], &crate::host::LOCAL), Some(later));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The limit the module's note names: what a session's start time can't tell.
+    #[test]
+    fn two_new_pis_take_a_session_by_when_it_started_not_by_who_wrote_it() {
+        let home = std::env::temp_dir().join(format!("yzc-pi-two-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let cwd = "/work/proj";
+        let dir = home.join(".pi/agent/sessions").join(folder(cwd));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+        // pi A opened at 1000, pi B at 2000; A sends the first message at 3000.
+        let (a, b) = (at(1000), at(2000));
+        let as_first = dir.join(format!("{}_a.jsonl", chrono_name(3000)));
+        let header = json!({"type": "session", "version": 3, "id": "a", "cwd": cwd}).to_string() + "\n";
+        std::fs::write(&as_first, header).unwrap();
+        assert_eq!(newest(&dir, cwd, a, &[b], &crate::host::LOCAL), None, "A's own, taken for B's");
+        assert_eq!(newest(&dir, cwd, b, &[a], &crate::host::LOCAL), Some(as_first));
         let _ = std::fs::remove_dir_all(&home);
     }
 

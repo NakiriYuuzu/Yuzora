@@ -337,8 +337,9 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
                     });
                     if r.is_ok() {
                         hub.expect_turn(&t);
-                        hub.look(&t, LOOK_AFTER_KEYS);
                     }
+                    // It answered: the close look it had while it waited ends as one after keys.
+                    hub.look_only(&t, LOOK_AFTER_KEYS);
                     let mut v = match r {
                         Ok(_) => json!({"ok": true}),
                         Err(e) => json!({"error": e}),

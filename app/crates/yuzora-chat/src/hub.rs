@@ -910,11 +910,21 @@ impl Hub {
     /// Keys or a message went to the agent from the chat view: read its screen often for a
     /// while, whatever it is doing, so what they open or change shows at once.
     pub fn look(&self, terminal: &str, how_long: Duration) {
+        self.set_look(terminal, how_long, false);
+    }
+
+    /// As look(), and a longer look is cut short: a message that has gone in no longer needs
+    /// LOOK_WHILE_SENDING, which was for while it waited.
+    pub fn look_only(&self, terminal: &str, how_long: Duration) {
+        self.set_look(terminal, how_long, true);
+    }
+
+    fn set_look(&self, terminal: &str, how_long: Duration, shorten: bool) {
         let Some(s) = self.existing(terminal) else { return };
         {
             let mut st = s.st.lock().unwrap();
             let until = Instant::now() + how_long;
-            if st.look.is_none_or(|t| t < until) {
+            if shorten || st.look.is_none_or(|t| t < until) {
                 st.look = Some(until);
             }
         }
@@ -1069,6 +1079,20 @@ mod tests {
         assert_eq!(st.activity(), (false, true));
         st.status = json!({"state": "idle"});
         assert_eq!(st.activity(), (false, false));
+    }
+
+    /// Bug: every message sent from the chat had its screen read at TICK for 15 s, as long as
+    /// LOOK_WHILE_SENDING, however soon terminal.send answered.
+    #[test]
+    fn a_send_that_answered_cuts_its_close_look_short() {
+        let hub = Hub::new(PathBuf::from("/nonexistent/hc"), std::env::temp_dir().join("yzc-look"));
+        let s = hub.session("t1");
+        let until = || s.st.lock().unwrap().look.unwrap();
+        hub.look("t1", LOOK_WHILE_SENDING);
+        hub.look("t1", LOOK_AFTER_KEYS);
+        assert!(until() > Instant::now() + LOOK_AFTER_KEYS, "keys don't cut a send's look short");
+        hub.look_only("t1", LOOK_AFTER_KEYS);
+        assert!(until() <= Instant::now() + LOOK_AFTER_KEYS);
     }
 
     #[test]
