@@ -8,6 +8,8 @@ import { programs, version } from "yuzora:core";
 import { serveHere } from "yuzora:chat";
 
 const PROTOCOL = "yzc/1";
+// What a read says when it gave up waiting (herdr-shell's net: 30 s), not when the connection failed.
+const QUIET = /^socket read failed: timed out$/;
 
 export const sleep = (cx, ms) => new Promise((resolve) => cx.timer.after(ms, () => resolve()));
 
@@ -68,9 +70,23 @@ export class Chatd {
         try { return JSON.parse(utf8(bytes)); } catch { continue; }
       }
       if (this.buf.length) this.held.push(this.buf);
-      const chunk = await this.sock.read(1 << 16);
+      const chunk = await this.read();
       if (!chunk) return null;
       this.buf = chunk;
+    }
+  }
+
+  // The next read; null when the sidecar closed. The sidecar sends nothing while the agents
+  // are idle, so a read that gives up waiting is a quiet connection, not a closed one: read
+  // again. Taken as closed, the chat reconnected every 30 s, blanking the thread, scrolling it
+  // to the end and, put away, taking the keyboard from the terminal. Hello keeps the time limit.
+  async read() {
+    for (;;) {
+      try {
+        return await this.sock.read(1 << 16);
+      } catch (e) {
+        if (!this.alive || !QUIET.test(String(e?.message ?? e))) throw e;
+      }
     }
   }
 
