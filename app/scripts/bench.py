@@ -11,7 +11,10 @@ visible while it runs (hidden windows aren't drawn, which flatters the
 numbers). Per scenario: CPU % of the app, the core and its holder
 (averaged over the run, 100 = one core), and draws per second (window
 renders, terminal renders, terminal grid paints). --sample also takes a
-macOS `sample` profile per scenario into the bench folder.
+macOS `sample` profile per scenario into the bench folder. --set chat opens the
+yuzora-chat layout on a stand-in agent (bench_agent.js, run by bun: --agent pi,
+claude, codex or agy) with a long conversation, in a home of the bench's own, and
+measures the chat's sidecar too; --typing also types into its composer.
 """
 
 import argparse
@@ -97,6 +100,8 @@ def env():
     for key in ("HC_SOCKET", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SCOPE"):
         e.pop(key, None)
     e["XDG_CONFIG_HOME"] = f"{ROOT}/config"
+    if CHAT:  # The agents' files (~/.pi) in the bench's folder. The app home stays under HOME: mods read only there.
+        e["HOME"] = ROOT
     return e
 
 
@@ -268,13 +273,20 @@ def frame_lines():
 
 
 ONLY = None  # --only: measure this scenario alone (the others are still set up)
+CHAT = False  # --set chat
+
+
+def chatd_pids():
+    """The chat's sidecar: `<app> --yuzora-chatd … --state <home>/yuzora-chat`, under the core."""
+    out = subprocess.run(["pgrep", "-f", "--", f"--yuzora-chatd .*{ROOT}/home/"], capture_output=True, text=True).stdout
+    return [int(p) for p in out.split()]
 
 
 def measure(name, app, seconds, sample):
     if ONLY and name != ONLY:
         return {"scenario": name, "skipped": True}
     core, holders = core_pids()
-    procs = {"app": [app], "core": [core] if core else [], "holder": holders}
+    procs = {"app": [app], "core": [core] if core else [], "holder": holders, "chatd": chatd_pids()}
     time.sleep(3)  # let the scenario settle
     every = [p for ps in procs.values() for p in ps]
     before = {k: [cpu_seconds(p) or 0 for p in ps] for k, ps in procs.items()}
@@ -305,12 +317,12 @@ def measure(name, app, seconds, sample):
         with open(f"{ROOT}/threads-{name}.txt", "w") as f:
             f.write(out)
     if sample and shutil.which("sample"):
-        subprocess.run(["sample", str(app), "8", "-file", f"{ROOT}/sample-{name}.txt"], capture_output=True)
+        subprocess.run(["sample", str(app), os.environ.get("BENCH_SAMPLE_S", "8"), "-file", f"{ROOT}/sample-{name}.txt"], capture_output=True)
     if "minstr" in row:
         print(f"{name:16} {row['minstr']:7.1f} Minstr/s {row['mw']:6.1f} mW {row['wakeups']:6.1f} wakeups/s  (app+core+holder)  "
               f"app: user {row['app_user_ms']} ms/s, kernel {row['app_system_ms']} ms/s", flush=True)
     print(f"{name:16} window {row['window_end']} render-to-paint elapsed {row['render_to_paint_ms']} ms/draw", flush=True)
-    print(f"{name:16} app {row['app_cpu']:5.1f}%  core {row['core_cpu']:5.1f}%  holder {row['holder_cpu']:5.1f}%  "
+    print(f"{name:16} app {row['app_cpu']:5.1f}%  core {row['core_cpu']:5.1f}%  holder {row['holder_cpu']:5.1f}%  chatd {row['chatd_cpu']:5.1f}%  "
           f"draws/s window {row['window']:5.1f} terminal {row['terminal']:5.1f} grid {row['grid']:5.1f} rows {row['rows']:6.1f}  "
           f"render {row['window_ms']:5.1f} frame {row['frame_ms']:5.1f} ms/s  "
           f"mods: js {row['scripts']:4.1f}/s {row['script_ms']:5.1f} ms/s, native {row['materialize']:4.1f}/s {row['materialize_ms']:5.1f} ms/s  "
@@ -325,15 +337,22 @@ def main():
     ap.add_argument("--seconds", type=int, default=20)
     ap.add_argument("--sample", action="store_true")
     ap.add_argument("--zoom", type=float, default=1.0)
-    ap.add_argument("--set", choices=["all", "spinners", "titles"], default="all",
+    ap.add_argument("--set", choices=["all", "spinners", "titles", "chat"], default="all",
                     help="spinners: many spaces of idle agents, one agent working on screen; "
-                    "titles: eight agents whose titles spin after a prefix")
+                    "titles: eight agents whose titles spin after a prefix; "
+                    "chat: the chat on a stand-in agent, at work, idle and typed into")
+    ap.add_argument("--turns", type=int, default=300, help="chat: turns in the conversation it opens on")
+    ap.add_argument("--agent", choices=["pi", "claude", "codex", "agy"], default="pi", help="chat: the agent the stand-in is")
     ap.add_argument("--only", help="measure only this scenario, e.g. spinners+stream")
+    ap.add_argument("--chat-mod", help="chat: a folder of yuzora-chat files put over the installed ones first")
+    ap.add_argument("--every", type=int, default=500, help="chat: ms between the stand-in's replies while it works")
+    ap.add_argument("--typing", action="store_true", help="chat: then a key every 100 ms in the composer (chat-typing)")
     a = ap.parse_args()
     if a.seconds <= 0:
         ap.error("--seconds must be positive")
-    global ONLY, ROOT, SESSION
+    global ONLY, ROOT, SESSION, CHAT
     ONLY = a.only
+    CHAT = a.set == "chat"
     bin = os.path.abspath(a.bin)
 
     ROOT = tempfile.mkdtemp(prefix="herdr-app-bench-", dir=None if sys.platform == "win32" else "/var/tmp")
@@ -352,6 +371,10 @@ def main():
         f.write(REPORTS)
     with open(f"{ROOT}/tui.py", "w") as f:
         f.write(TUI)
+    # <agent>.js: the sidecar knows `bun <agent>.js` as that agent.
+    shutil.copy(os.path.join(HERE, "bench_agent.js"), f"{ROOT}/{a.agent}.js")
+    os.makedirs(f"{ROOT}/work")
+    standin = lambda mode: ["bun", f"{ROOT}/{a.agent}.js", mode, str(a.turns), str(a.every), f"{ROOT}/stop"]
     agent = [sys.executable, "-u", f"{ROOT}/agent.py"]
     tui = [sys.executable, "-u", f"{ROOT}/tui.py"]
     reports = lambda state: [sys.executable, "-u", f"{ROOT}/reports.py", state]
@@ -392,6 +415,40 @@ def main():
             rows.append(measure("spinners+stream", app.pid, a.seconds, a.sample))
             do(bin, "tab.new", {"name": "title", "argv": reports("title")})
             rows.append(measure("spinners+title", app.pid, a.seconds, a.sample))
+            return
+        if a.set == "chat":
+            # What each scenario showed, to tell a chat from one still waiting for its session.
+            shot = lambda name: subprocess.run([bin, "shot", f"{ROOT}/{name}.png"], env=env(), capture_output=True)
+            # One stand-in throughout: a chat that moves to another tab's terminal is another question.
+            mod = f"{ROOT}/home/mods/yuzora-chat"
+            if a.chat_mod:  # hot reload: the mod as changed, without building the app
+                for f in os.listdir(a.chat_mod):
+                    if f.endswith(".js"):
+                        shutil.copy(os.path.join(a.chat_mod, f), f"{mod}/{f}")
+            if a.typing:  # the mod, made to type while ROOT/typing exists (bench_typekeys.py)
+                sys.path.insert(0, HERE)
+                from bench_typekeys import patch
+                with open(f"{mod}/main.js") as f:
+                    src = patch(f.read())
+                with open(f"{mod}/main.js", "w") as f:
+                    f.write(src)
+            if a.chat_mod or a.typing:
+                time.sleep(3)
+            do(bin, "layout.switch", {"name": "yuzora-chat"})
+            do(bin, "space.new", {"name": "bench", "folder": f"{ROOT}/work", "argv": standin(os.environ.get("BENCH_AGENT_MODE", "working"))})
+            rows.append(measure("working-terminal", app.pid, a.seconds, a.sample))  # its chat put away
+            shot("working-terminal")
+            do(bin, "layout.select", {"stack": "view", "child": "chat"})
+            rows.append(measure("chat-working", app.pid, a.seconds, a.sample))
+            shot("chat-working")
+            open(f"{ROOT}/stop", "w").close()  # the agent's turn ends
+            rows.append(measure("chat-idle", app.pid, a.seconds, a.sample))
+            shot("chat-idle")
+            if a.typing:
+                open(f"{ROOT}/typing", "w").close()
+                rows.append(measure("chat-typing", app.pid, a.seconds, a.sample))
+                shot("chat-typing")
+                os.remove(f"{ROOT}/typing")
             return
         if a.set == "titles":
             do(bin, "space.new", {"name": "bench", "folder": ROOT, "argv": reports("prefixed")})

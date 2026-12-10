@@ -1102,6 +1102,84 @@ pub(crate) struct PaintIndex {
     line_layout_index: LineLayoutIndex,
 }
 
+// HERDR: a reused range of the last frame lands at another place in the next
+// one, and every part of it (hitboxes, layouts, paint operations...) by the
+// same count from where the range now starts. `moved` gives an index recorded
+// inside the range its place in the next frame.
+fn moved_index(index: usize, from: usize, to: usize) -> usize {
+    to + index.saturating_sub(from)
+}
+
+impl PrepaintStateIndex {
+    fn moved(&self, from: &Self, to: &Self) -> Self {
+        Self {
+            hitboxes_index: moved_index(self.hitboxes_index, from.hitboxes_index, to.hitboxes_index),
+            tooltips_index: moved_index(self.tooltips_index, from.tooltips_index, to.tooltips_index),
+            deferred_draws_index: moved_index(
+                self.deferred_draws_index,
+                from.deferred_draws_index,
+                to.deferred_draws_index,
+            ),
+            dispatch_tree_index: moved_index(
+                self.dispatch_tree_index,
+                from.dispatch_tree_index,
+                to.dispatch_tree_index,
+            ),
+            accessed_element_states_index: moved_index(
+                self.accessed_element_states_index,
+                from.accessed_element_states_index,
+                to.accessed_element_states_index,
+            ),
+            line_layout_index: self
+                .line_layout_index
+                .moved(&from.line_layout_index, &to.line_layout_index),
+        }
+    }
+}
+
+impl PaintIndex {
+    fn moved(&self, from: &Self, to: &Self) -> Self {
+        Self {
+            scene_index: moved_index(self.scene_index, from.scene_index, to.scene_index),
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: moved_index(
+                self.debug_bounds_index,
+                from.debug_bounds_index,
+                to.debug_bounds_index,
+            ),
+            mouse_listeners_index: moved_index(
+                self.mouse_listeners_index,
+                from.mouse_listeners_index,
+                to.mouse_listeners_index,
+            ),
+            mouse_observers_index: moved_index(
+                self.mouse_observers_index,
+                from.mouse_observers_index,
+                to.mouse_observers_index,
+            ),
+            input_handlers_index: moved_index(
+                self.input_handlers_index,
+                from.input_handlers_index,
+                to.input_handlers_index,
+            ),
+            cursor_styles_index: moved_index(
+                self.cursor_styles_index,
+                from.cursor_styles_index,
+                to.cursor_styles_index,
+            ),
+            accessed_element_states_index: moved_index(
+                self.accessed_element_states_index,
+                from.accessed_element_states_index,
+                to.accessed_element_states_index,
+            ),
+            tab_handle_index: moved_index(self.tab_handle_index, from.tab_handle_index, to.tab_handle_index),
+            line_layout_index: self
+                .line_layout_index
+                .moved(&from.line_layout_index, &to.line_layout_index),
+        }
+    }
+}
+
 impl Frame {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
@@ -1323,6 +1401,10 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    /// HERDR: [`Window::refresh`] was called for this draw, as opposed to
+    /// `refreshing` set under a cached view that renders again (see
+    /// [`AnyView::cached_isolated`](crate::AnyView::cached_isolated)).
+    pub(crate) refreshing_window: bool,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2520,6 +2602,7 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            refreshing_window: false,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -2758,6 +2841,7 @@ impl Window {
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
             self.refreshing = true;
+            self.refreshing_window = true;
             self.invalidator.set_dirty(true);
         }
     }
@@ -4098,6 +4182,7 @@ impl Window {
         self.record_entities_accessed(cx);
         self.reset_cursor_style(cx);
         self.refreshing = false;
+        self.refreshing_window = false;
         self.invalidator.set_phase(DrawPhase::None);
         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
@@ -4550,6 +4635,15 @@ impl Window {
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+        let to = self.prepaint_index();
+        self.move_reused_views(
+            range.start.accessed_element_states_index..range.end.accessed_element_states_index,
+            |state| {
+                let moved = |index: &PrepaintStateIndex| index.moved(&range.start, &to);
+                state.prepaint_range =
+                    moved(&state.prepaint_range.start)..moved(&state.prepaint_range.end);
+            },
+        );
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -4601,6 +4695,47 @@ impl Window {
         );
     }
 
+    /// HERDR: the cached views drawn in a range of the last frame about to be
+    /// reused (their states' keys are `keys` of its accessed element states)
+    /// keep ranges of their own inside it, which land at another place in the
+    /// next frame with it. Upstream never reads them again: a cached view the
+    /// range belongs to renders when it is drawn next, and so do the views in
+    /// it. One isolated from that ([`crate::AnyView::cached_isolated`]) reuses
+    /// its own ranges, so they are moved too (it read where its frame had
+    /// been, past the end of the last frame once what was drawn before it got
+    /// shorter).
+    fn move_reused_views(
+        &mut self,
+        keys: Range<usize>,
+        mut move_ranges: impl FnMut(&mut crate::view::ViewElementState),
+    ) {
+        let view_state = TypeId::of::<crate::view::ViewElementState>();
+        let Frame {
+            accessed_element_states,
+            element_states,
+            ..
+        } = &mut self.rendered_frame;
+        let mut moved = SmallVec::<[&(GlobalElementId, TypeId); 4]>::new();
+        for key in &accessed_element_states[keys] {
+            if key.1 != view_state || moved.contains(&key) {
+                continue;
+            }
+            moved.push(key);
+            // Stored as `with_element_state` keeps it: an option, empty while taken.
+            if let Some(state) = element_states
+                .get_mut(key)
+                .and_then(|state| {
+                    state
+                        .inner
+                        .downcast_mut::<Option<crate::view::ViewElementState>>()
+                })
+                .and_then(Option::as_mut)
+            {
+                move_ranges(state);
+            }
+        }
+    }
+
     pub(crate) fn paint_index(&self) -> PaintIndex {
         PaintIndex {
             scene_index: self.next_frame.scene.len(),
@@ -4617,6 +4752,14 @@ impl Window {
     }
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+        let to = self.paint_index();
+        self.move_reused_views(
+            range.start.accessed_element_states_index..range.end.accessed_element_states_index,
+            |state| {
+                let moved = |index: &PaintIndex| index.moved(&range.start, &to);
+                state.paint_range = moved(&state.paint_range.start)..moved(&state.paint_range.end);
+            },
+        );
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records

@@ -512,6 +512,27 @@ pub(crate) struct LineLayoutIndex {
     wrapped_lines_index: usize,
 }
 
+impl LineLayoutIndex {
+    /// HERDR: where this index is once the layouts from `from` on are reused
+    /// from `to` on (see `Window::reuse_prepaint`). Under another font
+    /// generation the layouts aren't reused, and it stays as it was.
+    pub(crate) fn moved(&self, from: &Self, to: &Self) -> Self {
+        if self.font_generation != from.font_generation
+            || from.font_generation != to.font_generation
+        {
+            return self.clone();
+        }
+        Self {
+            font_generation: self.font_generation,
+            lines_index: to.lines_index + self.lines_index.saturating_sub(from.lines_index),
+            wrapped_lines_index: to.wrapped_lines_index
+                + self
+                    .wrapped_lines_index
+                    .saturating_sub(from.wrapped_lines_index),
+        }
+    }
+}
+
 impl LineLayoutCache {
     pub fn new(
         platform_text_system: Arc<dyn PlatformTextSystem>,

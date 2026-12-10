@@ -851,7 +851,7 @@ export default class KitchenSink extends View {
           .child(div().frames(["-", "\\", "|", "/"], 100))
           .child(window.paint_path(fillPath, grad).size(24))
           .child(window.paint_path(strokePath, "#38bdf8").size(24))
-          .child(this.childEntity)
+          .child(div().size(24).child(this.childEntity.cached()))
           .child(fps_monitor().anchor("top_right").frame_budget(16.6))
           .child(pairedScrollArea)
           .child(div().id("ks-ox").w(24).h(24).overflow_x_scroll().child("x"))
@@ -925,6 +925,7 @@ export default class KitchenSink extends View {
               .selectable(true)
               .scrollable(false)
               .raw_html(false)
+              .stream_fade(350)
               .highlight_range(0, 8, "#334155")
               .on_link_click((_url, cx) => cx.notify())
               .on_selection_change((_sel, cx) => cx.notify()),

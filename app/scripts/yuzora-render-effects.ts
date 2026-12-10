@@ -15,7 +15,9 @@
 //
 // Followed: `this.x()`, `this.x?.()`, a getter read as `this.x`, `super.x()`, `f()` and `f?.()` for a function,
 // a closure assigned straight from an arrow, or an import from a `./x.js` of the mod, `ns.f()`, and
-// `{ a: () => …, b: () => … }[key]()` when every value is an arrow.
+// `{ a: () => …, b: () => … }[key]()` when every value is an arrow. A nested view that hands its render to the
+// view that made it (`cx.new(V, { k: this })` there, `this.f = props.k` in V's `init`, `this.f.m()` in V's
+// `render`): m is walked as a render of that view.
 //
 // Reported in `unsupported`, with its place, and the test of the mod tree fails on one it has not been told
 // about: `.bind()`, `.call()`, `.apply()`; `this` used as a value (an alias, destructuring, handed on); a call
@@ -615,6 +617,53 @@ export type Unsupported = { mod: string; file: string; where: string; form: stri
 
 export type Report = { findings: Finding[]; unclassified: string[]; unsupported: Unsupported[]; renders: string[]; host: string[] };
 
+/** The keys under which a method of `cls` hands the view itself to `cx.new(name, { key: this })`. */
+function handsItself(unit: Unit, cls: Cls, name: string): Set<string> {
+  const { toks, match } = unit;
+  const keys = new Set<string>();
+  for (const fn of cls.methods.values()) {
+    for (let i = fn.from + 1; i + 4 < fn.to; i++) {
+      if (toks[i].v !== "new" || toks[i - 1].v !== "." || toks[i + 1].v !== "(" || toks[i + 2].v !== name || toks[i + 3].v !== "," || toks[i + 4].v !== "{") continue;
+      for (let j = i + 5; j + 2 < match[i + 4]; j++) {
+        if (toks[j].k === "id" && toks[j + 1].v === ":" && toks[j + 2].v === "this" && [",", "}"].includes(toks[j + 3]?.v)) keys.add(toks[j].v);
+      }
+    }
+  }
+  return keys;
+}
+
+/** The methods of `cls` that a nested view it makes hands its render to: walked as renders of `cls`, whose
+ * instance is `this` there. */
+function delegatedRenders(mod: Mod, unit: Unit, cls: Cls): string[] {
+  const own = methodsOf(mod, unit, cls);
+  const out = new Set<string>();
+  for (const u of mod.units.values()) {
+    for (const view of u.classes.values()) {
+      if (view === cls) continue;
+      const methods = methodsOf(mod, u, view);
+      const render = methods.get("render");
+      const init = methods.get("init");
+      const props = init?.fn.params[0];
+      if (!render || !init || !props) continue;
+      const keys = handsItself(unit, cls, view.name);
+      if (!keys.size) continue;
+      // `this.f = props.k` in init: the field that holds the view that made it.
+      const fields = new Map<string, string>();
+      const it = init.unit.toks;
+      for (let i = init.fn.from; i + 6 < init.fn.to; i++) {
+        if (it[i].v === "this" && it[i + 1].v === "." && it[i + 2].k === "id" && it[i + 3].v === "=" && it[i + 4].v === props && it[i + 5].v === "." && it[i + 6].k === "id") fields.set(it[i + 2].v, it[i + 6].v);
+      }
+      const rt = render.unit.toks;
+      for (let i = render.fn.from; i + 5 < render.fn.to; i++) {
+        if (rt[i].v !== "this" || [".", "?."].includes(rt[i - 1]?.v) || rt[i + 1].v !== "." || rt[i + 3].v !== "." || rt[i + 4].k !== "id" || rt[i + 5].v !== "(") continue;
+        const key = fields.get(rt[i + 2].v);
+        if (key && keys.has(key) && own.has(rt[i + 4].v)) out.add(rt[i + 4].v);
+      }
+    }
+  }
+  return [...out];
+}
+
 /** What each `render` of the mod's classes can reach. */
 export function scanMod(mod: Mod): Report {
   const found = new Map<string, Finding>();
@@ -669,9 +718,9 @@ export function scanMod(mod: Mod): Report {
         return scope;
       };
       type Node = { fn: Fn; unit: Unit; chain: string[]; closures: Map<string, Fn> };
-      const render = methods.get("render")!;
+      const roots = ["render", ...delegatedRenders(mod, unit, cls)].map((name) => methods.get(name)!);
       const seen = new Set<string>();
-      const queue: Node[] = [{ fn: render.fn, unit: render.unit, chain: [label(render.fn)], closures: new Map() }];
+      const queue: Node[] = roots.map((r) => ({ fn: r.fn, unit: r.unit, chain: [label(r.fn)], closures: new Map() }));
       while (queue.length) {
         const node = queue.shift()!;
         const key = keyOf(node.unit, node.fn);

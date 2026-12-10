@@ -475,7 +475,13 @@ impl ShellRuntime {
         if !std::ptr::eq(view.read(cx).runtime().as_ref(), self) {
             bail!("this ShellRoot belongs to a different gpui-shell runtime");
         }
+        // HERDR: the views nested in it read the same host state; in the same
+        // frame, so one that is cached shows what the application now does.
+        let nested = self.entities().nested_views(view.entity_id());
         view.update(cx, |view, cx| view.refresh(cx));
+        for view in nested {
+            view.update(cx, |view, cx| view.refresh(cx));
+        }
         Ok(())
     }
 }

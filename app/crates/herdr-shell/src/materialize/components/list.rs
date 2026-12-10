@@ -30,7 +30,7 @@ use crate::{
             scrollbar::{SharedScroll, shared_scroll_position},
             virtual_list::{ItemHandlers, render_range, warn_lazy_list_misuse},
         },
-        warn_ignored_key, warn_unhonoured_a11y,
+        current_fade, warn_ignored_key, warn_unhonoured_a11y,
     },
     spec::{ListKind, ListSpec},
 };
@@ -89,6 +89,8 @@ pub(in crate::materialize) fn list(
         secondary_click: behavior.on_item_secondary_click,
     };
     let item_count = spec.item_count();
+    // HERDR: the rows' spinners are painted with the list's opacity.
+    let fade = current_fade();
 
     match spec.kind() {
         ListKind::Uniform => {
@@ -103,7 +105,7 @@ pub(in crate::materialize) fn list(
             });
 
             let mut list = uniform_list(identity.clone(), item_count, move |range, window, cx| {
-                render_range(&weak, get_key, render_items, handlers, range, window, cx)
+                render_range(&weak, get_key, render_items, handlers, fade, range, window, cx)
             })
             .track_scroll(&scroll)
             // Base's virtual list fills its box unless told otherwise; the
@@ -150,6 +152,7 @@ pub(in crate::materialize) fn list(
                     get_key,
                     render_items,
                     handlers,
+                    fade,
                     index..index + 1,
                     window,
                     cx,

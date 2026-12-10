@@ -215,6 +215,9 @@ impl ScriptView {
     /// Makes a retained entity inert before its store handle is removed.
     /// A rendered GPUI frame may still retain the entity after script release.
     pub(crate) fn retire(&mut self) {
+        if let ViewOwnership::Nested(view) = self.ownership {
+            crate::materialize::forget_spins(view);
+        }
         self.retired = true;
         self.dirty = false;
         self.error = None;
@@ -297,9 +300,10 @@ impl Render for ScriptView {
         if self.is_dirty() {
             self.rebuild(window, cx);
         }
-        // HERDR: the view a ShellRoot shows leaves its spinners to it; not over an
-        // error banner, which must cover them.
-        let may_host = matches!(self.ownership, ViewOwnership::Root) && self.error.is_none();
+        // HERDR: the view a ShellRoot shows, and the views mounted in it, leave
+        // their spinners to it (see `Spin`); not over an error banner, which
+        // must cover them.
+        let may_host = self.error.is_none();
         let (built, again) = crate::materialize::build_view(cx.entity_id(), may_host, || self.draw(window, cx));
         if again {
             crate::materialize::wake_view_now(window, cx);

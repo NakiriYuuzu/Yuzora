@@ -71,7 +71,8 @@ use crate::{
     materialize::{
         Behavior, Children, StateStyles,
         components::scrollbar::{SharedScroll, shared_scroll_position},
-        materialize_subtree, warn_ignored_key, warn_unhonoured_a11y,
+        build_rows, current_fade, materialize_subtree, wake_view_now, warn_ignored_key,
+        warn_unhonoured_a11y,
     },
     spec::{CallbackId, VirtualListSpec},
 };
@@ -154,11 +155,13 @@ pub(in crate::materialize) fn virtual_list(
         click: behavior.on_item_click,
         secondary_click: behavior.on_item_secondary_click,
     };
+    // HERDR: the rows' spinners are painted with the list's opacity.
+    let fade = current_fade();
     let describe = move |_: &mut VirtualItems,
                          range: Range<usize>,
                          window: &mut Window,
                          cx: &mut Context<VirtualItems>| {
-        render_range(&weak, get_key, render_items, handlers, range, window, cx)
+        render_range(&weak, get_key, render_items, handlers, fade, range, window, cx)
     };
 
     let sizes = spec.sizes().clone();
@@ -229,11 +232,13 @@ fn scroll_position(
 ///
 /// Both halves are timed together because from a frame's point of view they are
 /// one cost, and both are the frame's: see [`crate::metrics`].
+#[allow(clippy::too_many_arguments)]
 pub(in crate::materialize) fn render_range(
     runtime: &Weak<ShellRuntime>,
     get_key: CallbackId,
     render_items: CallbackId,
     handlers: ItemHandlers,
+    fade: crate::materialize::RowFade,
     range: Range<usize>,
     window: &mut Window,
     cx: &mut App,
@@ -263,19 +268,27 @@ pub(in crate::materialize) fn render_range(
             );
         }
 
-        described
-            .roots()
-            .iter()
-            .zip(described.keys())
-            .map(|(root, key)| {
-                let item = materialize_subtree(&runtime, described.arena(), *root, window, cx);
-                if handlers.is_empty() {
-                    item
-                } else {
-                    clickable(item, key.clone(), handlers, &runtime)
-                }
-            })
-            .collect()
+        // HERDR: their spinners as the view's own (see `Spin`).
+        let (items, again) = build_rows(window.current_view(), fade, || {
+            described
+                .roots()
+                .iter()
+                .zip(described.keys())
+                .map(|(root, key)| {
+                    let item =
+                        materialize_subtree(&runtime, described.arena(), *root, window, cx);
+                    if handlers.is_empty() {
+                        item
+                    } else {
+                        clickable(item, key.clone(), handlers, &runtime)
+                    }
+                })
+                .collect()
+        });
+        if again {
+            wake_view_now(window, cx);
+        }
+        items
     })
 }
 

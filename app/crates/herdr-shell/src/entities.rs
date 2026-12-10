@@ -1002,6 +1002,23 @@ impl EntityStore {
         self.records.remove(&id).is_some()
     }
 
+    /// HERDR: the retained views created under `owner`, and under those.
+    pub(crate) fn nested_views(&self, owner: EntityId) -> Vec<Entity<ScriptView>> {
+        let mut owners = vec![owner];
+        let mut views = Vec::new();
+        while let Some(owner) = owners.pop() {
+            for stored in self.records.values() {
+                if stored.owner == Some(owner)
+                    && let Record::View { view, .. } = &stored.record
+                {
+                    owners.push(view.entity_id());
+                    views.push(view.clone());
+                }
+            }
+        }
+        views
+    }
+
     /// Releases a retained view and everything created under its ownership.
     ///
     /// This is deliberately typed: retiring a view must synchronously clear

@@ -20,6 +20,7 @@ import { Chatd, sleep, hash } from "./chatd.js";
 import { paneHeader, chattable, chatFaces, setChatFace, chatShown } from "./header.js";
 import { parts, pieces, bytes, PIECE } from "./mermaid.js";
 import { readDraft, clearKeys, hasAttachment, attachments, pieces as draftPieces } from "./draft.js";
+import { TICK, MAX_MS, unitsAt, revealStops, stopAt, shownAt } from "./reveal.js";
 
 const ICON = (name) => "mods/yuzora-chat/icons/" + name + ".svg";
 // The theme has no red: Tailwind's red-400 on a dark background, red-600 on a light one.
@@ -32,7 +33,11 @@ const COLUMN = 760;
 const MENU_ROWS = 8;
 const PAGE = 60;
 const MEASURE_PER_FRAME = 30;
-const FADE_MS = 240;
+// Replies that come this close after one another show whole: the agent is writing faster than
+// typing them out would read.
+const BURST_MS = 2000;
+// What each step adds fades in over this long, eased out, as in KokonutUI's StreamedText.
+const WORD_FADE_MS = 350;
 // A row with Markdown a TextView may parse late is measured again until it holds still this long.
 const SETTLE_MS = 400;
 // How many terminals' threads stay measured for coming back to them.
@@ -101,6 +106,13 @@ function clip(text, lines) {
   return all.length > lines ? all.slice(0, lines).join("\n") + "\n… " + (all.length - lines) + " more lines" : all.join("\n");
 }
 
+// The thread, a view of its own mounted cached (render()): a keystroke in the composer draws the
+// composer alone. Chat holds its state, and draws it again whenever what it shows changes (redraw()).
+class Thread extends View {
+  init(props) { this.chat = props.chat; }
+  render() { return this.chat.thread(theme()); }
+}
+
 export default class Chat extends View {
   init(_props, cx) {
     this.chatd = new Chatd();
@@ -134,8 +146,9 @@ export default class Chat extends View {
     this.follow = true;
     this.anchor = null;
     this.unseen = false;
-    this.fresh = new Map();
-    this.animating = false;
+    // The reply being typed out ({key, start}, reveal()), and until when replies show whole.
+    this.rev = null;
+    this.burstUntil = 0;
     this.mmd = new Map();
     this.wake = null;
     // Per terminal: what was typed and not sent, and what was sent (oldest first).
@@ -152,6 +165,7 @@ export default class Chat extends View {
     // The terminal whose typed text comes to the composer (adopt()), once the chat shows it.
     this.adoptFor = null;
     this.scroll = VirtualListScrollHandle.new();
+    this.threadView = cx.new(Thread, { chat: this });
     this.input = TextareaState.new({ placeholder: "Message the agent  ·  @ files  ·  / commands" });
     this.input.set_auto_grow(1, 8);
     this.input.on("submit", (e, cx) => this.submit(e, cx));
@@ -195,7 +209,7 @@ export default class Chat extends View {
         if (c === "focus") this.input.focus();
         if (c === "chat") this.toChat();
         if (c === "toggle") { if (this.isShown()) this.toTerminal(); else this.toChat(); }
-        cx.notify();
+        this.redraw(cx);
       }
     });
   }
@@ -215,15 +229,15 @@ export default class Chat extends View {
       try {
         this.conn = "starting";
         this.connAt = Date.now();
-        cx.notify();
-        sleep(cx, QUIET_MS + 50).then(() => cx.notify());
-        await this.chatd.open(cx, (msg) => { this.onEvent(msg); cx.notify(); }, () => this.poke());
+        this.redraw(cx);
+        sleep(cx, QUIET_MS + 50).then(() => this.redraw(cx));
+        await this.chatd.open(cx, (msg) => { this.onEvent(msg); this.redraw(cx); }, () => this.poke());
         this.conn = "ready";
         this.error = null;
         this.watching = undefined;
         this.shownSent = undefined;
         this.mmd.clear();
-        cx.notify();
+        this.redraw(cx);
         while (this.chatd.alive) {
           await this.sync(cx);
           if (this.want === this.watching && this.shown === this.shownSent && this.chatd.alive) {
@@ -233,7 +247,7 @@ export default class Chat extends View {
       } catch (e) {
         this.conn = "error";
         this.error = String(e?.message ?? e);
-        cx.notify();
+        this.redraw(cx);
       }
       // Retry (empty()) cuts the wait short.
       await Promise.race([sleep(cx, this.conn === "error" ? 4000 : 800), new Promise((resolve) => { this.retryNow = resolve; })]);
@@ -258,13 +272,13 @@ export default class Chat extends View {
     if (this.want !== this.watching) {
       const t = this.want ?? null;
       this.watching = this.want;
-      sleep(cx, QUIET_MS + 50).then(() => cx.notify());
+      sleep(cx, QUIET_MS + 50).then(() => this.redraw(cx));
       // What Herdr says it runs: where herdr-core can't tell the foreground (Windows), it names the agent.
       const program = t ? panes().find((p) => p.terminal === t)?.program?.key : undefined;
       const r = await this.chatd.call("watch", { terminal: t ?? "", program });
       if (this.want !== this.watching) return;
       this.apply(r.state ?? null);
-      cx.notify();
+      this.redraw(cx);
       if (t) {
         const c = await this.chatd.call("commands");
         if (this.watching === t) this.cmds = c.items ?? [];
@@ -276,13 +290,17 @@ export default class Chat extends View {
       // shown is what the last render saw, and a chat put away isn't drawn: it can still say
       // true. Only a chat on screen takes the keyboard; a hidden one would take it from the terminal.
       if (this.shown && this.isShown()) { this.follow = true; this.input.focus(); }
-      cx.notify();
+      this.redraw(cx);
     }
   }
 
   // The chat moves to another terminal. Each terminal's thread is kept, measured: coming back
   // draws it in the same frame instead of loading and measuring it again.
   swap(next) {
+    this.rev = null;
+    // Called while drawn: the thread is told after this frame (the host's change that moved the
+    // chat has drawn it in this one).
+    Promise.resolve().then(() => this.acx?.notify(this.threadView));
     if (this.want) this.drafts.set(this.want, this.input.value());
     if (this.want && this.state) {
       this.cache.delete(this.want);
@@ -330,6 +348,7 @@ export default class Chat extends View {
     this.first = this.entries.length ? this.entries[0].i : (s?.total ?? 0);
     this.follow = true;
     this.unseen = false;
+    this.rev = null;
     this.settlePending();
   }
 
@@ -339,14 +358,11 @@ export default class Chat extends View {
     if (m.ev === "snapshot") this.apply(m.state);
     else if (m.ev === "entries") {
       const total = this.state.total ?? 0;
-      for (const e of m.entries ?? []) {
-        this.upsert(e);
-        if (e.i >= total && e.k === "assistant") this.fresh.set("e" + e.i, Date.now());
-      }
+      for (const e of m.entries ?? []) this.upsert(e);
       for (const k of ["total", "working", "blocked", "model", "usage", "agent"]) if (k in m) this.state[k] = m[k];
       this.settlePending();
       if (!bottom && (m.total ?? 0) > total) this.unseen = true;
-      this.animate();
+      this.typeOut((m.entries ?? []).filter((e) => e.i >= total), bottom);
     } else if (m.ev === "state") {
       Object.assign(this.state, { working: m.working, blocked: m.blocked });
     } else if (m.ev === "live") {
@@ -357,18 +373,36 @@ export default class Chat extends View {
     if (bottom) this.follow = true;
   }
 
-  // New replies fade in rather than appear at once.
-  animate() {
-    if (this.animating || !this.fresh.size || !this.acx) return;
-    this.animating = true;
-    this.acx.spawn(async (cx) => {
-      while (this.fresh.size) {
-        await sleep(cx, 16);
-        const now = Date.now();
-        for (const [k, t0] of this.fresh) if (now - t0 > FADE_MS) this.fresh.delete(k);
-        cx.notify();
+  // A new reply is typed out (reveal.js), one at a time: the last of what came, if it is a reply
+  // and the thread is at its end on screen. Another coming meanwhile finishes it, and replies
+  // that follow closely show whole. One with a diagram, or too long to keep in one piece, shows
+  // whole too.
+  typeOut(added, bottom) {
+    if (!added.length) return;
+    const now = Date.now();
+    if (this.rev) {
+      this.rev = null;
+      this.burstUntil = now + BURST_MS;
+    } else if (now < this.burstUntil) {
+      if (added.some((e) => e.k === "assistant")) this.burstUntil = now + BURST_MS;
+    } else {
+      const last = added.at(-1);
+      if (bottom && this.isShown() && last.k === "assistant" && last.t && !last.t.includes("mermaid") && bytes(last.t) <= PIECE) this.reveal("e" + last.i);
+    }
+  }
+
+  // Draws a step every TICK until the reply is out (typedRow() ends it) or the chat is put away.
+  // The reply takes the room it will fill from the start (thread()): nothing moves meanwhile, so
+  // scrolling leaves it typing.
+  reveal(key) {
+    const r = this.rev = { key, start: Date.now() };
+    this.acx?.spawn(async (cx) => {
+      while (this.rev === r) {
+        await sleep(cx, TICK);
+        if (this.rev !== r) break;
+        if (!this.isShown()) this.rev = null;
+        cx.notify(this.threadView);
       }
-      this.animating = false;
     });
   }
 
@@ -800,12 +834,12 @@ export default class Chat extends View {
       this.setHeld(this.want, "");
       this.sentAt = Date.now();
       this.follow = true;
-      return cx.notify();
+      return this.redraw(cx);
     }
     this.input.set_value("");
     this.menu = null;
     if (text) this.send(text);
-    cx.notify();
+    this.redraw(cx);
   }
 
   // The Send button: what is typed, as Enter sends it.
@@ -873,7 +907,7 @@ export default class Chat extends View {
     this.pending = [];
     this.notice = null;
     this.stopping = Date.now();
-    this.acx?.spawn(async (cx) => { await sleep(cx, STOP_MS + 50); cx.notify(); });
+    this.acx?.spawn(async (cx) => { await sleep(cx, STOP_MS + 50); this.redraw(cx); });
   }
 
   stoppingNow() {
@@ -900,10 +934,12 @@ export default class Chat extends View {
     if (!text) return;
     cx.write_to_clipboard(text);
     this.flash("Copied to the clipboard");
-    cx.notify();
+    this.acx?.notify();
   }
 
   send(text) {
+    // A reply still being typed out is all there before what is sent goes under it.
+    this.rev = null;
     if (!this.canSend()) {
       if (!this.input.value()) this.input.set_value(text);
       this.notice = NOT_READY;
@@ -934,7 +970,7 @@ export default class Chat extends View {
         this.pending = this.pending.filter((p) => p.text !== text);
         if (!this.input.value()) this.input.set_value(text);
       } else if (this.held?.terminal === t) this.setHeld(t, "");
-      this.acx?.notify();
+      if (this.acx) this.redraw(this.acx);
     });
   }
 
@@ -1000,7 +1036,7 @@ export default class Chat extends View {
       this.mmd.set(key, d);
       this.chatd.call("mermaid", { src, colors }).then((r) => {
         Object.assign(d, r.error ? { state: "err", error: r.error } : { state: "ok", file: r.file, w: r.w, h: r.h });
-        this.acx?.notify();
+        this.acx?.notify(this.threadView);
       });
     }
     return d ?? { state: "wait" };
@@ -1033,6 +1069,11 @@ export default class Chat extends View {
       m.big = (e.t?.length ?? 0) > PIECE / 3 && bytes(e.t) > PIECE;
       this.memo.set(e, m);
     }
+    const full = this.wholeRow(e, m, t);
+    return (this.rev?.key === m.key && this.typedRow(e, m, full)) || full;
+  }
+
+  wholeRow(e, m, t) {
     const open = this.open.has(m.key);
     if (m.row && !m.split && m.open === open && m.width === this.width) return m.row;
     let sig = m.head + open + m.tail;
@@ -1047,13 +1088,35 @@ export default class Chat extends View {
     return m.row;
   }
 
+  // The reply being typed out, as far as it is now. Null once it is all out. It has the whole
+  // reply's sig: the list gives it the room the whole one was measured to take (thread()), and
+  // the text fills that room from its top, so nothing around it moves.
+  typedRow(e, m, full) {
+    m.stops ??= revealStops(e.t ?? "");
+    const { stops, ps } = m.stops;
+    const ms = Math.floor((Date.now() - this.rev.start) / TICK) * TICK + TICK;
+    const i = ms >= MAX_MS ? stops.length - 1 : stopAt(stops, unitsAt(ms));
+    if (i >= stops.length - 1) {
+      this.rev = null;
+      return null;
+    }
+    m.steps ??= new Map();
+    let row = m.steps.get(i);
+    if (row?.full !== full) {
+      row = { key: m.key, kind: e.k, e, shown: shownAt(ps, stops[i]), whole: ps.length, big: m.big, sig: full.sig, full };
+      m.steps.set(i, row);
+      if (m.steps.size > 4) m.steps.delete(m.steps.keys().next().value);
+    }
+    return row;
+  }
+
   thread(t) {
     const rows = this.rows(t);
     const zoom = Number(settings().zoom) || 1;
     const now = Date.now();
     // Rows after the last measured one wait a frame; earlier gaps (a page just loaded above)
     // take a guess so the rows below keep their places. A row whose content changed is drawn
-    // as it was measured until the new version is. One pass: this runs on every render, over
+    // as it was last drawn until the new version is. One pass: this runs on every render, over
     // every row loaded.
     let last = -1;
     const show = [];
@@ -1064,8 +1127,15 @@ export default class Chat extends View {
       const m = this.heights.get(r.key);
       if (m) last = show.length;
       const fits = m?.sig === r.sig;
-      if (!fits && todo.length < MEASURE_PER_FRAME) todo.push(r);
-      else if (fits && r.big && now - m.at < SETTLE_MS) again.push(r);
+      // A reply being typed out is measured whole, and drawn in that height.
+      if (!fits && todo.length < MEASURE_PER_FRAME) todo.push(r.full ?? r);
+      else if (fits && r.big && now - m.at < SETTLE_MS) again.push(r.full ?? r);
+      // What stands in while a new version is measured is what was drawn last: a reply being
+      // typed out that changes keeps its step, rather than showing whole for a frame.
+      if (fits) {
+        m.row = r;
+        if (r.full) r.h = m.h;
+      }
       show.push(fits || !m?.row ? r : m.row);
       sizes.push(m?.h ?? 120);
     }
@@ -1084,7 +1154,15 @@ export default class Chat extends View {
     show.length = count;
     sizes.length = count;
     if (settled && this.anchor !== null) { this.scroll.scroll_to_item(Math.min(this.anchor, count - 1), "top"); this.anchor = null; }
-    else if (settled && this.follow) { this.scroll.scroll_to_bottom(); this.follow = false; this.unseen = false; }
+    else if (settled && this.follow) {
+      // A reply being typed out that is taller than the thread: from its top, which it fills
+      // downwards, rather than at its end, which is still empty.
+      const at = this.rev ? show.findIndex((r) => r.key === this.rev.key && r.full) : -1;
+      if (at >= 0 && sizes[at] + (fm?.h ?? 0) > this.bodyH) this.scroll.scroll_to_item(at, "start");
+      else this.scroll.scroll_to_bottom();
+      this.follow = false;
+      this.unseen = false;
+    }
     if (settled) this.revealed = true;
     // Away from the end: a way back to it, saying whether something new is there. At the end
     // nothing is unseen (no notify: this frame already shows it).
@@ -1102,13 +1180,14 @@ export default class Chat extends View {
       .child(v_flex().w_full().children([...todo, ...again].map((r) => div().id("yzc-m-" + r.key + "-" + hash(r.sig)).w_full()
         .on_size_change((s, cx) => {
           const m = this.heights.get(r.key);
-          // A row at the end that grows in place keeps the thread at its end.
-          if (m?.sig === r.sig && this.atBottom()) this.follow = true;
+          // A row at the end that grows in place keeps the thread at its end (not one being typed
+          // out: it keeps its place).
+          if (m?.sig === r.sig && this.atBottom() && this.rev?.key !== r.key) this.follow = true;
           this.heights.set(r.key, { h: s.height / zoom, sig: r.sig, row: r, at: Date.now() });
           cx.notify();
         })
         .child(this.row(r, t, "m")))));
-    return v_flex().id("yzc-body").relative().flex_1().min_h(0).w_full()
+    return v_flex().id("yzc-body").relative().size_full()
       .on_size_change((s, cx) => {
         const w = Math.round(s.width / zoom), h = Math.round(s.height / zoom);
         if (w === this.width && h === this.bodyH) return;
@@ -1135,10 +1214,9 @@ export default class Chat extends View {
   // through the list's on_item_click by row key) and ids differ between the list ("")
   // and the meter ("m"), which can draw the same row in one frame.
   row(r, t, tag) {
-    const fade = this.fresh.get(r.key);
     const inner = this.content(r, t, tag);
     return div().w_full().flex().justify_center().px(20).pt(r.key === "earlier" ? 14 : 7).pb(7)
-      .when(fade !== undefined, (el) => el.opacity(Math.min(1, (Date.now() - fade) / FADE_MS)))
+      .when(Boolean(r.full && r.h), (el) => el.h(r.h).overflow_hidden())
       .child(div().w_full().max_w(COLUMN).child(inner));
   }
 
@@ -1219,7 +1297,11 @@ export default class Chat extends View {
 
   assistant(r, t, id) {
     const body = v_flex().w_full().gap(10);
-    if (!r.ps) body.child(this.md(id("md"), r.e.t ?? ""));
+    // Typed out so far: drawn as md() draws the whole, with the same ids, so the last step
+    // and the reply it becomes are one element, whose TextView keeps fading in what is added.
+    if (r.shown) body.child(r.whole === 1 ? this.markdown(id("md"), r.shown[0]).stream_fade(WORD_FADE_MS)
+      : v_flex().w_full().gap(12).children(r.shown.map((p, k) => this.markdown(id("md") + "-" + k, p).stream_fade(WORD_FADE_MS))));
+    else if (!r.ps) body.child(this.md(id("md"), r.e.t ?? ""));
     else r.ps.forEach((p, j) => body.child(p.mermaid === undefined ? this.md(id("md" + j), p.md) : this.mermaid(p, t, id("mm" + j))));
     return v_flex().w_full().gap(6)
       .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
@@ -1486,11 +1568,11 @@ export default class Chat extends View {
       .tooltip(tip).on_click((_e, cx) => { onClick(); cx.notify(); }).child(label);
     const stop = div().id("yzc-stop").flex_none().size(30).flex().items_center().justify_center().rounded(15).bg(t.raised).cursor_pointer()
       .hover((st) => st.opacity(0.85)).tooltip(stopping ? "Stopping…" : "Stop (Esc)").when(stopping, (el) => el.opacity(0.5))
-      .on_click((_e, cx) => { this.stop(); cx.notify(); })
+      .on_click((_e, cx) => { this.stop(); this.redraw(cx); })
       .child(svg(ICON("stop")).size(13).text_color(t.foreground));
     const send = div().id("yzc-send").flex_none().size(30).flex().items_center().justify_center().rounded(15).bg(t.solid).cursor_pointer()
       .hover((st) => st.opacity(0.85)).tooltip("Send (Enter)")
-      .on_click((_e, cx) => { this.sendTyped(); cx.notify(); })
+      .on_click((_e, cx) => { this.sendTyped(); this.redraw(cx); })
       .child(svg(ICON("send")).size(14).text_color(t.solid_foreground));
     const meter = this.meter(t);
     // The model the agent answers with, where KokonutUI's prompt puts its model picker.
@@ -1563,6 +1645,13 @@ export default class Chat extends View {
 
   // ---- drawing ----
 
+  // Draws the chat and its thread again: after anything but the composer's own edits, which
+  // leave the thread as it is (a keystroke draws the composer alone).
+  redraw(cx) {
+    cx.notify();
+    cx.notify(this.threadView);
+  }
+
   render(cx) {
     // Another tab is focused than the one whose terminal opened the chat: put the chat away, so that
     // tab shows its terminals. The face stays on, and that terminal's header brings it back.
@@ -1608,7 +1697,7 @@ export default class Chat extends View {
     return v_flex().id("yzc-root").key_context("YzcRoot").size_full().min_h(0).bg(t.background)
       .on_action("yzc_terminal", () => this.toTerminal())
       // Esc anywhere in the view: the composer's contexts bind it too, over the text box's own.
-      .on_action("yzc_escape", (_e, cx) => { this.escape(); cx.notify(); })
+      .on_action("yzc_escape", (_e, cx) => { this.escape(); this.redraw(cx); })
       .child(div().h(32).flex_none().w_full().border_b_1().border_color(t.border).child(p ? paneHeader(p, {
         face: "chat",
         hovered: this.hovered,
@@ -1624,8 +1713,8 @@ export default class Chat extends View {
       }) : h_flex().size_full().px(14).items_center().justify_between().text_size(12.5).text_color(t.muted)
         .child("Chat")
         .child(div().id("yzc-back").px(8).h(22).flex().items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => { this.toTerminal(); cx.notify(); }).child("Back to the terminal"))))
-      .child(ready ? this.thread(t) : this.empty(t))
+          .on_click((_e, cx) => { this.toTerminal(); this.redraw(cx); }).child("Back to the terminal"))))
+      .child(ready ? div().flex_1().min_h(0).w_full().child(this.threadView.cached()) : this.empty(t))
       .child(h_flex().w_full().flex_none().justify_center().px(20).pb(16).pt(6).child(this.composer(t, Boolean(ready))));
   }
 
@@ -1633,7 +1722,7 @@ export default class Chat extends View {
   action(t, id, label, primary, act) {
     return div().id(id).px(12).h(28).flex().items_center().rounded(8).cursor_pointer()
       .text_size(12.5).font_medium().bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
-      .hover((s) => s.opacity(0.85)).on_click((_e, cx) => { act(); cx.notify(); }).child(label);
+      .hover((s) => s.opacity(0.85)).on_click((_e, cx) => { act(); this.redraw(cx); }).child(label);
   }
 
   empty(t) {

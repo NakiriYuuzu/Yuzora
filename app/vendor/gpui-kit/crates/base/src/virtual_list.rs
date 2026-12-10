@@ -111,6 +111,20 @@ impl VirtualListScrollHandle {
         self.scroll_to_item_with_offset(ix, strategy, 0);
     }
 
+    /// HERDR: Scroll so the item at the given index sits where `strategy` puts it
+    /// even when it is on screen: `scroll_to_item` leaves a visible item alone and
+    /// brings any other to the nearest edge.
+    pub fn scroll_to_item_strict(&self, ix: usize, strategy: ScrollStrategy) {
+        let mut state = self.state.borrow_mut();
+        state.deferred_scroll_to_bottom = false;
+        state.deferred_scroll_to_item = Some(DeferredScrollToItem {
+            item_index: ix,
+            strategy,
+            offset: 0,
+            scroll_strict: true,
+        });
+    }
+
     /// Scroll to the item at the given index, with an additional offset items.
     fn scroll_to_item_with_offset(&self, ix: usize, strategy: ScrollStrategy, offset: usize) {
         let mut state = self.state.borrow_mut();
@@ -305,6 +319,15 @@ impl VirtualList {
                     scroll_offset.x = content_bounds.left() + content_bounds.size.width.half()
                         - bounds.left()
                         - bounds.size.width.half()
+                }
+            }
+            // HERDR: a strict request to the top puts the item's start at the
+            // viewport's start, wherever the item is.
+            ScrollStrategy::Top if scroll_to_item.scroll_strict => {
+                if self.axis.is_vertical() {
+                    scroll_offset.y = content_bounds.top() - bounds.top();
+                } else {
+                    scroll_offset.x = content_bounds.left() - bounds.left();
                 }
             }
             _ => {

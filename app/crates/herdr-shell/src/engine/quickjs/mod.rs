@@ -5885,7 +5885,7 @@ globalThis.__gpui = (() => {
     // Checked after elements and strings so the ordinary description pays
     // nothing for it.
     if (child?.__slot !== undefined) return __text_slot(child.__slot);
-    if (child?.__entity) return __child_view(child.__handle);
+    if (child?.__entity) return __child_view(child.__handle, child.__cached === true);
     throw new TypeError(
       "child(value) expects an element, a string, or an entity from cx.new(Class, props)",
     );
@@ -6558,6 +6558,8 @@ globalThis.__gpui = (() => {
     __handle: handle,
     set_props: (props) => __view_set_props(handle, props),
     release: () => __view_release(handle),
+    // A mount of the same entity, drawn again only when it changes.
+    cached: () => ({ __entity: true, __handle: handle, __cached: true }),
   });
 
   // A dockable layout, and the commands its chrome carries.
@@ -7518,6 +7520,7 @@ impl ShellRuntime {
                 "highlight_range",
                 "scrollable",
                 "raw_html",
+                "stream_fade",
                 "selected",
                 "checked",
                 "accessibility_label",
@@ -7934,7 +7937,7 @@ impl ShellRuntime {
             let mount_view = runtime.clone();
             globals.set(
                 "__child_view",
-                Func::from(move |ctx: Ctx<'_>, token: u32| -> JsResult<SpecId> {
+                Func::from(move |ctx: Ctx<'_>, token: u32, cached: Opt<bool>| -> JsResult<SpecId> {
                     let runtime = upgrade(&mount_view, &ctx)?;
                     if runtime.pending_nested.borrow().iter().any(|operation| {
                         matches!(operation, PendingNestedOperation::Release { token: candidate, .. } if *candidate == token)
@@ -7967,7 +7970,7 @@ impl ShellRuntime {
                     runtime
                         .arena
                         .borrow_mut()
-                        .push_child_view(ChildViewSpec::new(handle, view))
+                        .push_child_view(ChildViewSpec::new(handle, view, cached.0.unwrap_or(false)))
                         .map_err(|error| Exception::throw_type(&ctx, &error.to_string()))
                 }),
             )?;
@@ -8563,6 +8566,7 @@ impl ShellRuntime {
             | "highlight_range"
             | "scrollable"
             | "raw_html"
+            | "stream_fade"
             | "selected"
             | "checked"
             | "accessibility_label"
@@ -8623,6 +8627,7 @@ impl ShellRuntime {
                     "highlight_range" => "highlight_range",
                     "scrollable" => "scrollable",
                     "raw_html" => "raw_html",
+                    "stream_fade" => "stream_fade",
                     "selected" => "selected",
                     "checked" => "checked",
                     "tooltip" => "tooltip",
@@ -9519,7 +9524,8 @@ fn element_id(ctx: &Ctx<'_>, value: &Value<'_>) -> JsResult<SpecId> {
     if object.get::<_, bool>("__entity").unwrap_or(false) {
         let child_view: rquickjs::Function = ctx.globals().get("__child_view")?;
         let handle: u32 = object.get("__handle")?;
-        return child_view.call((handle,));
+        let cached = object.get::<_, bool>("__cached").unwrap_or(false);
+        return child_view.call((handle, cached));
     }
     value
         .as_object()

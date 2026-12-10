@@ -487,14 +487,21 @@ impl RegisteredComponentSpec {
 pub struct ChildViewSpec {
     handle: crate::entities::EntityHandle,
     view: gpui::Entity<crate::view::ScriptView>,
+    /// HERDR: mounted as `entity.cached()`: drawn again only when it changes.
+    cached: bool,
 }
 
 impl ChildViewSpec {
     pub(crate) fn new(
         handle: crate::entities::EntityHandle,
         view: gpui::Entity<crate::view::ScriptView>,
+        cached: bool,
     ) -> Self {
-        Self { handle, view }
+        Self { handle, view, cached }
+    }
+
+    pub(crate) fn cached(&self) -> bool {
+        self.cached
     }
 
     pub(crate) fn handle(&self) -> crate::entities::EntityHandle {
@@ -511,13 +518,14 @@ impl std::fmt::Debug for ChildViewSpec {
         formatter
             .debug_struct("ChildViewSpec")
             .field("handle", &self.handle)
+            .field("cached", &self.cached)
             .finish_non_exhaustive()
     }
 }
 
 impl PartialEq for ChildViewSpec {
     fn eq(&self, other: &Self) -> bool {
-        self.handle == other.handle
+        self.handle == other.handle && self.cached == other.cached
     }
 }
 
@@ -1383,7 +1391,11 @@ impl SpecArena {
             Component::List(spec) => {
                 out.push_str(&format!(" {:?} \u{d7}{}", spec.id(), spec.item_count()))
             }
-            Component::ChildView(spec) => out.push_str(&format!(" #{}", spec.handle())),
+            Component::ChildView(spec) => out.push_str(&format!(
+                " #{}{}",
+                spec.handle(),
+                if spec.cached() { " cached" } else { "" }
+            )),
             Component::Slider(handle)
             | Component::SliderTrack(handle)
             | Component::SliderIndicator(handle)
