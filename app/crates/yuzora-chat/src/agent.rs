@@ -60,12 +60,14 @@ impl Agent {
 
     /// The transcript the agent the terminal runs (r) is writing, on the machine look sees,
     /// whose home is home.
-    pub fn locate(self, r: &Proc, look: &dyn Look, home: &Path) -> Option<PathBuf> {
+    /// rivals: when the other live terminals running pi in the same folder started (pi keeps no
+    /// session open, so they tell which of the folder's sessions are theirs).
+    pub fn locate(self, r: &Proc, look: &dyn Look, home: &Path, rivals: &[SystemTime]) -> Option<PathBuf> {
         match self {
             Agent::Agy => agy::locate(r, look, home),
             Agent::Claude => claude::locate(r, look, home),
             Agent::Codex => codex::locate(r, look, home),
-            Agent::Pi => pi::locate(r, look, home),
+            Agent::Pi => pi::locate(r, look, home, rivals),
         }
     }
 

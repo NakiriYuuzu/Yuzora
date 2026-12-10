@@ -15,10 +15,11 @@
 // grows, a sent message lands or the chat comes back to a thread it drew before.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, VirtualListScrollHandle, Scrollbar, v_virtual_list } from "gpui-base";
-import { panes, focused, run, theme, settings, shared, setShared, nextCommand } from "herdr";
+import { panes, focused, run, theme, settings, shared, setShared, nextCommand, window } from "herdr";
 import { Chatd, sleep, hash } from "./chatd.js";
 import { paneHeader, chattable, chatFaces, setChatFace, chatShown } from "./header.js";
 import { parts, pieces, bytes, PIECE } from "./mermaid.js";
+import { readDraft, clearKeys, hasAttachment, attachments, pieces as draftPieces } from "./draft.js";
 
 const ICON = (name) => "mods/yuzora-chat/icons/" + name + ".svg";
 // The theme has no red: Tailwind's red-400 on a dark background, red-600 on a light one.
@@ -46,6 +47,41 @@ const HISTORY = 50;
 // How long Stop shows it was pressed, before the agent's own state says it stopped.
 const STOP_MS = 2500;
 const NOT_READY = "The chat isn't connected to an agent yet: your message is kept.";
+// How long after the paste-image key to look for the image in the agent's input box (it reads the clipboard itself).
+const PASTE_LOOKS = [250, 400, 600, 900, 1400, 2000];
+// Rows of a panel's list shown on each side of its selected row.
+const PANEL_AROUND = 7;
+// How old a request to bring the terminal's typed text over may be when the chat sees it.
+const TAKE_MS = 5000;
+// An agent folds a long paste into a marker that can't be edited, there or here ([Pasted text #1
+// +3 lines] from 4 lines or 800 characters in Claude Code, [paste #1 +11 lines] past 10 lines or
+// 1000 characters in pi). What goes back to the terminal goes in pieces under that, further apart
+// than Claude Code takes the pieces of one paste to be.
+const PART_LINES = 3;
+const PART_CHARS = 700;
+const PART_MS = 150;
+// What pi types for an image pasted in it: the path of the file it saved the image to.
+const PI_IMAGE = /pi-clipboard-[0-9a-f-]{36}\.[a-z]+/gi;
+const piImages = (s) => (String(s ?? "").match(PI_IMAGE) ?? []).length;
+
+// text in pieces of at most PART_LINES lines and PART_CHARS characters, in order (a piece starts
+// with the line break that ends the one before it).
+function pasteParts(text) {
+  const segs = [];
+  text.split("\n").forEach((line, i) => {
+    const cps = [...line];
+    for (let k = 0; k === 0 || k < cps.length; k += PART_CHARS - 1) segs.push((i && k === 0 ? "\n" : "") + cps.slice(k, k + PART_CHARS - 1).join(""));
+  });
+  const parts = [];
+  let cur = "";
+  for (const s of segs) {
+    const breaks = (cur.match(/\n/g) ?? []).length + (s.startsWith("\n") ? 1 : 0);
+    if (cur && (breaks >= PART_LINES || [...cur].length + [...s].length > PART_CHARS)) { parts.push(cur); cur = ""; }
+    cur += s;
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
 
 function tokens(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
@@ -110,6 +146,11 @@ export default class Chat extends View {
     this.stopping = 0;
     this.answering = null;
     this.toast = null;
+    // What the agent's own input box holds while the chat shows, {terminal, text}: an image
+    // pasted here, or what was typed in the terminal with one. It goes in ahead of the next message.
+    this.held = null;
+    // The terminal whose typed text comes to the composer (adopt()), once the chat shows it.
+    this.adoptFor = null;
     this.scroll = VirtualListScrollHandle.new();
     this.input = TextareaState.new({ placeholder: "Message the agent  ·  @ files  ·  / commands" });
     this.input.set_auto_grow(1, 8);
@@ -122,6 +163,8 @@ export default class Chat extends View {
       this.updateMenu();
       cx.notify();
     });
+    // A paste with no text in it: an image, for the agent.
+    this.input.on("paste_other", (_e, cx) => { this.pasteImage(); cx.notify(); });
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     cx.bind_keys([
@@ -136,6 +179,9 @@ export default class Chat extends View {
       ]),
       ...["YzcHist", "YzcPrompt", "YzcComposer"].map((c) => ({ keystroke: "escape", action: "yzc_escape", context: c + " > Input" })),
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ keystroke: String(n), action: "yzc_answer_" + n, context: "YzcPrompt > Input" })),
+      // A panel the agent shows (/config): with nothing typed, the arrows and Space move in it.
+      ...["up", "down", "left", "right", "space", "pageup", "pagedown"].map((k) => ({ keystroke: k, action: "yzc_panel_" + k, context: "YzcPanel > Input" })),
+      { keystroke: "escape", action: "yzc_escape", context: "YzcPanel > Input" },
       { keystroke: "cmd-shift-j", action: "yzc_terminal", context: "YzcRoot" },
       { keystroke: "ctrl-shift-j", action: "yzc_terminal", context: "YzcRoot" },
       // Esc with the focus off the text box (a panel's key, selected text): the view's.
@@ -164,6 +210,7 @@ export default class Chat extends View {
   // which terminal to watch and whether the view is on screen.
   async run(cx) {
     this.acx = cx;
+    if (this.adoptFor) cx.spawn(async (cx) => this.adopt(cx));
     for (;;) {
       try {
         this.conn = "starting";
@@ -249,6 +296,7 @@ export default class Chat extends View {
     this.menu = null;
     this.step = null;
     this.answering = null;
+    this.held = null;
     this.watchAt = Date.now();
     // The composer shows that terminal's draft: set after this frame, not while it is drawn.
     const draft = (next && this.drafts.get(next)) || "";
@@ -303,6 +351,8 @@ export default class Chat extends View {
       Object.assign(this.state, { working: m.working, blocked: m.blocked });
     } else if (m.ev === "live") {
       for (const k of ["prompt", "panel", "screen", "working", "blocked"]) if (k in m) this.state[k] = m[k];
+      // The panel that held a message back has closed: the message can go now.
+      if (!this.state.panel && this.notice === this.panelNotice()) this.notice = null;
     }
     if (bottom) this.follow = true;
   }
@@ -335,7 +385,8 @@ export default class Chat extends View {
     const recent = this.entries.slice(-12).filter((e) => e.k === "user");
     const now = Date.now();
     this.pending = this.pending.filter((p) => {
-      const e = recent.find((x) => (x.t ?? "").trim() === p.text.trim());
+      // What the agent's input held ([Image #1]) goes in ahead of the text sent.
+      const e = recent.find((x) => (x.t ?? "").trim() === p.text.trim() || (p.after && (x.t ?? "").trim().endsWith(p.text.trim())));
       if (!e) return now - p.at < 30000;
       const m = this.heights.get("p" + p.at);
       const row = this.entryRow(e, theme());
@@ -393,6 +444,7 @@ export default class Chat extends View {
   toTerminal() {
     this.hovered = false;
     const p = this.pane();
+    if (p?.terminal) this.giveBack(p.terminal);
     if (p?.terminal) setChatFace(p.terminal, false);
     run("layout.select", { stack: "view", child: "main" });
     if (p) run("pane.focus", { pane: p.pane });
@@ -405,8 +457,237 @@ export default class Chat extends View {
     if (!p || !chattable(p)) return;
     setChatFace(p.terminal, true);
     setShared("yuzora-chat.terminal", p.terminal);
+    setShared("yuzora-chat.take", { terminal: p.terminal, at: Date.now() });
     run("layout.select", { stack: "view", child: "chat" });
     this.input.focus();
+  }
+
+  // ---- the agent's own input box ----
+
+  // Back to the terminal: what is typed here goes to the agent's input box, after what it holds
+  // ([Image #1]), as what was typed there comes here (adopt). Pasted as a person's paste goes,
+  // without Enter, in pieces an agent doesn't fold (pasteParts). When the box stays empty after
+  // the first, or can't be read, it didn't go (run() doesn't say): the text comes back here, as
+  // what a piece that fails leaves unsent does.
+  giveBack(t) {
+    const text = this.input.value().replace(/\r\n?/g, "\n");
+    if (!text.trim()) return;
+    // A panel (/config) or a menu has the screen: a paste would go into it. The text stays here.
+    if (this.state?.panel || this.state?.prompt) return;
+    const parts = this.acx ? pasteParts(text) : [text];
+    try {
+      run("terminal.send_text", { text: parts[0], terminal: t });
+    } catch {
+      return;
+    }
+    this.input.set_value("");
+    this.drafts.set(t, "");
+    this.menu = null;
+    this.step = null;
+    if (!this.acx) return;
+    this.giving = t;
+    this.acx.spawn(async (cx) => {
+      let sent = 1;
+      try {
+        let d = null;
+        for (let waited = 0; waited < 1600; waited += PART_MS) {
+          await sleep(cx, PART_MS);
+          d = await readDraft(t, cx);
+          if (d?.text.trim()) break;
+        }
+        // No input box to read: a panel or a menu that opened meanwhile took the paste.
+        if (!d?.text.trim()) return this.putBack(t, text);
+        for (const p of parts.slice(1)) {
+          if (sent > 1) await sleep(cx, PART_MS);
+          run("terminal.send_text", { text: p, terminal: t });
+          sent++;
+        }
+        // The last shows before the chat may read the box again (adopt()).
+        if (parts.length > 1) await sleep(cx, 300);
+      } catch {
+        this.putBack(t, parts.slice(sent).join(""));
+      } finally {
+        if (this.giving === t) this.giving = null;
+        cx.notify();
+      }
+    });
+  }
+
+  // What didn't go back to the terminal: into the composer while it is empty, and kept as t's draft.
+  putBack(t, text) {
+    if (!text) return;
+    if (this.want === t && !this.input.value().trim()) {
+      this.input.set_value(text);
+      this.input.set_selected_range({ start: text.length, end: text.length });
+    }
+    if (!this.drafts.get(t)?.trim()) this.drafts.set(t, text);
+  }
+
+  adoptSoon(t) {
+    this.adoptFor = t;
+    this.acx?.spawn(async (cx) => this.adopt(cx));
+  }
+
+  // The chat takes over from the terminal: what was typed in the agent's input box there comes
+  // to the composer, and leaves the box. Left there, it would go in ahead of the next message,
+  // unseen, and herdr-core holds a message back while a person's draft waits (up to a minute
+  // after their last key). Text with something pasted in it ([Image #1]) stays: the paste
+  // lives in the agent, and shows over the composer instead.
+  async adopt(cx) {
+    const t = this.adoptFor;
+    // Not this.adopting: render() holds that while the chat takes a terminal's face.
+    if (!t || this.taking) return;
+    this.adoptFor = null;
+    this.taking = true;
+    try {
+      // After swap() has put this terminal's chat draft in the composer, and giveBack() has
+      // pasted all of it there.
+      await sleep(cx, 0);
+      for (let i = 0; this.giving === t && i < 100; i++) await sleep(cx, 50);
+      const d = await readDraft(t, cx);
+      if (this.want !== t || !this.isShown()) return;
+      // Part of it out of sight (a box taller than it shows), or the cursor short of its end (the
+      // keys that empty the box clear what is before the cursor): it stays there too, not cut in two.
+      if (!d?.text || d.partial || !d.atEnd || hasAttachment(d.text)) return this.setHeld(t, d?.text ?? "");
+      const typed = this.input.value();
+      const joined = !typed.trim() ? d.text : typed.replace(/\s+$/, "") + (/\n/.test(typed + d.text) ? "\n" : " ") + d.text;
+      this.menuClosed = joined;
+      this.menu = null;
+      this.input.set_value(joined);
+      this.input.set_selected_range({ start: joined.length, end: joined.length });
+      this.drafts.set(t, joined);
+      this.setHeld(t, "");
+      this.typeInto(t, clearKeys(d.text));
+      // An agent that didn't take those keys still has the text: it goes back there, not twice.
+      await sleep(cx, 300);
+      const left = await readDraft(t, cx);
+      if (left?.text && this.want === t) {
+        if (this.input.value() === joined) {
+          this.menuClosed = typed;
+          this.input.set_value(typed);
+          this.input.set_selected_range({ start: typed.length, end: typed.length });
+          this.drafts.set(t, typed);
+        }
+        this.setHeld(t, left.text);
+      } else this.flash("Brought over what you typed in the terminal");
+    } finally {
+      this.taking = false;
+      cx.notify();
+      if (this.adoptFor) cx.spawn(async (cx) => this.adopt(cx));
+    }
+  }
+
+  setHeld(t, text) {
+    this.held = text ? { terminal: t, text } : null;
+  }
+
+  heldText() {
+    return this.held?.terminal === this.want ? this.held.text : "";
+  }
+
+  // Keys to the terminal's input box, as the person's (by address: whichever terminal the
+  // sidecar watches right now). Keys in keys.json's names.
+  typeInto(t, keys) {
+    for (const k of keys) {
+      try { run("terminal.send_key", { keys: k, terminal: t }); } catch { return; }
+    }
+  }
+
+  // An image pasted here goes to the agent as its paste-image key in its terminal sends it: the
+  // agent reads the clipboard itself and puts the image in its input box, shown over the
+  // composer until the next message takes it along.
+  pasteImage() {
+    const t = this.want;
+    if (!t || !this.canSend()) { this.notice = NOT_READY; return; }
+    if (t.includes("/")) {
+      this.notice = this.agentName() + " runs on another machine and reads its clipboard there: paste the image in its terminal.";
+      return;
+    }
+    this.notice = null;
+    this.pasting = Date.now();
+    this.acx?.spawn(async (cx) => {
+      // What the input held before (an image pasted earlier): the new one adds to it.
+      const before = (await readDraft(t, cx))?.text;
+      const had = attachments(before);
+      this.typeInto(t, [this.imageKey()]);
+      let waited = 0;
+      let got = false;
+      let path = null;
+      for (const at of PASTE_LOOKS) {
+        await sleep(cx, at - waited);
+        waited = at;
+        if (this.want !== t) break;
+        const d = await readDraft(t, cx);
+        // pi types the image's path: text, which comes here when that is all its box holds.
+        const typed = d && piImages(d.text) > piImages(before);
+        if (typed && before === "") path = d.text;
+        else if (d) this.setHeld(t, d.text);
+        cx.notify();
+        if (typed || (d && attachments(d.text) > had)) { got = true; break; }
+      }
+      this.pasting = 0;
+      if (path && this.want === t) await this.takePath(t, path, cx);
+      else if (this.want === t && !got) this.notice = this.agentName() + " found no image on the clipboard.";
+      cx.notify();
+    });
+  }
+
+  // The path pi typed for an image: into the composer where the caret is, out of pi's box (as
+  // adopt() takes what was typed there). If pi keeps it, it stays there and shows over the composer.
+  async takePath(t, path, cx) {
+    const v = this.input.value();
+    const r = this.input.selected_range();
+    const pre = v.slice(0, r.start), post = v.slice(r.end);
+    const ins = (pre && !/\s$/.test(pre) ? " " : "") + path + (post && !/^\s/.test(post) ? " " : "");
+    const next = pre + ins + post;
+    this.menuClosed = next;
+    this.input.set_value(next);
+    this.input.set_selected_range({ start: (pre + ins).length, end: (pre + ins).length });
+    this.drafts.set(t, next);
+    this.setHeld(t, "");
+    this.typeInto(t, clearKeys(path));
+    await sleep(cx, 300);
+    const left = await readDraft(t, cx);
+    if (left?.text && this.want === t) {
+      if (this.input.value() === next) {
+        this.menuClosed = v;
+        this.input.set_value(v);
+        this.input.set_selected_range(r);
+        this.drafts.set(t, v);
+      }
+      this.setHeld(t, left.text);
+    }
+  }
+
+  panelNotice() {
+    return this.agentName() + " shows a panel: close it first (Esc), or what you send goes into it.";
+  }
+
+  // Claude Code on Windows reads the clipboard's image on Alt+V (Ctrl+V there pastes text only).
+  imageKey() {
+    return this.state?.agent === "claude" && window()?.platform === "windows" ? "alt-v" : "ctrl-v";
+  }
+
+  // The ✕ on what the agent's input holds: emptied there.
+  dropHeld() {
+    const t = this.want;
+    const text = this.heldText();
+    if (!t || !text) return;
+    this.typeInto(t, clearKeys(text));
+    this.setHeld(t, "");
+    this.acx?.spawn(async (cx) => {
+      // What the keys didn't reach (out of sight in a box taller than it showed, or after the
+      // cursor) comes into reach, and goes a round later.
+      let d = null;
+      for (let i = 0; i < 8; i++) {
+        await sleep(cx, 400);
+        d = await readDraft(t, cx);
+        if (this.want !== t || !d?.text) break;
+        this.typeInto(t, clearKeys(d.text));
+      }
+      if (this.want === t && d) this.setHeld(t, d.text);
+      cx.notify();
+    });
   }
 
   // ---- composer ----
@@ -507,6 +788,20 @@ export default class Chat extends View {
       this.notice = NOT_READY;
       return cx.notify();
     }
+    // Nothing typed: Enter is the panel's (/config), or sends what the agent's input holds (an image).
+    if (!text && this.state?.panel) {
+      this.input.set_value("");
+      this.keys(["enter"]);
+      return cx.notify();
+    }
+    if (!text && this.heldText() && this.canSend()) {
+      this.input.set_value("");
+      this.keys(["enter"]);
+      this.setHeld(this.want, "");
+      this.sentAt = Date.now();
+      this.follow = true;
+      return cx.notify();
+    }
     this.input.set_value("");
     this.menu = null;
     if (text) this.send(text);
@@ -516,6 +811,14 @@ export default class Chat extends View {
   // The Send button: what is typed, as Enter sends it.
   sendTyped() {
     const text = this.input.value().replace(/\r\n?/g, "\n").trim();
+    if (!text && this.heldText() && this.canSend()) {
+      // Only what the agent's input holds (an image): Enter there sends it.
+      this.keys(["enter"]);
+      this.setHeld(this.want, "");
+      this.sentAt = Date.now();
+      this.follow = true;
+      return;
+    }
     if (!text) return;
     if (!this.canSend()) { this.notice = NOT_READY; return; }
     this.input.set_value("");
@@ -606,19 +909,31 @@ export default class Chat extends View {
       this.notice = NOT_READY;
       return;
     }
+    // A panel (/config) takes what is typed as its keys: the Enter after the text would change
+    // the setting it has selected. The text stays here until the panel is closed.
+    if (this.state?.panel) {
+      if (!this.input.value()) {
+        this.input.set_value(text);
+        this.input.set_selected_range({ start: text.length, end: text.length });
+      }
+      this.notice = this.panelNotice();
+      return;
+    }
     this.notice = null;
     this.stopping = 0;
     this.remember(text);
+    const held = this.heldText();
     // A slash command opens a panel or runs in the agent; it isn't a message in the thread.
-    if (!text.startsWith("/")) this.pending.push({ text, at: Date.now() });
+    if (!text.startsWith("/") || held) this.pending.push({ text, at: Date.now(), after: Boolean(held), held });
     this.sentAt = Date.now();
     this.follow = true;
+    const t = this.want;
     this.chatd.call("send", { text }).then((r) => {
       if (r.error) {
-        this.notice = r.error;
+        this.notice = /shows a panel/.test(r.error) ? this.panelNotice() : r.error;
         this.pending = this.pending.filter((p) => p.text !== text);
         if (!this.input.value()) this.input.set_value(text);
-      }
+      } else if (this.held?.terminal === t) this.setHeld(t, "");
       this.acx?.notify();
     });
   }
@@ -839,7 +1154,7 @@ export default class Chat extends View {
         return v_flex().w_full().items_center().gap(6).pt(80)
           .child(div().text_size(18).font_semibold().text_color(t.foreground).child("What should " + this.agentName() + " do?"))
           .child(div().text_size(12.5).text_color(t.muted).child("Type below. @ adds a file, / runs a command or skill."));
-      case "pending": return this.user(r.p.text, t, true, id("u"));
+      case "pending": return this.user(r.p.held ? r.p.held + " " + r.p.text : r.p.text, t, true, id("u"));
       case "foot": return this.waiting() ? this.typing(t) : div().w_full().h(22);
       case "user": return this.user(r.e.t ?? "", t, false, id("u"));
       case "assistant": return this.assistant(r, t, id);
@@ -853,8 +1168,21 @@ export default class Chat extends View {
 
   // Selectable (and right-click copies the row: thread()).
   user(text, t, pending, id) {
-    return h_flex().w_full().justify_end().child(div().max_w(Math.round(COLUMN * 0.82)).px(14).py(9).rounded(18)
-      .bg(t.raised).text_size(13.5).text_color(t.foreground).when(pending, (el) => el.opacity(0.6)).child(this.plain(id, text)));
+    // What the agent's input held ahead of the text ([Image #1]): chips over it, as the composer showed them.
+    const ps = draftPieces(text);
+    const lead = ps.findIndex((p) => !p.attachment && p.text.trim());
+    const chips = ps.slice(0, lead < 0 ? ps.length : lead).filter((p) => p.attachment);
+    const rest = chips.length ? ps.slice(lead < 0 ? ps.length : lead).map((p) => p.text ?? "[" + p.attachment + "]").join("").trim() : text;
+    return h_flex().w_full().justify_end().child(v_flex().max_w(Math.round(COLUMN * 0.82)).px(14).py(9).gap(7).rounded(18)
+      .bg(t.raised).text_size(13.5).text_color(t.foreground).when(pending, (el) => el.opacity(0.6))
+      .when(chips.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(chips.map((p) => this.chip(p.attachment, t, t.background)))))
+      .when(Boolean(rest), (el) => el.child(this.plain(id, rest))));
+  }
+
+  // Something pasted in the agent's input: an image, or text it shortened.
+  chip(name, t, bg) {
+    return h_flex().flex_none().h(24).px(8).gap(5).items_center().rounded(7).bg(bg).text_size(11.5).text_color(t.foreground)
+      .child(svg(ICON(/^image/i.test(name) ? "image" : "chat")).size(12).text_color(t.muted)).child(name);
   }
 
   plain(id, text) {
@@ -1013,22 +1341,83 @@ export default class Chat extends View {
   // A panel the agent opened (/usage, /status, …): its screen text, with the keys it names.
   panelCard(p, t) {
     const mono = settings().font_family;
-    const key = (id, label, keys) => div().id("yzc-pk-" + id).px(8).h(24).flex().items_center().rounded(6).bg(t.raised)
+    const key = (id, label, keys, click) => div().id("yzc-pk-" + id).px(8).h(24).flex().items_center().rounded(6).bg(t.raised)
       .text_size(11.5).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { this.keys(keys); cx.notify(); }).child(label);
-    // Its text as a code block: monospace, as the screen shows it, and selectable.
-    const text = (p.lines ?? []).join("\n");
-    return v_flex().w_full().rounded(14).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
-      .child(div().id("yzc-panel").max_h(300).overflow_y_scrollbar().p(12).text_size(11.5).text_color(t.foreground)
+      .on_click((_e, cx) => { if (click) click(); else this.keys(keys); cx.notify(); }).child(label);
+    const lines = p.lines ?? [];
+    // A list with a selected row (/config, a picker): its rows, the selected one marked and in
+    // view. Else its text as a code block: monospace, as the screen shows it, and selectable.
+    const sel = lines.findIndex((l) => /^\s*[❯›>]\s/.test(l));
+    let body;
+    if (sel >= 0) {
+      // Its first row (tabs, a title) stays; the rest is a window around the selected row.
+      const from = Math.max(1, Math.min(sel - PANEL_AROUND, lines.length - 2 * PANEL_AROUND - 1));
+      const shown = lines.slice(from, from + 2 * PANEL_AROUND + 1);
+      const row = (l, on) => div().w_full().px(6).h(20).flex().items_center().rounded(5).truncate()
+        .when(on, (el) => el.bg(t.selected).text_color(t.foreground).font_medium())
+        .when(!on, (el) => el.text_color(t.muted))
+        .child(on ? l.replace(/^(\s*)[❯›>]/, "$1▸") : l);
+      body = v_flex().w_full().p(8).text_size(11.5).when(Boolean(mono), (d) => d.font_family(mono))
+        .child(row(lines[0], sel === 0))
+        .when(from > 1, (el) => el.child(div().px(6).h(18).text_color(t.dim).child("⋯")))
+        .children(shown.map((l, k) => row(l, from + k === sel)))
+        .when(from + shown.length < lines.length, (el) => el.child(div().px(6).h(18).text_color(t.dim).child("⋯")));
+    } else {
+      const text = lines.join("\n");
+      body = div().id("yzc-panel").max_h(300).overflow_y_scrollbar().p(12).text_size(11.5).text_color(t.foreground)
         .when(Boolean(mono), (d) => d.font_family(mono))
-        .child(this.markdown("yzc-panel-text", fenceFor(text) + "\n" + text + "\n" + fenceFor(text))))
+        .child(this.markdown("yzc-panel-text", fenceFor(text) + "\n" + text + "\n" + fenceFor(text)));
+    }
+    return v_flex().w_full().rounded(14).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
+      .child(body)
       .child(h_flex().px(10).py(8).gap(6).items_center().border_t_1().border_color(t.border)
         .child(key("up", "↑", ["up"])).child(key("down", "↓", ["down"]))
         .child(key("left", "←", ["left"])).child(key("right", "→", ["right"]))
         .child(key("pgup", "PgUp", ["pageup"])).child(key("pgdn", "PgDn", ["pagedown"]))
-        .child(key("tab", "Tab", ["tab"])).child(key("enter", "Enter", ["enter"]))
-        .child(div().flex_1().min_w(0).truncate().px(4).text_size(11).text_color(t.dim).child(p.hint ?? ""))
-        .child(key("esc", "Close (Esc)", ["esc"])));
+        .child(key("tab", "Tab", ["tab"])).child(key("space", "Space", ["space"])).child(key("enter", "Enter", ["enter"]))
+        .child(div().id("yzc-panel-hint").flex_1().min_w(0).truncate().px(4).text_size(11).text_color(t.dim)
+          .tooltip("With nothing typed in the message box, the arrows, Space, Enter and Esc go to the panel")
+          .child(p.hint ?? ""))
+        .child(key("esc", "Close", ["esc"], () => this.closePanel())));
+  }
+
+  // Close: Esc until the panel is gone. Claude Code's /config takes an Esc for each level it is
+  // in (its tabs, a submenu) before the one that closes it. The next Esc goes only once the
+  // panel shows the last one taken, so none reaches the agent's input after it closes (two
+  // there open Claude Code's rewind).
+  closePanel() {
+    const t = this.want;
+    let seen = JSON.stringify(this.state?.panel ?? null);
+    this.keys(["esc"]);
+    this.acx?.spawn(async (cx) => {
+      const until = Date.now() + 4000;
+      for (let left = 3; left > 0 && Date.now() < until;) {
+        await sleep(cx, 120);
+        if (this.want !== t || !this.state?.panel) return;
+        const now = JSON.stringify(this.state.panel);
+        if (now === seen) continue;
+        seen = now;
+        left--;
+        this.keys(["esc"]);
+      }
+    });
+  }
+
+  // What the agent's input box holds ([Image #1], text typed in its terminal with it): it goes
+  // in ahead of the next message. ✕ empties it there.
+  heldView(text, t) {
+    const parts = draftPieces(text).filter((p) => p.attachment || p.text.trim());
+    return h_flex().id("yzc-held").w_full().px(12).pt(10).gap(6).items_center()
+      .tooltip("In " + this.agentName() + "'s own input, in the terminal: it goes with your next message")
+      .children(parts.map((p, k) => p.attachment
+        ? this.chip(p.attachment, t, t.raised)
+        : div().min_w(0).flex_shrink_1().truncate().text_size(12).text_color(t.muted).child(p.text.trim())))
+      .when(this.pasting > 0, (el) => el.child(h_flex().flex_none().gap(5).items_center().text_size(11.5).text_color(t.muted)
+        .child(svg(ICON("spinner")).size(12).spin(900)).child("Pasting the image…")))
+      .when(parts.length > 0, (el) => el.child(div().id("yzc-held-x").flex_none().size(20).flex().items_center().justify_center().rounded(5).cursor_pointer()
+        .hover((st) => st.bg(t.hover)).tooltip("Remove it from " + this.agentName() + "'s input")
+        .on_click((_e, cx) => { cx.stop_propagation(); this.dropHeld(); cx.notify(); })
+        .child(svg(ICON("x")).size(11).text_color(t.muted))));
   }
 
   menuView(m, t) {
@@ -1086,10 +1475,12 @@ export default class Chat extends View {
     const working = Boolean(s?.working) || this.waiting();
     const typed = this.input.value();
     const stopping = this.stoppingNow();
-    // What Up, Down, Esc and the digits do: the menu's; the agent's question's (1–9) while
-    // nothing is typed; the history's while nothing is typed or it is being walked; else
-    // only Esc (stop).
-    const keys = m ? "YzcMenu" : s?.prompt && !typed ? "YzcPrompt" : !typed || this.step ? "YzcHist" : "YzcComposer";
+    // What Up, Down, Esc and the digits do: the menu's; the agent's question's (1–9) or
+    // panel's (arrows, Space) while nothing is typed; the history's while nothing is typed or
+    // it is being walked; else only Esc (stop).
+    const keys = m ? "YzcMenu" : s?.prompt && !typed ? "YzcPrompt" : s?.panel && !typed ? "YzcPanel"
+      : !typed || this.step ? "YzcHist" : "YzcComposer";
+    const held = this.heldText();
     const chip = (id, label, tip, onClick) => div().id(id).flex_none().size(28).flex().items_center().justify_center().rounded(14)
       .text_size(13).font_medium().text_color(t.muted).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
       .tooltip(tip).on_click((_e, cx) => { onClick(); cx.notify(); }).child(label);
@@ -1129,7 +1520,15 @@ export default class Chat extends View {
         .on_action("yzc_menu_close", (_e, cx) => { this.closeMenu(); cx.notify(); })
         .on_action("yzc_hist_prev", (_e, cx) => { this.recall(-1); cx.notify(); })
         .on_action("yzc_hist_next", (_e, cx) => { this.recall(1); cx.notify(); }))
+        .on_action("yzc_panel_up", (_e, cx) => { this.keys(["up"]); cx.notify(); })
+        .on_action("yzc_panel_down", (_e, cx) => { this.keys(["down"]); cx.notify(); })
+        .on_action("yzc_panel_left", (_e, cx) => { this.keys(["left"]); cx.notify(); })
+        .on_action("yzc_panel_right", (_e, cx) => { this.keys(["right"]); cx.notify(); })
+        .on_action("yzc_panel_space", (_e, cx) => { this.keys(["space"]); cx.notify(); })
+        .on_action("yzc_panel_pageup", (_e, cx) => { this.keys(["pageup"]); cx.notify(); })
+        .on_action("yzc_panel_pagedown", (_e, cx) => { this.keys(["pagedown"]); cx.notify(); })
         .when(!ready, (el) => el.opacity(0.6))
+        .when(Boolean(held) || this.pasting > 0, (el) => el.child(this.heldView(held, t)))
         .child(Textarea.new(this.input).w_full().px(16).pt(13).pb(4).border_0().bg("#00000000").text_size(13.5).text_color(t.foreground))
         .child(h_flex().px(10).pb(10).gap(4).items_center()
           .child(chip("yzc-at", "@", "Add a file", () => this.insert("@")))
@@ -1193,8 +1592,15 @@ export default class Chat extends View {
       return div().size_full().bg(theme().background);
     }
     const want = this.target();
-    if (want !== this.want) { this.swap(want); this.poke(); }
     const shown = this.isShown();
+    // The chat takes over from a terminal: what was typed there comes along (adopt()). Told by
+    // the pane header and toChat(): a chat put away isn't drawn, so it can't see itself come back.
+    const take = shared("yuzora-chat.take");
+    if (take?.at && take.at !== this.took && shown) {
+      this.took = take.at;
+      if (Date.now() - take.at < TAKE_MS && shown && take.terminal === want) this.adoptSoon(want);
+    } else if (shown && want && (want !== this.want || !this.shown)) this.adoptSoon(want);
+    if (want !== this.want) { this.swap(want); this.poke(); }
     if (shown !== this.shown) { this.shown = shown; this.poke(); }
     const t = theme();
     const p = this.pane();

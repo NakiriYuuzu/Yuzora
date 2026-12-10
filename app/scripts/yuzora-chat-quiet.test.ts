@@ -4,7 +4,9 @@
 import { expect, mock, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 
-mock.module("herdr", () => ({ appHome: () => "", hc: () => {}, window: () => null }));
+// The chat's tests mock herdr alike: bun keeps one module for them all, with the exports of
+// the mock it took first.
+mock.module("herdr", () => ({ appHome: () => "", hc: () => {}, window: () => null, run: () => {}, terminals: () => [], terminalRows: () => null }));
 mock.module("yuzora:core", () => ({ programs: () => ({}), version: () => "" }));
 mock.module("yuzora:chat", () => ({ serveHere: () => ({}) }));
 const { Chatd } = await import("../defaults/mods/yuzora-chat/chatd.js");

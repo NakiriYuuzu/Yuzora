@@ -227,8 +227,7 @@ fn bench_screen() {
                 let v: Value = serde_json::from_str(&reply).unwrap();
                 let text = v["result"]["text"].as_str().unwrap_or("");
                 let working = screen::working(text);
-                let prompt = screen::prompt(text);
-                let panel = if prompt.is_null() { screen::panel(text) } else { Value::Null };
+                let (prompt, panel) = screen::live(text);
                 std::hint::black_box((working, prompt, panel, screen::usage(text)));
             }
             times.push(ms(t.elapsed()) * 1000.0 / n as f64);

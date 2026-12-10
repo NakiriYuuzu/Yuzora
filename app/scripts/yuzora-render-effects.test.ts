@@ -315,6 +315,7 @@ const REVIEWED: Record<string, { why: string; pending?: boolean }> = {
   "yuzora-git-log/GitLog.onScreen:spawn": { why: "the claim is a task with nothing to notify" },
   "yuzora-git-log/GitLog.begin:spawn": { why: "the task notifies after its awaits" },
   "yuzora-git-log/claimLog:setShared": { why: "written only when the tab's place differs from the one shared" },
+  "yuzora-chat/Chat.adoptSoon:spawn": { why: "once per hand-over (a yuzora-chat.take not seen yet, or the chat coming to another terminal or into view); adopt() writes only its own two fields before its first await, and notifies after its awaits" },
   "frame/settings/settings/main.js#Settings.loadPreviews:spawn": { why: "asked only when the layout names changed; the task notifies after its awaits" },
   "yuzora-sidebar-files/FilesSidebar.reload:spawn": { why: "the task notifies after its awaits" },
   "yuzora-sidebar-files/FilesSidebar.startEdit:toast": { why: "a toast is a queued request", pending: true },
