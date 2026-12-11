@@ -3799,7 +3799,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "herdr-app"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -11564,7 +11564,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-chat"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "base64",
  "getrandom 0.3.4",
@@ -11581,7 +11581,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-channel",
  "base64",
@@ -11595,7 +11595,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-db"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-channel",
  "bytes",
@@ -11623,7 +11623,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-files"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-channel",
  "base64",
@@ -11693,7 +11693,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-git"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-channel",
  "gpui-base",
@@ -11712,7 +11712,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-perf"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-channel",
  "libc",
@@ -11725,7 +11725,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-settings"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-channel",
  "flate2",
@@ -11736,7 +11736,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-shell"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-channel",
  "gethostname",
@@ -11748,7 +11748,7 @@ dependencies = [
 
 [[package]]
 name = "yuzora-ssh"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "base64",
  "hmac 0.13.0",

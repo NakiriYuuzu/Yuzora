@@ -2,6 +2,50 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
+## [0.1.10] - 2026-12-11
+
+The chat layout draws only what changes: with an agent working it uses about a third of the CPU it did, the thread no longer flickers, and a reply types out from its top. What you type moves between the chat and the terminal, and images go in from the chat.
+
+> **Before you upgrade.** 0.1.0 to 0.1.9 update to 0.1.10 by themselves on macOS, Linux and Windows. So do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself, and the Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.10. In both cases, download the installer by hand. See the installation notes below.
+
+### Added
+
+- **Your draft follows you between Chat and Terminal.** With Claude Code and pi, switching to the chat moves what you had typed in the agent's input into the message box, and switching back puts the message box's text in the agent's input without pressing Enter. A busy pi's draft comes over too. A long draft goes back in pieces, so the agent doesn't fold it into a paste marker you can't edit.
+- **Images in the message box.** Paste an image in the chat. Claude Code gets it through its own paste-image key, and the message box shows `[Image #N]` as a chip. pi gets the image's path as text.
+- **Replies type out from their top.** A new reply fades in word by word, in the room the whole reply takes. A reply taller than the thread is placed with its top at the top of the thread, a shorter one at the end, and nothing scrolls while it types out.
+- **For mod authors.** `entity.cached()` mounts a nested view that its parent's render doesn't redraw. `.stream_fade(ms)` on `TextView.markdown` fades streamed text in. `scroll_to_item(i, "start")` brings a row's top to the top of a virtual list. The app command `terminal.send_text {text, terminal?}` puts text in a terminal without pressing Enter.
+
+### Improved
+
+- **The chat costs less.** The thread is drawn only when it changes, not on every streamed line, spinner step or key in the message box. Measured on a Mac with agents that write a turn every half second: with an agent working, the chat used 11–12% of the CPU instead of 31–32%, and while you type, 9.5–9.9% instead of 12.2–12.7%.
+
+### Fixed
+
+- **The chat no longer flickers** while an agent works. (#323)
+- **An idle chat keeps its connection.** It reconnected to its service every 30 seconds, and each time the thread went blank and jumped back to its end. A chat put away in its pane also took the keyboard from the terminal, which cut short what an input method (Pinyin, Zhuyin) was composing there. (#323)
+- **`/config` on Windows** shows as a panel in the chat in under a second, instead of reading the history every 2.5 seconds and moving its selection. A message sent while a panel shows is refused instead of toggling the selected setting. Arrows, Space, PgUp, PgDn and Esc go to the panel, and Close presses Esc one level at a time.
+- **A new pi in a folder where another pi works** shows its own chat, not the other pi's conversation.
+
+### Known limitations
+
+- After a reply taller than the thread is placed at its top, the thread stops following. What the agent adds next shows below it, and the pill takes you there, until you send your next message.
+- A draft taller than the agent's input box stays in the terminal: it shows over the message box, can't be edited there, and its ✕ empties it. With Claude Code, an image pasted in the chat goes in ahead of the message box's text.
+- When the chat service restarts, the thread still jumps back to its end.
+- Updates: before you install this update, 0.1.3 and older show Herdr 0.1.10's notes (kitty images, hover in programs that track the mouse, and other Herdr fixes) as this update's. Herdr numbers its own releases. 0.1.4 to 0.1.9 show Yuzora's.
+- The known limitations of 0.1.9 still apply, except the reconnect every 30 seconds, which this release fixes.
+
+### Installation notes
+
+- Installs of 0.1.0 to 0.1.9 update themselves to 0.1.10, and so do beta.2 to beta.4 on macOS and Linux. They check 10 seconds after Yuzora starts and then every hour, and apply the update the next time Yuzora restarts. 0.1.3 to 0.1.9 ask about unsaved changes before they quit or restart. Older versions don't, so save your files before you quit or restart them.
+- **Windows, on 0.1.0 to 0.1.9:** if you installed it over a beta and haven't restarted your PC since, the update can fail once: the beta started a background program (herdr-core) that still holds Yuzora's install folder. Settings › Updates says so. Restart your PC, or run `hc server stop` in a terminal outside Yuzora (it ends every terminal and the agents running in them, the same as a restart would), then start Yuzora again.
+- **Windows, if you are still on a beta (0.1.0-beta.2 to beta.4):** the beta cannot update itself on Windows. It may show `Herdr 0.1.10 is ready`, but Restart doesn't install it. Close Yuzora, download `Yuzora-windows-x64-setup.exe` from this release and run it over your install. (With the beta still open, the installer may not be able to replace its files.) Then restart your PC once, for the reason above.
+- The Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.10. Download and install 0.1.10 yourself. It is a different app, and the Tauri app's settings and data don't carry over: set up database connections, SSH hosts and settings again. The Tauri app's files stay where they were, so you can go back by installing it again. The new app has no Browser, Companion or AgentZone, and its editor has no LSP. On Windows, the installer offers to remove the old all-users install. The Tauri app's source code left this repository after 0.1.2 and stays in its git history (tag `v0.1.2`).
+- The macOS app supports only Apple Silicon. Download `Yuzora-macos-aarch64.dmg`. The app has only an ad-hoc signature, with no Apple Developer ID signature or notarization, so Gatekeeper blocks the first open. Go to "System Settings › Privacy & Security" and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
+- On Windows, `Yuzora-windows-x64-setup.exe` is a per-user installer that needs no admin rights. Authenticode isn't enabled, so SmartScreen may show a warning. Choose More info › Run anyway.
+- Linux (experimental) gets `yuzora-0.1.10-linux-x86_64.tar.gz` and `yuzora-0.1.10-linux-aarch64.tar.gz`. Unpack one and run `yuzora/install`.
+- This release was checked on a real Mac. Its draft, image and `/config` changes were also checked by their author on a real Windows 11 PC, with Claude Code and pi. Installing, updating and uninstalling on Windows, and `install` on Linux, were checked only by automated runs on CI runners. Nobody tried it on a real Linux machine.
+- Requires herdr-core 0.1.11 or newer. If it isn't installed, the first screen offers to install it. Saving a file on another machine needs herdr-core 0.1.19 or newer on both machines.
+
 ## [0.1.9] - 2026-12-09
 
 The chat layout really works on Windows now, finds an agent started from a terminal's shell, and its message box can bring back what you sent, stop the agent and answer its questions.

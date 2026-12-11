@@ -2,6 +2,16 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.10] - 2026-12-11
+
+### New
+- **The chat draws only what changes.** With an agent working it uses about a third of the CPU it did, the thread no longer flickers, and a reply types out word by word from its top. A reply taller than the thread stays at its top, and the pill takes you to what came after.
+- **Drafts and images in the chat.** With Claude Code and pi, what you typed moves between the chat and the agent's input when you switch, and an image pasted in the chat goes to the agent.
+
+### Fixed
+- **An idle chat keeps its place.** It no longer reconnects every 30 seconds, blanking the thread and jumping to its end, and a chat put away no longer takes the keyboard from the terminal.
+- **`/config` on Windows** shows as a panel in the chat, and a new pi shows its own conversation instead of another pi's in the same folder.
+
 ## [0.1.9] - 2026-12-09
 
 ### New
