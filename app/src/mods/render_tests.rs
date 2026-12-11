@@ -1149,6 +1149,248 @@ export default class Demo extends View {
     }
 }
 
+/// A spinner in a list row turns as one in the view itself does: its ShellRoot
+/// draws it, so a step does not build the view again (it did, ten times a
+/// second, behind a chat's "working" row), even beside a button whose opacity
+/// changes on hover. Under such an opacity it turns inline, a build a step.
+#[gpui::test]
+fn a_spinner_in_a_list_row_does_not_rebuild_its_view(cx: &mut TestAppContext) {
+    use gpui::VisualTestContext;
+    use std::time::Duration;
+
+    let spinner = r#"svg("icons/spin.svg").size(12).spin(900)"#;
+    let shifting = format!("div().opacity(0.9).hover((s) => s.opacity(1)).child({spinner})");
+    for (row, hosted) in [(spinner.to_owned(), true), (shifting, false)] {
+        cx.update(herdr_shell::init);
+        let staged = Staged::new();
+        std::fs::write(staged.0.join("main.js"), format!(r#"
+import {{ View, div, svg }} from "gpui-kit";
+import {{ v_flex, v_virtual_list }} from "gpui-base";
+export default class Demo extends View {{
+  render() {{
+    return v_flex().w(300).h(200)
+      .child(v_virtual_list("rows", 3, 28, (i) => "r" + i, (range) => {{
+        const out = [];
+        for (let i = range.start; i < range.end; i++) out.push(div().h(28).child(i === 1 ? {row} : "row " + i));
+        return out;
+      }}).flex_1())
+      .child(div().id("send").h(20).opacity(0.9).hover((s) => s.opacity(1)).child("Send"));
+  }}
+}}
+"#)).unwrap();
+        let runtime = ShellRuntime::new_isolated().unwrap();
+        let window = cx.add_window(|window, cx| RootedView(runtime.try_load(&staged.0, window, cx).unwrap()));
+        let mut context = VisualTestContext::from_window(window.into(), cx);
+        let step = |context: &mut VisualTestContext, ms| {
+            context.executor().advance_clock(Duration::from_millis(ms));
+            context.run_until_parked();
+            context.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        for _ in 0..3 {
+            step(&mut context, 0);
+        }
+        let before = runtime.read_metrics().materializations();
+        for _ in 0..5 {
+            step(&mut context, 100);
+        }
+        let builds = runtime.read_metrics().materializations() - before;
+        if hosted {
+            assert_eq!(builds, 0, "hosted: steps draw the ShellRoot only");
+        } else {
+            assert!((1..=6).contains(&builds), "inline: a build a step, not two: {builds}");
+        }
+    }
+}
+
+/// A nested view mounted as `entity.cached()` is not drawn again when the view
+/// it is in renders (a keystroke in a composer beside a long thread), only when
+/// it is told to or host state changes; its spinner turns without drawing
+/// either. Mounted plainly it is drawn again with its parent; under opacity its
+/// spinner stays inline, with the opacity it is drawn at.
+#[gpui::test]
+fn a_cached_nested_view_is_drawn_only_when_it_changes(cx: &mut TestAppContext) {
+    use gpui::VisualTestContext;
+    use std::time::Duration;
+
+    for (cached, faded) in [(true, false), (false, false), (true, true)] {
+        cx.update(herdr_shell::init);
+        let staged = Staged::new();
+        let mount = if cached { "this.thread.cached()" } else { "this.thread" };
+        let opacity = if faded { ".opacity(0.5)" } else { "" };
+        // Not a click: a mouse press refreshes the window, which draws every view.
+        std::fs::write(staged.0.join("main.js"), format!(r#"
+import {{ View, div, svg }} from "gpui-kit";
+import {{ v_flex }} from "gpui-base";
+class Thread extends View {{
+  init(props) {{ this.chat = props.chat; }}
+  render() {{
+    return v_flex().size_full().child("thread " + this.chat.n).child(svg("icons/spin.svg").size(12).spin(900));
+  }}
+}}
+export default class Demo extends View {{
+  init(_props, cx) {{
+    this.n = 0;
+    this.thread = cx.new(Thread, {{ chat: this }});
+    cx.timer.after(1000, (cx) => {{ this.n++; cx.notify(); }});
+    cx.timer.after(2000, (cx) => cx.notify(this.thread));
+  }}
+  render() {{
+    return v_flex().w(300).h(200).child(div().h(20).child("key " + this.n)).child(div().flex_1(){opacity}.child({mount}));
+  }}
+}}
+"#)).unwrap();
+        let runtime = ShellRuntime::new_isolated().unwrap();
+        let mut root = None;
+        let window = cx.add_window(|window, cx| {
+            let loaded = runtime.try_load(&staged.0, window, cx).unwrap();
+            root = Some(loaded.clone());
+            RootedView(loaded)
+        });
+        let root = root.unwrap();
+        let mut context = VisualTestContext::from_window(window.into(), cx);
+        let step = |context: &mut VisualTestContext, ms| {
+            context.executor().advance_clock(Duration::from_millis(ms));
+            context.run_until_parked();
+            context.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let counts = |runtime: &ShellRuntime| {
+            let m = runtime.read_metrics();
+            (m.script_renders(), m.materializations())
+        };
+        step(&mut context, 0);
+        step(&mut context, 0);
+
+        let before = counts(&runtime);
+        for _ in 0..9 {
+            step(&mut context, 100);
+        }
+        if faded {
+            let after = counts(&runtime);
+            assert_eq!(after.0, before.0, "a spinner turns without a script");
+            assert!(after.1 - before.1 >= 5, "under opacity it turns inline: {before:?} -> {after:?}");
+            continue;
+        }
+        assert_eq!(counts(&runtime), before, "cached={cached}: the spinner turns in the ShellRoot");
+
+        let before = counts(&runtime);
+        step(&mut context, 100);
+        let after = counts(&runtime);
+        assert_eq!(after.0 - before.0, 1, "cached={cached}: the parent's script renders, the child's does not");
+        assert_eq!(after.1 - before.1, if cached { 1 } else { 2 }, "cached={cached}: views drawn for a key");
+
+        if cached {
+            let before = counts(&runtime);
+            step(&mut context, 1000);
+            let after = counts(&runtime);
+            // Its script alone runs; GPUI draws the views it is in again too, and the
+            // parent's snapshot is materialized without running its script.
+            assert_eq!((after.0 - before.0, after.1 - before.1), (1, 2), "told, the cached child renders");
+        }
+
+        // Host state (a theme, the panes) changed: both scripts run, in one frame.
+        let before = counts(&runtime);
+        context.update(|_, cx| runtime.refresh(&root, cx).unwrap());
+        step(&mut context, 0);
+        let after = counts(&runtime);
+        assert_eq!((after.0 - before.0, after.1 - before.1), (2, 2), "cached={cached}: a host refresh");
+    }
+}
+
+/// What a window draws ahead of a ShellRoot (a sidebar beside it) can change
+/// while the view it shows is not drawn again: its last frame is reused, at
+/// another place in the new one. A cached nested
+/// view in it then reuses its own frame from there when that view renders
+/// (it read where it had been, past the end of the last frame: a chat crashed
+/// when its agent went idle and the sidebar beside it lost lines).
+#[gpui::test]
+fn a_cached_nested_view_moves_with_the_view_it_is_in(cx: &mut TestAppContext) {
+    use gpui::{InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, VisualTestContext};
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    struct Above {
+        lines: Rc<Cell<usize>>,
+        root: gpui::Entity<herdr_shell::ShellRoot>,
+    }
+    impl gpui::Render for Above {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            gpui::div()
+                .size_full()
+                .flex()
+                .child(
+                    gpui::div()
+                        .w(gpui::px(100.))
+                        .flex()
+                        .flex_col()
+                        .children((0..self.lines.get()).map(|i| {
+                            gpui::div()
+                                .id(("line", i))
+                                .on_click(|_, _, _| {})
+                                .child(format!("line {i}"))
+                        })),
+                )
+                .child(gpui::div().w(gpui::px(300.)).h(gpui::px(200.)).child(self.root.clone()))
+        }
+    }
+
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    std::fs::write(staged.0.join("main.js"), r#"
+import { View, div } from "gpui-kit";
+import { v_flex } from "gpui-base";
+import { note } from "fixture";
+class Thread extends View {
+  render() {
+    return v_flex().size_full().child(div().id("hit").h(20).on_click(() => note()).child("one")).child("two").child("three");
+  }
+}
+export default class Demo extends View {
+  init(_props, cx) {
+    this.n = 0;
+    this.thread = cx.new(Thread, {});
+    cx.timer.after(1000, (cx) => { this.n++; cx.notify(); });
+  }
+  render() {
+    return v_flex().w(300).h(200).child(div().h(20).child("key " + this.n)).child(div().flex_1().child(this.thread.cached()));
+  }
+}
+"#).unwrap();
+    let clicks = Rc::new(Cell::new(0));
+    let clicked = clicks.clone();
+    herdr_shell::policy::set_default(Policy::new().with_host_module(
+        HostModule::new("fixture").function("note", move |_| {
+            clicked.set(clicked.get() + 1);
+            Ok(HostValue::Null)
+        })
+    ).unwrap());
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    let lines = Rc::new(Cell::new(5));
+    let window = cx.add_window(|window, cx| Above {
+        lines: lines.clone(),
+        root: runtime.try_load(&staged.0, window, cx).unwrap(),
+    });
+    let mut context = VisualTestContext::from_window(window.into(), cx);
+    let step = |context: &mut VisualTestContext, ms| {
+        context.executor().advance_clock(Duration::from_millis(ms));
+        context.run_until_parked();
+        context.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    step(&mut context, 0);
+    step(&mut context, 0);
+    lines.set(0);
+    step(&mut context, 0);
+    let before = runtime.read_metrics().materializations();
+    step(&mut context, 1000);
+    assert_eq!(
+        runtime.read_metrics().materializations() - before,
+        1,
+        "the parent is drawn again, the cached child reuses its frame"
+    );
+    // Reused from where it now is: what it handles is where it is drawn.
+    context.simulate_click(gpui::point(gpui::px(150.), gpui::px(30.)), Default::default());
+    context.run_until_parked();
+    assert_eq!(clicks.get(), 1, "a click on the cached child reaches it");
+}
+
 #[gpui::test]
 fn a_mod_highlights_a_markdown_source_range(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};

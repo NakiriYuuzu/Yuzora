@@ -2428,6 +2428,8 @@ impl App {
         for window in self.windows.values_mut() {
             if let Some(window) = window.as_deref_mut() {
                 window.refreshing = true;
+                // HERDR: views cached in isolation draw again too (G14).
+                window.refreshing_window = true;
                 window.invalidator.set_dirty(true);
             }
         }

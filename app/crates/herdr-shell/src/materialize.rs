@@ -127,7 +127,7 @@ use gpui::{
 };
 use gpui_base::{
     Button, Checkbox, CheckboxState, ElementExt as _, Link, ScrollbarAxis, Switch, TextView,
-    TextViewSelection, TextViewStyle, Theme,
+    TextViewMotion, TextViewSelection, TextViewStyle, Theme,
     animation::{ease_in_cubic, ease_in_out_cubic, ease_out_cubic},
     h_flex,
     input::{Input, InputBase},
@@ -318,6 +318,8 @@ struct Behavior {
     text_scrollable: Option<bool>,
     /// HERDR: `raw_html(false)` keeps a TextView's Markdown HTML as text.
     raw_html: Option<bool>,
+    /// HERDR: `stream_fade(ms)`: what extends a TextView's Markdown fades in over `ms`.
+    stream_fade: Option<Duration>,
     on_link_click: Option<CallbackId>,
     /// HERDR: `on_selection_change(handler)` on a TextView.
     on_selection_change: Option<CallbackId>,
@@ -1088,7 +1090,17 @@ fn materialize_component(
         Component::Registered(_) => {
             unreachable!("registered components dispatch before the built-in component match")
         }
-        Component::ChildView(child) => child.view().clone().into_any_element(),
+        Component::ChildView(child) => {
+            // HERDR: its spinners go where this view's go (see `Spin`).
+            note_child_view(window.current_view(), child.view().entity_id());
+            if child.cached() {
+                gpui::AnyView::from(child.view().clone())
+                    .cached_isolated(StyleRefinement::default().size_full())
+                    .into_any_element()
+            } else {
+                child.view().clone().into_any_element()
+            }
+        }
         Component::Div | Component::HFlex | Component::VFlex => {
             materialize_flex_component(runtime, id, component, parts, window, cx)
         }
@@ -1244,6 +1256,9 @@ fn materialize_text_view(
     }
     if let Some(raw_html) = behavior.raw_html {
         view = view.markdown_raw_html(raw_html);
+    }
+    if let Some(fade) = behavior.stream_fade {
+        view = view.motion(TextViewMotion::default().with_stream_fade(fade));
     }
     // HERDR: highlights and selection reports, in UTF-16 offsets of
     // the Markdown source, the way a script indexes its strings.
@@ -1779,7 +1794,7 @@ fn materialize_media_component(
             let path = crate::AppAssets::cache_key(&path);
             // HERDR: `spin`.
             if let Some(ms) = behavior.spin
-                && HOSTED.with(|h| h.get())
+                && hosts_spin()
                 && !checking()
             {
                 return spin_slot(window.current_view(), path, inherited, ms, &refinement);
@@ -3287,8 +3302,11 @@ thread_local! {
 // a second.
 // Painted above the whole view, a spinner would show through anything in the
 // view drawn over it, and keeps only the opacity it was built with: a view with
-// a popover, a select or the like, opacity that changes on hover, press or
-// focus (or an error banner, see ScriptView) keeps its spinners inline.
+// a popover, a select or the like (or an error banner, see ScriptView) keeps its
+// spinners inline, and so does a spinner under opacity that changes on hover,
+// press or focus. A nested view's spinners go to the ShellRoot of the view it
+// is mounted in, so one drawn again only when it changes (`entity.cached()`)
+// stays that way while its spinners turn.
 #[derive(Clone)]
 struct Spin {
     bounds: Bounds<Pixels>,
@@ -3307,10 +3325,26 @@ thread_local! {
     /// Views whose last build had something that may cover a spinner.
     static INLINE: RefCell<std::collections::HashSet<gpui::EntityId>> =
         RefCell::new(std::collections::HashSet::new());
+    /// Views whose last build left its spinners to their ShellRoot: the rows
+    /// their lists lay out after it go there too ([`build_rows`]).
+    static HOSTING: RefCell<std::collections::HashSet<gpui::EntityId>> =
+        RefCell::new(std::collections::HashSet::new());
+    /// Views a list row of which had something that may cover a spinner.
+    static ROWS_INLINE: RefCell<std::collections::HashSet<gpui::EntityId>> =
+        RefCell::new(std::collections::HashSet::new());
+    /// A nested view's root: the view a ShellRoot shows that it is mounted in.
+    static HOST_OF: RefCell<std::collections::HashMap<gpui::EntityId, gpui::EntityId>> =
+        RefCell::new(std::collections::HashMap::new());
+    /// The nested views each view's last build mounted: the ones whose
+    /// spinners its ShellRoot draws (one no longer mounted keeps none there).
+    static MOUNTED: RefCell<std::collections::HashMap<gpui::EntityId, SmallVec<[gpui::EntityId; 2]>>> =
+        RefCell::new(std::collections::HashMap::new());
     static HOSTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static KEEP_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The opacity the node being built is painted with (its ancestors' and its own).
     static FADE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+    /// How many of the node's ancestors (and itself) change opacity on hover, press or focus.
+    static SHIFTING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// A ShellRoot shows `view` as its content (and draws its spinners).
@@ -3322,22 +3356,96 @@ pub(crate) fn forget_spins(view: gpui::EntityId) {
     SPINS.with(|s| s.borrow_mut().remove(&view));
     SHOWN.with(|s| s.borrow_mut().remove(&view));
     INLINE.with(|s| s.borrow_mut().remove(&view));
+    HOSTING.with(|s| s.borrow_mut().remove(&view));
+    ROWS_INLINE.with(|s| s.borrow_mut().remove(&view));
+    HOST_OF.with(|s| s.borrow_mut().remove(&view));
+    MOUNTED.with(|s| s.borrow_mut().remove(&view));
+}
+
+/// `parent`, being built, mounts the nested view `child`: its spinners may go
+/// where the parent's go, unless it is mounted under opacity (which its own
+/// build doesn't see).
+fn note_child_view(parent: gpui::EntityId, child: gpui::EntityId) {
+    MOUNTED.with(|m| m.borrow_mut().entry(parent).or_default().push(child));
+    let plain = FADE.with(|f| f.get()) >= 1.0 && SHIFTING.with(|n| n.get()) == 0;
+    let root = if !plain {
+        None
+    } else if SHOWN.with(|s| s.borrow().contains(&parent)) {
+        Some(parent)
+    } else {
+        HOST_OF.with(|h| h.borrow().get(&parent).copied())
+    };
+    HOST_OF.with(|h| match root {
+        Some(root) => h.borrow_mut().insert(child, root),
+        None => h.borrow_mut().remove(&child),
+    });
+}
+
+/// Whether `view`'s spinners may go to a ShellRoot: it is the view one shows,
+/// or is mounted in it while that one's go there too, and nothing there may
+/// cover them.
+fn hostable(view: gpui::EntityId) -> bool {
+    let inline = |v: &gpui::EntityId| {
+        INLINE.with(|s| s.borrow().contains(v)) || ROWS_INLINE.with(|s| s.borrow().contains(v))
+    };
+    if inline(&view) {
+        return false;
+    }
+    if SHOWN.with(|s| s.borrow().contains(&view)) {
+        return true;
+    }
+    HOST_OF.with(|h| h.borrow().get(&view).copied())
+        .is_some_and(|root| !inline(&root) && HOSTING.with(|s| s.borrow().contains(&root)))
 }
 
 /// Materializes `view`; `may_host`: its spinners may be left to its ShellRoot's
 /// [`spin_layer`]. True when it must be built again at once: something that
 /// may cover a spinner appeared, so they go back inline.
 pub(crate) fn build_view<T>(view: gpui::EntityId, may_host: bool, build: impl FnOnce() -> T) -> (T, bool) {
-    let hosted = may_host
-        && SHOWN.with(|s| s.borrow().contains(&view))
-        && !INLINE.with(|s| s.borrow().contains(&view));
+    let hosted = may_host && hostable(view);
     SPINS.with(|s| s.borrow_mut().remove(&view));
+    MOUNTED.with(|s| s.borrow_mut().remove(&view));
     HOSTED.with(|h| h.set(hosted));
     KEEP_INLINE.with(|o| o.set(false));
     let built = build();
     HOSTED.with(|h| h.set(false));
     let inline = KEEP_INLINE.with(|o| o.get());
     INLINE.with(|s| if inline { s.borrow_mut().insert(view) } else { s.borrow_mut().remove(&view) });
+    HOSTING.with(|s| if hosted && !inline { s.borrow_mut().insert(view) } else { s.borrow_mut().remove(&view) });
+    (built, hosted && inline)
+}
+
+/// What a list hands its rows of the node being built: the opacity it's painted
+/// with, and how many of its ancestors change that on hover, press or focus.
+#[derive(Clone, Copy)]
+pub(crate) struct RowFade(f32, u32);
+
+pub(crate) fn current_fade() -> RowFade {
+    RowFade(FADE.with(|f| f.get()), SHIFTING.with(|n| n.get()))
+}
+
+/// Builds the rows a list of `view` lays out, after the view itself was built:
+/// their spinners go where the view's went, with the list's opacity (`fade`).
+/// Without this a spinner in a row woke its whole view every step. A row with
+/// something that may cover a spinner keeps the view's spinners inline from
+/// then on, rather than building it hosted and inline by turns. True, as with
+/// [`build_view`], when the view must be built again at once.
+pub(crate) fn build_rows<T>(view: gpui::EntityId, fade: RowFade, build: impl FnOnce() -> T) -> (T, bool) {
+    let hosted = HOSTING.with(|s| s.borrow().contains(&view))
+        && !ROWS_INLINE.with(|s| s.borrow().contains(&view));
+    let hosted_before = HOSTED.with(|h| h.replace(hosted));
+    let inline_before = KEEP_INLINE.with(|o| o.replace(false));
+    let fade_before = FADE.with(|f| f.replace(fade.0));
+    let shifting_before = SHIFTING.with(|n| n.replace(fade.1));
+    let built = build();
+    let inline = KEEP_INLINE.with(|o| o.replace(inline_before));
+    HOSTED.with(|h| h.set(hosted_before));
+    FADE.with(|f| f.set(fade_before));
+    SHIFTING.with(|n| n.set(shifting_before));
+    if hosted && inline {
+        ROWS_INLINE.with(|s| s.borrow_mut().insert(view));
+        HOSTING.with(|s| s.borrow_mut().remove(&view));
+    }
     (built, hosted && inline)
 }
 
@@ -3346,25 +3454,36 @@ pub(crate) fn wake_view_now(window: &Window, cx: &mut App) {
     wake_view_after(Duration::ZERO, window, cx);
 }
 
-/// While a node is built: the opacity it's painted with, for a spinner in it.
-struct Fade(f32);
+/// While a node is built: the opacity it's painted with, for a spinner in it,
+/// and whether that opacity changes on hover, press or focus.
+struct Fade(f32, bool);
 
 impl Fade {
     fn enter(refinement: &StyleRefinement, states: &StateStyles) -> Self {
         let changes = |s: &Option<StyleRefinement>| s.as_ref().is_some_and(|s| s.opacity.is_some() || s.visibility.is_some());
-        if changes(&states.hover) || changes(&states.active) || changes(&states.focus) {
-            KEEP_INLINE.with(|o| o.set(true));
+        let shifts = changes(&states.hover) || changes(&states.active) || changes(&states.focus);
+        if shifts {
+            SHIFTING.with(|n| n.set(n.get() + 1));
         }
         let hidden = refinement.visibility == Some(gpui::Visibility::Hidden);
         let own = if hidden { 0.0 } else { refinement.opacity.unwrap_or(1.0) };
-        Fade(FADE.with(|f| f.replace(f.get() * own)))
+        Fade(FADE.with(|f| f.replace(f.get() * own)), shifts)
     }
 }
 
 impl Drop for Fade {
     fn drop(&mut self) {
         FADE.with(|f| f.set(self.0));
+        if self.1 {
+            SHIFTING.with(|n| n.set(n.get() - 1));
+        }
     }
+}
+
+/// Whether a spinner built now may be left to the ShellRoot: the view's are,
+/// and no opacity over it changes on hover, press or focus.
+fn hosts_spin() -> bool {
+    HOSTED.with(|h| h.get()) && SHIFTING.with(|n| n.get()) == 0
 }
 
 fn spin_slot(
@@ -3392,8 +3511,16 @@ pub(crate) fn spin_layer(view: gpui::EntityId) -> AnyElement {
     gpui::canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            let spins = SPINS.with(|s| s.borrow().get(&view).cloned()).unwrap_or_default();
-            if spins.is_empty() || INLINE.with(|s| s.borrow().contains(&view)) {
+            // The view's own and those of the views mounted in it, as last built.
+            let mut spins = Vec::new();
+            let mut views = vec![view];
+            while let Some(v) = views.pop() {
+                if !INLINE.with(|s| s.borrow().contains(&v)) {
+                    SPINS.with(|s| spins.extend(s.borrow().get(&v).into_iter().flatten().cloned()));
+                }
+                MOUNTED.with(|m| views.extend(m.borrow().get(&v).into_iter().flatten().copied()));
+            }
+            if spins.is_empty() {
                 return;
             }
             let scale = window.scale_factor();
@@ -3944,6 +4071,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
         },
         "scrollable" => behavior.text_scrollable = Some(flag.unwrap_or(true)),
         "raw_html" => behavior.raw_html = Some(flag.unwrap_or(true)),
+        "stream_fade" => behavior.stream_fade = milliseconds(args),
         "selected" => behavior.selected = flag.unwrap_or(true),
         "checked" => behavior.checked = flag.unwrap_or(true),
         "value" => behavior.value = args.first().and_then(|value| value.as_f32().ok()),
@@ -4313,6 +4441,9 @@ mod motion_identity_tests {
         // request to open before the pointer arrives.
         apply_behavior(&mut behavior, "close_delay", &[Bridged::Number(-5.0)]);
         assert_eq!(behavior.close_delay, Some(Duration::ZERO));
+
+        apply_behavior(&mut behavior, "stream_fade", &[Bridged::Number(350.0)]);
+        assert_eq!(behavior.stream_fade, Some(Duration::from_millis(350)));
     }
 
     #[test]

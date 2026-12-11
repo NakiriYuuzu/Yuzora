@@ -1324,13 +1324,16 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
         Func::from(
             move |ctx: Ctx<'_>, handle: EntityHandle, index: usize, strategy: String| {
                 let scroll = live_virtual_scroll(&ctx, &scroll_to_item, handle)?;
-                let strategy = match strategy.as_str() {
-                    "center" => ScrollStrategy::Center,
-                    "top" => ScrollStrategy::Top,
+                let (strategy, strict) = match strategy.as_str() {
+                    "center" => (ScrollStrategy::Center, false),
+                    "top" => (ScrollStrategy::Top, false),
+                    "start" => (ScrollStrategy::Top, true),
                     other => {
                         return Err(Exception::throw_type(
                             &ctx,
-                            &format!("unknown scroll strategy `{other}`; expected top or center"),
+                            &format!(
+                                "unknown scroll strategy `{other}`; expected top, center or start"
+                            ),
                         ));
                     }
                 };
@@ -1338,7 +1341,11 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                 // knows where item `index` is, and it finds out during its next
                 // prepaint. Nothing here needs a live host call for that
                 // reason — the request outlives this one.
-                scroll.scroll_to_item(index, strategy);
+                if strict {
+                    scroll.scroll_to_item_strict(index, strategy);
+                } else {
+                    scroll.scroll_to_item(index, strategy);
+                }
                 Ok(())
             },
         ),

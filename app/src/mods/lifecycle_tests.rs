@@ -290,6 +290,68 @@ export default class extends View {
     visual.run_until_parked();
 }
 
+/// `"start"` puts the row's start at the list's start even when the row is on
+/// screen, as far as the list scrolls; `"top"` leaves a row on screen alone.
+#[gpui::test]
+fn a_virtual_list_scrolls_a_row_to_its_start(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let fixture = Fixture::new(r#"
+import { View, div } from "gpui-kit";
+import { VirtualListScrollHandle, v_virtual_list } from "gpui-base";
+import { note } from "fixture";
+export default class extends View {
+  init(_, cx) {
+    this.rows = VirtualListScrollHandle.new();
+    this.focus = cx.focus_handle();
+    this.focus.focus();
+  }
+  render() {
+    return div().size_full().track_focus(this.focus)
+      .on_key_down((e, cx) => {
+        const [index, strategy] = { a: [2, "top"], b: [2, "start"], c: [48, "start"] }[e.key];
+        this.rows.scroll_to_item(index, strategy);
+        cx.notify();
+      })
+      .child(div().w(40).h(100).child(v_virtual_list("rows", 50, 20, (i) => String(i),
+        (range) => {
+          note(range.start);
+          return Array.from({ length: range.end - range.start }, (_, i) => div().h(20).child(String(range.start + i)));
+        })
+        .track_scroll(this.rows)));
+  }
+}"#);
+    let drawn = Rc::new(Cell::new(usize::MAX));
+    let first = drawn.clone();
+    herdr_shell::policy::set_default(Policy::new().with_host_module(
+        HostModule::new("fixture").function("note", move |a| {
+            first.set(a.number(0)? as usize);
+            Ok(HostValue::Null)
+        })
+    ).unwrap());
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    let window = cx.add_window(|window, cx| Mounted(runtime.try_load(&fixture.0, window, cx).unwrap()));
+    let mut visual = VisualTestContext::from_window(*window.deref(), cx);
+    let settle = |visual: &mut VisualTestContext| {
+        for _ in 0..3 {
+            visual.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+            visual.run_until_parked();
+        }
+        drawn.get()
+    };
+    assert_eq!(settle(&mut visual), 0);
+    visual.simulate_keystrokes("a");
+    assert_eq!(settle(&mut visual), 0, "top: a row on screen stays where it is");
+    visual.simulate_keystrokes("b");
+    assert_eq!(settle(&mut visual), 2, "start: a row on screen moves to the start");
+    visual.simulate_keystrokes("c");
+    assert_eq!(settle(&mut visual), 45, "start: as far as the list scrolls");
+    visual.update(|window, _| window.remove_window());
+    visual.run_until_parked();
+}
+
 #[gpui::test]
 fn external_file_drops_reach_mod_elements(cx: &mut TestAppContext) {
     use gpui::{ExternalPaths, FileDropEvent, InputEvent};

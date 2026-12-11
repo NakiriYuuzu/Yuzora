@@ -47,6 +47,19 @@ impl AnyView {
         self.into_element().cached(style)
     }
 
+    /// HERDR: [`Self::cached`], except that an ancestor rendering again does
+    /// not make this view render again: only its own invalidation (it, or an
+    /// entity whose state it observes, was notified), a change of its cache key
+    /// (bounds, content mask, text style, opacity) or [`Window::refresh`] does.
+    ///
+    /// For a view whose output depends on nothing it does not observe -- a
+    /// thread of messages beside the composer that a keystroke re-renders.
+    pub fn cached_isolated(self, style: StyleRefinement) -> ViewElement<AnyView> {
+        let mut element = self.into_element().cached(style);
+        element.isolated = true;
+        element
+    }
+
     /// Convert this to a weak handle.
     pub fn downgrade(&self) -> AnyWeakView {
         AnyWeakView {
@@ -267,6 +280,8 @@ pub struct ViewElement<V: View> {
     view: Option<V>,
     entity_id: Option<EntityId>,
     cached_style: Option<StyleRefinement>,
+    /// HERDR: see [`AnyView::cached_isolated`].
+    isolated: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -289,6 +304,7 @@ impl<V: View> ViewElement<V> {
         ViewElement {
             entity_id,
             cached_style: None,
+            isolated: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -312,9 +328,9 @@ impl<V: View> ViewElement<V> {
     }
 }
 
-struct ViewElementState {
-    prepaint_range: Range<PrepaintStateIndex>,
-    paint_range: Range<PaintIndex>,
+pub(crate) struct ViewElementState {
+    pub(crate) prepaint_range: Range<PrepaintStateIndex>,
+    pub(crate) paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
@@ -411,6 +427,7 @@ impl<V: View> Element for ViewElement<V> {
             let start = window.window_profiler.begin_view();
             let prepainted = prepaint_view(
                 entity_id,
+                self.isolated,
                 global_id,
                 bounds,
                 element,
@@ -518,6 +535,7 @@ fn request_layout_component(
 #[inline(never)]
 fn prepaint_view(
     entity_id: EntityId,
+    isolated: bool,
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
     element: &mut Option<AnyElement>,
@@ -547,7 +565,11 @@ fn prepaint_view(
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
-                    && !window.refreshing
+                    && !(if isolated {
+                        window.refreshing_window
+                    } else {
+                        window.refreshing
+                    })
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());

@@ -36,6 +36,23 @@ export default class P extends View {
   expect(found[0].chain).toEqual(["P.render", "P.retarget", "P.load", "P.watch", "cx.notify"]);
 });
 
+test("a nested view that hands its render to the view that made it is walked as that view's render", () => {
+  const src = (handed: string) => `import { View, div } from "gpui-kit"; import { setShared } from "herdr";
+class Thread extends View {
+  init(props) { this.chat = props.chat; }
+  render() { return this.chat.thread(); }
+}
+export default class Chat extends View {
+  init(_props, cx) { this.view = cx.new(Thread, { chat: ${handed} }); }
+  thread() { this.mark(); return div(); }
+  mark() { setShared("k", 1); }
+  render() { return div().child(this.view.cached()); }
+}`;
+  expect(scan({ "main.js": src("this") }).findings.map((f) => f.chain)).toEqual([["Chat.thread", "Chat.mark", "setShared"]]);
+  // Handed something else: the field is not the view that made it.
+  expect(scan({ "main.js": src("null") }).findings).toEqual([]);
+});
+
 test("what a handler, a timer or a stored closure does waits for its own phase", () => {
   const src = `${HEAD}
 const button = (text, onClick) => div().id(text).on_click(onClick).child(text);

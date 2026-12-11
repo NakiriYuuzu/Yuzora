@@ -1277,6 +1277,15 @@ const CONTEXT_AND_VIEW: &str = r#"  /**
   export interface Entity {
     set_props(props?: import("gpui-shell").Props): void;
     release(): boolean;
+    /**
+     * HERDR: this entity, to mount as a view drawn again only when it changes:
+     * `cx.notify(entity)`, `set_props`, its own `cx.notify()`, host state
+     * (`theme()`, `panes()`, …) or its size. The view that mounts it renders
+     * without redrawing it, so a keystroke in a composer beside a long thread
+     * draws the composer alone. It fills the element it is put in: give that
+     * element a size. Notify it when what it shows of the mod's state changes.
+     */
+    cached(): Entity;
   }
 
 
@@ -2507,6 +2516,12 @@ const BASE: &str = r#"  /** A row. */
      * the HTML stay clickable. Applies to `TextView.markdown`.
      */
     raw_html(value?: boolean): this;
+    /**
+     * HERDR: the text a longer Markdown string adds to the last one fades in
+     * over `ms`, as streamed chat text does; a string that does not extend
+     * the last one shows at once. Applies to `TextView.markdown`.
+     */
+    stream_fade(ms: number): this;
   }
   export const TextView: {
     html(id: string, html: string): TextViewElement;
@@ -3139,9 +3154,11 @@ const BASE: &str = r#"  /** A row. */
   export interface VirtualListScrollHandle extends ScrollPosition {
     /**
      * Puts the item at `index` on screen before the next frame. `"top"` (the
-     * default) brings it to the near edge, `"center"` to the middle.
+     * default) brings it to the near edge, `"center"` to the middle. `"start"`
+     * puts its start at the list's start even when it is on screen, as far as
+     * the list scrolls.
      */
-    scroll_to_item(index: number, strategy?: "top" | "center"): void;
+    scroll_to_item(index: number, strategy?: "top" | "center" | "start"): void;
     /**
      * Puts the last item on screen before the next frame: the last of the items
      * that frame draws, so it can be called in `init()` or right after adding items.
@@ -4857,6 +4874,7 @@ mod tests {
         assert!(!element.contains("selectable("));
         assert!(!element.contains("scrollable("));
         assert!(!element.contains("raw_html("));
+        assert!(!element.contains("stream_fade("));
         let text_view = declarations
             .split_once("export interface TextViewElement extends NativeElement")
             .expect("TextViewElement declaration")
@@ -4865,6 +4883,7 @@ mod tests {
             .expect("end of TextViewElement declaration")
             .0;
         assert!(text_view.contains("raw_html(value?: boolean): this;"));
+        assert!(text_view.contains("stream_fade(ms: number): this;"));
         assert!(declarations.contains("html(id: string, html: string): TextViewElement;"));
     }
 
@@ -4979,6 +4998,7 @@ mod tests {
             "  export interface Entity {",
             "    set_props(props?: import(\"gpui-shell\").Props): void;",
             "    release(): boolean;",
+            "    cached(): Entity;",
         ] {
             assert!(declarations.contains(expected), "missing: {expected}");
         }

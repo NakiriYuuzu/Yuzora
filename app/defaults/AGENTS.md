@@ -1313,6 +1313,15 @@ Rules:
   and stop when it turns false. Read it in `render` and restart when true.
   `window()` is null when there is no window (`herdr-app check`), so use `?.`.
   See `herdr.d.ts` for what each platform reports.
+- **Keep a costly part out of frequent redraws.** A view that redraws often
+  (a text field) beside one that is costly to draw (a long list of messages)
+  redraws both. Make the costly part a nested view, `cx.new(Class, props)`
+  in `init`, and mount it with `.child(entity.cached())` in an element with
+  a size: it is drawn again only when it changes, which is when it renders
+  after `cx.notify(entity)`, `entity.set_props(...)` or its own
+  `cx.notify()`, when host state (`theme()`, `panes()`, …) changes, or when
+  its size does. Notify it whenever what it shows of the mod's own state
+  changes, including state it reads from its parent.
 
 ### UI
 
@@ -1374,6 +1383,8 @@ keyboard with `focus()` and give it back with `blur()`. Herdr then hands the
 keyboard to the dialog or pane, and the field stays usable. `release()` frees
 the state. Text: `TextView.markdown(id, text)` renders Markdown.
 `.raw_html(false)` shows embedded HTML tags and blocks as literal text.
+`.stream_fade(ms)` fades in, over `ms`, the text a longer Markdown string adds
+to the last one, as streamed chat text does; any other string shows at once.
 Markdown autolinks stay clickable. With
 `.selectable(true)`, `.on_selection_change((s, cx) => …)` gets a settled
 selection or `null` when it clears. `s.text` matches what copying the selected
