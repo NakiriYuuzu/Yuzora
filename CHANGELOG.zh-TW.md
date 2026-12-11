@@ -2,6 +2,50 @@
 
 <samp><a href="CHANGELOG.md">English</a> · 繁體中文</samp>
 
+## [0.1.10] - 2026-12-11
+
+聊天 layout 只重畫有變動的部分：agent 工作時 CPU 用量約為原本的三分之一，對話串不再閃爍，回覆會從開頭逐字出現。你打的字會在聊天與終端機之間跟著走，也能從聊天貼上圖片。
+
+> **升級前請先看。** macOS、Linux 與 Windows 上的 0.1.0 到 0.1.9 會自己更新到 0.1.10，macOS 與 Linux 上的 beta.2 到 beta.4 也會。Windows 上的 beta 無法自己更新，Tauri 版（v0.0.19、0.1.0-beta.1）也不會提供 0.1.10，這兩種情況都請手動下載安裝程式。詳見下方〈安裝說明〉。
+
+### 新增
+
+- **草稿在聊天與終端機之間跟著走。** 使用 Claude Code 與 pi 時，切到聊天會把你在 agent 輸入框打的內容搬進輸入框，切回終端機會把輸入框的文字放回 agent 的輸入框，不會按下 Enter。工作中的 pi 的草稿也搬得過來。很長的草稿會分段放回，agent 才不會把它收成一個無法編輯的貼上標記。
+- **在輸入框貼上圖片。** 在聊天裡貼上圖片：Claude Code 透過它自己的貼圖按鍵收到，輸入框會以小標籤顯示 `[Image #N]`。pi 收到的是圖片的路徑文字。
+- **回覆從開頭逐字出現。** 新回覆會在整則回覆所需的空間裡逐詞淡入。比對話串還高的回覆，開頭會對齊對話串頂端，較短的回覆放在底部，逐字出現的過程中畫面不捲動。
+- **給 mod 作者。** `entity.cached()` 掛上一個不會隨父 view 的 render 重畫的巢狀 view。`TextView.markdown` 的 `.stream_fade(ms)` 讓串流進來的文字淡入。`scroll_to_item(i, "start")` 把 virtual list 某一列的開頭捲到頂端。App 指令 `terminal.send_text {text, terminal?}` 把文字放進終端機，不按 Enter。
+
+### 改善
+
+- **聊天更省資源。** 對話串只在有變動時重畫，不再隨每一行串流輸出、每一格 spinner 或輸入框的每次按鍵重畫。在 Mac 上以每半秒寫出一個回合的 agent 量測：agent 工作時，聊天的 CPU 用量從 31–32% 降到 11–12%；打字時從 12.2–12.7% 降到 9.5–9.9%。
+
+### 修正
+
+- **agent 工作時，聊天不再閃爍。**（#323）
+- **閒置的聊天保持連線。** 之前每 30 秒會重新連上聊天服務，每次對話串都會變空白再跳回底部。收起來的聊天也會搶走終端機的鍵盤，打斷正在終端機裡組字的輸入法（拼音、注音）。（#323）
+- **Windows 上的 `/config`** 會在一秒內以面板顯示在聊天裡，不再每 2.5 秒重讀一次歷史並移動它的選取位置。面板顯示時送出的訊息會被拒絕，不會再切換選取中的設定。方向鍵、空白鍵、PgUp、PgDn 與 Esc 會交給面板，Close 一次只按一層 Esc。
+- **同一個資料夾裡已有另一個 pi 在工作時，新啟動的 pi** 會顯示自己的聊天，而不是另一個 pi 的對話。
+
+### 已知限制
+
+- 比對話串還高的回覆開頭對齊頂端之後，對話串就不再跟隨。agent 之後加上的內容出現在下方，膠囊按鈕會帶你過去，直到你送出下一則訊息為止。
+- 比 agent 輸入框還高的草稿會留在終端機：它顯示在輸入框上方，無法在那裡編輯，按 ✕ 會清空它。使用 Claude Code 時，在聊天貼上的圖片會排在輸入框文字的前面。
+- 聊天服務重新啟動時，對話串仍會跳回底部。
+- 更新：安裝這次更新之前，0.1.3 與更早的版本會把 Herdr 0.1.10 的說明（kitty 圖片、會追蹤滑鼠的程式裡的 hover，以及 Herdr 的其他修正）當成這次更新的說明。Herdr 有自己的版號。0.1.4 到 0.1.9 顯示的是 Yuzora 的說明。
+- 0.1.9 的已知限制仍然適用，但這個版本修好的「每 30 秒重新連線」除外。
+
+### 安裝說明
+
+- 0.1.0 到 0.1.9 會自己更新到 0.1.10，macOS 與 Linux 上的 beta.2 到 beta.4 也會。Yuzora 啟動 10 秒後檢查一次，之後每小時一次，下次重新啟動 Yuzora 時套用。0.1.3 到 0.1.9 在結束或重新啟動之前會詢問未儲存的變更。更早的版本不會，請先存好檔案，再結束或重新啟動它們。
+- **Windows 上的 0.1.0 到 0.1.9：** 如果你是在 beta 上覆蓋安裝，之後還沒重新開機過，這次更新可能會先失敗一次：beta 版啟動的背景程式（herdr-core）還握著 Yuzora 的安裝資料夾。Settings › Updates 會說明這個原因。請重新開機，或在 Yuzora 以外的終端機執行 `hc server stop`（它會結束所有終端機與裡面執行的 agent，和重新開機的損失一樣），再重新啟動 Yuzora。
+- **Windows 上還在用 beta（0.1.0-beta.2 到 beta.4）的人：** beta 版在 Windows 上無法自動更新。它可能會顯示 `Herdr 0.1.10 is ready`，但按 Restart 不會安裝。請先完全關閉 Yuzora，再從這個 release 下載 `Yuzora-windows-x64-setup.exe`，直接執行覆蓋安裝（beta 還開著時，安裝程式可能無法取代它的檔案）。裝完請重新開機一次，原因同上一條。
+- Tauri 版（v0.0.19、0.1.0-beta.1）不會提供 0.1.10，請自行下載安裝。這是另一個 App，Tauri 版的設定與資料不會搬過來：資料庫連線、SSH 主機與設定要重新設定。Tauri 版的檔案原封不動，重新安裝 Tauri 版就能回去用。新 App 沒有 Browser、Companion 與 AgentZone，編輯器也沒有 LSP。Windows 的安裝程式會詢問是否移除舊版的全機安裝。Tauri 版的原始碼在 0.1.2 之後已從本 repo 移除，留在 git 歷史裡（tag `v0.1.2`）。
+- macOS App 僅支援 Apple Silicon，請下載 `Yuzora-macos-aarch64.dmg`。App 只有 ad-hoc 簽章，沒有 Apple Developer ID 簽章或公證，所以第一次開啟會被 Gatekeeper 擋下。到「系統設定 › 隱私權與安全性」按「強制打開」，或在終端機執行 `xattr -dr com.apple.quarantine /Applications/Yuzora.app`。只對從本 repo Releases 下載的 DMG 這樣做。更新之後，macOS 可能會再詢問一次麥克風、相機或資料夾的存取權限。
+- Windows 的 `Yuzora-windows-x64-setup.exe` 是免系統管理員權限的個人安裝程式。Authenticode 尚未啟用，SmartScreen 可能出現警告，請點「其他資訊 › 仍要執行」。
+- Linux（實驗性）提供 `yuzora-0.1.10-linux-x86_64.tar.gz` 與 `yuzora-0.1.10-linux-aarch64.tar.gz`，解開其中一個後執行 `yuzora/install`。
+- 這個版本在實體 Mac 上驗收過，它的草稿、圖片與 `/config` 修改也由作者在實體 Windows 11 電腦上驗收過（Claude Code 與 pi）。Windows 的安裝、更新與解除安裝，以及 Linux 的 `install`，只有 CI runner 上的自動化檢查。沒有人在實體 Linux 機器上試過。
+- 需要 herdr-core 0.1.11 以上。沒有安裝時，第一次開啟的畫面會提供安裝。在其他機器上存檔需要兩邊的 herdr-core 都是 0.1.19 以上。
+
 ## [0.1.9] - 2026-12-09
 
 聊天 layout 現在真的能在 Windows 上使用，找得到從終端機 shell 啟動的 agent，輸入框也能叫回送過的訊息、停止 agent、回答它的問題。
