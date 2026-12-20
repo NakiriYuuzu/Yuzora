@@ -11,19 +11,14 @@
 
 #![allow(dead_code)]
 
-#[path = "../../../../crates/yuzora-chat/src/chat.rs"]
-mod chat;
-// chat.rs reads paths through crate::host; of host, only how a path is written comes in.
-#[path = "../../../../crates/yuzora-chat/src/host/paths.rs"]
-mod host;
-#[path = "../../../../crates/yuzora-chat/src/screen.rs"]
-mod chat_screen;
+#[path = "../../../../crates/yuzora-chat/src/parse.rs"]
+mod chat_parse;
 #[path = "../../../../crates/yuzora-chat/src/token.rs"]
 mod chat_token;
 
 #[cfg(kani)]
 mod chat_proofs {
-    use crate::chat::{clip, days_from_civil, ms_since_1970};
+    use crate::chat_parse::{clip, days_from_civil, ms_since_1970};
 
     fn days_in(y: i64, m: i64) -> i64 {
         match m {
@@ -89,7 +84,7 @@ mod chat_screen_proofs {
         let len: usize = kani::any();
         kani::assume(len <= b.len());
         let Ok(s) = std::str::from_utf8(&b[..len]) else { return };
-        assert!(s.ends_with(crate::chat_screen::strip_number(s)));
+        assert!(s.ends_with(crate::chat_parse::strip_number(s)));
     }
 }
 

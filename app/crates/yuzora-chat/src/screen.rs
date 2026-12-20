@@ -3,6 +3,7 @@
 //! (/usage, /status) and how full its footer says the context is. Read from the rows
 //! herdr-core returns, for agy, Claude Code, Codex and pi alike.
 
+use crate::parse::strip_number;
 use serde_json::{Value, json};
 
 mod picker;
@@ -408,20 +409,6 @@ fn marked(l: &str) -> Option<(usize, &str)> {
     }
     let text = rest.trim_start();
     Some((l.chars().count() - text.chars().count(), text))
-}
-
-pub(crate) fn strip_number(s: &str) -> &str {
-    let t = s.trim_start();
-    let digits = t.chars().take_while(char::is_ascii_digit).count();
-    if digits > 0 {
-        let after = &t[digits..];
-        if let Some(r) = after.strip_prefix('.').or_else(|| after.strip_prefix(')'))
-            && r.starts_with(' ')
-        {
-            return r.trim_start();
-        }
-    }
-    t
 }
 
 /// A menu at the bottom of the screen: {q, options, sel}. Only when a key hint
