@@ -28,16 +28,9 @@ pub fn host_module() -> HostModule {
         .component("ChatImage", chat_image)
         .async_function("imageSize", |a| {
             let source = Source::from_props(a.get(0).ok_or_else(|| HostError::new("Missing chat picture"))?);
-            let (tx, rx) = async_channel::bounded(1);
-            std::thread::Builder::new()
-                .name("chat-image-size".into())
-                .spawn(move || {
-                    let _ = tx.send_blocking(source.dimensions());
-                })
-                .map_err(|e| HostError::new(e.to_string()))?;
+            // HostModule drives this future on GPUI's background executor.
             Ok(async move {
-                let size = rx.recv().await.map_err(|_| HostError::new("Image dimensions unavailable"))?;
-                Ok(match size {
+                Ok(match source.dimensions() {
                     Some((w, h)) if w > 0 && h > 0 => {
                         HostObject::new().field("w", f64::from(w)).field("h", f64::from(h)).into()
                     }
