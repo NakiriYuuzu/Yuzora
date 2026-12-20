@@ -2,6 +2,17 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.11] - 2026-12-21
+
+### New
+- **Chat and Terminal side by side.** Choose a view for each pane in the Chat layout. Attach files, switch models, adjust reasoning effort or click an image to zoom. In Codex, type `$` to pick a skill.
+- **Follow the active tool.** While tools run, their details open. When they finish, the last result stays open. Click a title to inspect any other call.
+- **CPU and memory at a glance.** The right dock keeps both readings and their history visible when the sidebar is closed. Click to compare samples and see which processes use the most.
+
+### Fixed
+- **The context meter follows Claude Code and Antigravity.** It reads the session’s usage when available. Click it for a manual check. Account quotas stay separate.
+- **Each pane keeps its own session.** Switching panes, answering a question and reopening a chat keep drafts, approvals and replies with the right terminal.
+
 ## [0.1.10] - 2026-12-11
 
 ### New

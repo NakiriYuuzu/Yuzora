@@ -2,6 +2,49 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
+## [0.1.11] - 2026-12-21
+
+Run Chat in one pane and a terminal in the next. Each keeps its own session, draft and controls. The right dock shows CPU and memory even when the sidebar is closed.
+
+> **Before you upgrade.** 0.1.0 to 0.1.10 update to 0.1.11 by themselves on macOS, Linux and Windows. So do beta.2 to beta.4 on macOS and Linux. On Windows, a beta can't update itself, and the Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.11. In both cases, download the installer by hand. See the installation notes below.
+
+### Added
+
+- **Choose Chat or Terminal per pane.** In the built-in `yuzora-chat` layout, split a tab and use each pane’s header to switch that pane. Claude Code, Antigravity, Codex and pi keep running when you switch.
+- **Attach files and choose a model.** Drop files into the composer or use the plus button. The model and reasoning menus use the running agent’s choices. In Codex, type `$` anywhere a word begins to search skills.
+- **Inspect images in place.** Photos, screenshots and diagrams fit in a fixed frame. Click to open a larger preview, zoom or pan. Press Esc to return to your draft.
+- **Compare CPU and memory.** Click either reading at the bottom of the right dock to open the last 30 polls. Hover to compare both readings, click to pin a sample or sort the current processes by CPU or memory.
+
+### Improved
+
+- **Follow tool calls without losing the conversation.** Running calls open automatically. Once they finish, only the last result stays open by default. Click any title for its arguments, output and images.
+- **Read wider conversations.** The thread uses the available pane width. Reasoning summaries, compaction checkpoints, approval requests and questions each have their own controls.
+- **Check remaining context at a glance.** Yuzora reads available session limits and the CLI’s context indicators without typing commands for you. In Claude Code and Antigravity, click the meter for a manual `/context` report.
+
+### Fixed
+
+- **Answers go to the intended pane.** Changing focus, opening multiple chats or closing an agent while a response is pending keeps drafts and permissions tied to the matching terminal.
+- **Chat startup and reconnection.** Chat panes share one service and check that their agent and terminal are still the ones that received the prompt.
+
+### Known limitations
+
+- The new header belongs to the built-in Chat layout. A personal copy of an earlier layout keeps its previous controls.
+- The agent must expose a compatible transcript or status line. Custom launches, remote sessions and very narrow terminals may have fewer controls or no context percentage. A manual report may subtract space reserved for compaction.
+- Chat previews local files and embedded images. It does not fetch image URLs in conversation text. Very large tool results are limited to 60,000 characters.
+- Before the update, Yuzora 0.1.3 and older can show the upstream Herdr 0.1.11 notes. This release is Yuzora 0.1.11.
+
+### Installation notes
+
+- Installs of 0.1.0 to 0.1.10 update themselves to 0.1.11, and so do beta.2 to beta.4 on macOS and Linux. They check 10 seconds after Yuzora starts and then every hour, and apply the update the next time Yuzora restarts. 0.1.3 to 0.1.10 ask about unsaved changes before they quit or restart. Older versions don't, so save your files before you quit or restart them.
+- **Windows, on 0.1.0 to 0.1.10:** if you installed it over a beta and haven't restarted your PC since, the update can fail once: the beta started a background program (herdr-core) that still holds Yuzora's install folder. Settings › Updates says so. Restart your PC, or run `hc server stop` in a terminal outside Yuzora (it ends every terminal and the agents running in them, the same as a restart would), then start Yuzora again.
+- **Windows, if you are still on a beta (0.1.0-beta.2 to beta.4):** the beta cannot update itself on Windows. It may show `Herdr 0.1.11 is ready`, but Restart doesn't install it. Close Yuzora, download `Yuzora-windows-x64-setup.exe` from this release and run it over your install. (With the beta still open, the installer may not be able to replace its files.) Then restart your PC once, for the reason above.
+- The Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.11. Download and install 0.1.11 yourself. It is a different app, and the Tauri app's settings and data don't carry over: set up database connections, SSH hosts and settings again. The Tauri app's files stay where they were, so you can go back by installing it again. The new app has no Browser, Companion or AgentZone, and its editor has no LSP. On Windows, the installer offers to remove the old all-users install. The Tauri app's source code left this repository after 0.1.2 and stays in its git history (tag `v0.1.2`).
+- The macOS app supports only Apple Silicon. Download `Yuzora-macos-aarch64.dmg`. The app has only an ad-hoc signature, with no Apple Developer ID signature or notarization, so Gatekeeper blocks the first open. Go to "System Settings › Privacy & Security" and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
+- On Windows, `Yuzora-windows-x64-setup.exe` is a per-user installer that needs no admin rights. Authenticode isn't enabled, so SmartScreen may show a warning. Choose More info › Run anyway.
+- Linux (experimental) gets `yuzora-0.1.11-linux-x86_64.tar.gz` and `yuzora-0.1.11-linux-aarch64.tar.gz`. Unpack one and run `yuzora/install`.
+- The four agents were checked on a Mac. Windows and Linux are covered by automated builds and tests. This release has no physical Windows or Linux acceptance run.
+- Requires herdr-core 0.1.11 or newer. If it isn't installed, the first screen offers to install it. Saving a file on another machine needs herdr-core 0.1.19 or newer on both machines.
+
 ## [0.1.10] - 2026-12-11
 
 The chat layout draws only what changes: with an agent working it uses about a third of the CPU it did, the thread no longer flickers, and a reply types out from its top. What you type moves between the chat and the terminal, and images go in from the chat.
