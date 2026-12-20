@@ -277,7 +277,7 @@ CHAT = False  # --set chat
 
 
 def chatd_pids():
-    """The chat's sidecar: `<app> --yuzora-chatd … --state <home>/yuzora-chat`, under the core."""
+    """Older builds had a separate chat process. New ones include its cost in the app."""
     out = subprocess.run(["pgrep", "-f", "--", f"--yuzora-chatd .*{ROOT}/home/"], capture_output=True, text=True).stdout
     return [int(p) for p in out.split()]
 
@@ -438,7 +438,7 @@ def main():
             do(bin, "space.new", {"name": "bench", "folder": f"{ROOT}/work", "argv": standin(os.environ.get("BENCH_AGENT_MODE", "working"))})
             rows.append(measure("working-terminal", app.pid, a.seconds, a.sample))  # its chat put away
             shot("working-terminal")
-            do(bin, "layout.select", {"stack": "view", "child": "chat"})
+            do(bin, "yuzora-chat.chat", {})  # yuzora(chat): the focused pane owns its view
             rows.append(measure("chat-working", app.pid, a.seconds, a.sample))
             shot("chat-working")
             open(f"{ROOT}/stop", "w").close()  # the agent's turn ends

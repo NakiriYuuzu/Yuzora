@@ -1,6 +1,5 @@
-//! yuzora-chatd: the sidecar behind the yuzora-chat layout, run as a child of the
-//! Yuzora executable (`<yuzora> --yuzora-chatd …`; main.rs hands it over before
-//! anything else starts).
+//! The built-in chat panes share one in-process server (`serve_here`) on all platforms.
+//! The standalone entry point remains for diagnostics and drawing diagrams.
 //!
 //! Loopback TCP, newline-delimited JSON. The first line must be
 //! {"hello":"yzc/1","token":"…"} with the token from <state>/chatd.json (mode 0600);
@@ -9,19 +8,20 @@
 //!   --yuzora-chatd --state <dir> [--hc <hc>] [--idle-exit <secs>]   serve (--hc, else $HC_BIN, picks the hc)
 //!   --yuzora-chatd --bench <transcript_full.jsonl>                parse cost (agy)
 //!   --yuzora-chatd --dump <agy|claude|codex|pi> <transcript>      entry kinds and usage
-//!
-//! On Windows it runs inside the app instead (serve_here): a child there would open a
-//! console window, and could not start herdr-core where the app does (in WSL).
 
 mod agent;
 mod agy;
 mod chat;
 mod claude;
 mod codex;
+#[cfg(test)]
+mod content_tests;
+mod context;
 mod files;
 mod hc;
 mod host;
 mod hub;
+mod media;
 mod mermaid;
 mod pi;
 mod screen;
@@ -29,7 +29,9 @@ mod token;
 
 use agent::Agent;
 use chat::Log;
+pub use context::context_indicator;
 use hub::{Client, Hub, LOOK_AFTER_KEYS, LOOK_WHILE_SENDING};
+pub use media::image_bytes;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -81,6 +83,7 @@ pub fn child_main() -> i32 {
     match args.get(1).map(String::as_str) {
         Some("--bench") => bench(&args),
         Some("--dump") => dump(&args),
+        Some("--statusline") => context::print_status(),
         Some("--mermaid") => mermaid::child(Path::new(args.get(2).map_or("", String::as_str))),
         _ if args.iter().any(|a| a == "--state") => serve(&args),
         _ => {
@@ -247,6 +250,43 @@ fn handle(s: &Server, stream: TcpStream, hello_within: Duration) -> Result<(), S
     result
 }
 
+// Never infer the destination of an input event from a socket's last watch.
+// A watch can be queued behind another request while the UI already shows a new pane.
+fn input_target(req: &Value, watching: Option<String>) -> Result<String, String> {
+    let Some(t) = watching.filter(|t| !t.is_empty() && req["terminal"] == *t) else {
+        return Err("The agent changed. Check the chat and try again.".into());
+    };
+    Ok(t)
+}
+
+// A click must answer precisely the question that was on screen when it
+// was drawn. Even moving the cursor externally invalidates the arrow count.
+fn answer_keys(req: &Value, screen: &str) -> Result<Value, String> {
+    let (prompt, _) = screen::live(screen);
+    let index = req["answer"].as_u64();
+    let options = prompt["options"].as_array();
+    let Some((index, sel)) = index.zip(prompt["sel"].as_u64()).filter(|(i, sel)| {
+        prompt == req["prompt"] && options.is_some_and(|o| *i < o.len() as u64 && *sel < o.len() as u64)
+    }) else {
+        return Err("The choices have changed. Check the terminal and choose again.".into());
+    };
+    let (prev, next) = if prompt["track"] == true { ("left", "right") } else { ("up", "down") };
+    let mut keys = vec![if index > sel { next } else { prev }; index.abs_diff(sel) as usize];
+    keys.push(if prompt["sessionOnly"] == true { "s" } else { "enter" });
+    Ok(json!(keys))
+}
+
+// A picker isn't a turn. terminal.send waits for one and can retry Enter,
+// which would select the highlighted model without waiting for the user.
+fn selector_keys(text: &str) -> Option<Value> {
+    if !matches!(text, "/model" | "/effort" | "/thinking" | "/context") {
+        return None;
+    }
+    let mut keys: Vec<_> = text.chars().map(|c| c.to_string()).collect();
+    keys.push("enter".into());
+    Some(json!(keys))
+}
+
 fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStream>) -> Result<(), String> {
     let hub = &s.hub;
     while let Some(line) = read_line(reader)? {
@@ -280,6 +320,13 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
             }
             "files" => reply(json!({"items": hub.files(client, req["q"].as_str().unwrap_or(""))})),
             "commands" => reply(json!({"items": hub.commands(client)})),
+            "skills" => {
+                let items = match input_target(&req, hub.terminal_of(client)) {
+                    Ok(_) => hub.codex_skills(client),
+                    Err(_) => Vec::new(),
+                };
+                reply(json!({"items": items}));
+            }
             "mermaid" => {
                 // Drawn on its own thread: a first diagram loads the system fonts.
                 let (client, id, state, apart) = (client.clone(), id.clone(), s.state.clone(), s.apart);
@@ -298,16 +345,34 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
                     client.send(&v);
                 });
             }
-            "keys" => {
-                let r = match hub.terminal_of(client) {
-                    Some(t) => {
-                        let r = hub.rpc("terminal.keys", json!({"terminal": t, "keys": req["keys"]}));
-                        // What they change (a panel's selection, a menu they close) shows at once.
-                        hub.look(&t, LOOK_AFTER_KEYS);
-                        r
+            "attachments" => {
+                let r = input_target(&req, hub.terminal_of(client)).and_then(|t| {
+                    hub.verify_input(&t)?;
+                    let view = hub.rpc("terminal.read", json!({"terminal":t,"lines":0}))?;
+                    let text = view["text"].as_str().unwrap_or("");
+                    let (prompt, panel) = screen::live(text);
+                    if !prompt.is_null() || !panel.is_null() || screen::working(text) {
+                        return Err("Wait for the agent's input box before attaching an image.".into());
                     }
-                    None => Err("not watching a terminal".into()),
-                };
+                    Ok(screen::images(text))
+                });
+                reply(match r {
+                    Ok(count) => json!({"count":count}),
+                    Err(e) => json!({"error":e}),
+                });
+            }
+            "keys" | "answer" => {
+                let r = input_target(&req, hub.terminal_of(client)).and_then(|t| {
+                    hub.verify_input(&t)?;
+                    hub.look(&t, LOOK_AFTER_KEYS);
+                    let keys = if req["op"] == "answer" {
+                        let shown = hub.rpc("terminal.read", json!({"terminal": t, "lines": 0}))?;
+                        answer_keys(&req, shown["text"].as_str().unwrap_or(""))?
+                    } else {
+                        req["keys"].clone()
+                    };
+                    hub.rpc("terminal.keys", json!({"terminal": t, "keys": keys}))
+                });
                 reply(match r {
                     Ok(_) => json!({"ok": true}),
                     Err(e) => json!({"error": e}),
@@ -316,26 +381,51 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
             "send" => {
                 // terminal.send waits for the program to be ready; on its own connection, so the
                 // screen reader isn't held up behind it.
-                let Some(t) = hub.terminal_of(client) else {
-                    reply(json!({"error": "not watching a terminal"}));
-                    continue;
+                let t = match input_target(&req, hub.terminal_of(client)) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        reply(json!({"error": e}));
+                        continue;
+                    }
                 };
                 let (hub, client, text, bin) = (hub.clone(), client.clone(), req["text"].clone(), hub.hc.clone());
+                let images = req["images"].as_u64().unwrap_or(0);
+                let picker = text.as_str().and_then(selector_keys).filter(|_| images == 0);
                 let id = id.clone();
                 // terminal.send answers seconds after the text went in (it waits to see a turn
                 // start, which a slash command's panel never does): read the screen meanwhile.
                 hub.look(&t, LOOK_WHILE_SENDING);
                 std::thread::spawn(move || {
                     let r = hc::Conn::open(&bin).and_then(|mut c| {
+                        hub.verify_input(&t)?;
                         // A panel (/config) takes what is typed as its keys: the Enter after the
                         // text would change the setting it has selected.
                         let shown = c.call("terminal.read", json!({"terminal": t, "lines": 0}))?;
-                        if !screen::live(shown["text"].as_str().unwrap_or("")).1.is_null() {
+                        let (prompt, panel) = screen::live(shown["text"].as_str().unwrap_or(""));
+                        if !panel.is_null() {
                             return Err(PANEL_OPEN.to_owned());
                         }
-                        c.call("terminal.send", json!({"terminal": t, "text": text}))
+                        if !prompt.is_null() {
+                            return Err("Answer the agent's question before sending a message.".to_owned());
+                        }
+                        if images > 0
+                            && (screen::images(shown["text"].as_str().unwrap_or("")) as u64 != images
+                                || screen::working(shown["text"].as_str().unwrap_or("")))
+                        {
+                            return Err("The attached images changed. Check the terminal before sending.".into());
+                        }
+                        if images > 0 && text == "" {
+                            c.call("terminal.keys", json!({"terminal": t, "keys": ["enter"]}))
+                        } else if let Some(keys) = &picker {
+                            if screen::working(shown["text"].as_str().unwrap_or("")) {
+                                return Err("Wait for the current turn to finish before changing models.".into());
+                            }
+                            c.call("terminal.keys", json!({"terminal": t, "keys": keys}))
+                        } else {
+                            c.call("terminal.send", json!({"terminal": t, "text": text}))
+                        }
                     });
-                    if r.is_ok() {
+                    if r.is_ok() && picker.is_none() {
                         hub.expect_turn(&t);
                     }
                     // It answered: the close look it had while it waited ends as one after keys.
@@ -519,6 +609,37 @@ mod tests {
 #[cfg(test)]
 mod connection {
     use super::*;
+
+    #[test]
+    fn pickers_open_with_one_enter_and_no_implicit_choice() {
+        assert_eq!(selector_keys("/model"), Some(json!(["/", "m", "o", "d", "e", "l", "enter"])));
+        assert!(selector_keys("/model\n").is_none());
+        assert!(selector_keys("/effort high").is_none());
+        assert!(selector_keys("/thinking").is_some());
+    }
+
+    #[test]
+    fn input_requires_an_explicit_target_matching_the_whole_watched_address() {
+        for op in ["send", "keys", "answer", "attachments"] {
+            let req = json!({"op": op, "terminal": "build/t1"});
+            for target in [None, Some("t1"), Some("other/t1"), Some("build/t2")] {
+                assert!(input_target(&req, target.map(str::to_owned)).is_err());
+            }
+            assert!(input_target(&json!({"op": op}), Some("t1".into())).is_err());
+            assert_eq!(input_target(&req, Some("build/t1".into())).unwrap(), "build/t1");
+        }
+    }
+
+    #[test]
+    fn answers_cannot_land_on_a_new_question_or_different_selection() {
+        let screen = "Allow editing report.md?\n❯ 1. Allow once\n  2. Deny\nEnter to confirm · Esc to cancel";
+        let req = json!({"prompt": screen::prompt(screen), "answer": 1});
+        assert_eq!(answer_keys(&req, screen).unwrap(), json!(["down", "enter"]));
+        assert!(answer_keys(&req, &screen.replace("report", "other")).is_err());
+        assert!(answer_keys(&req, &screen.replace("❯ 1", "  1").replace("  2", "❯ 2")).is_err());
+        assert!(answer_keys(&req, "done").is_err());
+        assert!(answer_keys(&json!({"prompt": req["prompt"], "answer": 3}), screen).is_err());
+    }
 
     fn server(what: &str) -> (PathBuf, Arc<Server>, TcpListener) {
         let dir = std::env::temp_dir().join(format!("yzc-conn-{what}-{}", std::process::id()));

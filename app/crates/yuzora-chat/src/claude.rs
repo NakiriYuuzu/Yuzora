@@ -110,12 +110,15 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
         }
     }
     let Ok(d) = serde_json::from_str::<Value>(line) else { return };
-    if d["isSidechain"] == true || d["isMeta"] == true {
+    if d["isSidechain"] == true
+        || (d["isMeta"] == true && d["isCompactSummary"] != true && d["subtype"] != "compact_boundary")
+    {
         return;
     }
     match d["type"].as_str().unwrap_or("") {
         "user" => user(log, &d, changed),
         "assistant" => assistant(log, &d, home, changed),
+        "system" if d["subtype"] == "compact_boundary" => log.checkpoint("", changed),
         "system" if d["subtype"] == "turn_duration" => log.turn_open = false,
         "api-request" if says_1m(&d["params"]) => log.usage.win = Some(WINDOW_1M),
         _ => {}
@@ -129,7 +132,7 @@ fn user(log: &mut Log, d: &Value, changed: &mut Vec<usize>) {
     if !results.is_empty() {
         for r in results {
             let out = plain(&r["content"]);
-            log.settle(r["tool_use_id"].as_str(), r["is_error"] == true, &out, changed);
+            log.result(r["tool_use_id"].as_str(), r["is_error"] == true, &out, &r["content"], changed);
         }
         if blocks.iter().any(|b| b["text"].as_str().is_some_and(|t| t.starts_with("[Request interrupted"))) {
             stop(log, changed);
@@ -139,7 +142,7 @@ fn user(log: &mut Log, d: &Value, changed: &mut Vec<usize>) {
     let text = plain(content);
     let text = text.trim();
     if d["isCompactSummary"] == true {
-        log.push(Kind::Checkpoint, &clip(text, 4000), changed);
+        log.checkpoint(text, changed);
         return;
     }
     if text.starts_with("[Request interrupted") {
@@ -163,7 +166,7 @@ fn user(log: &mut Log, d: &Value, changed: &mut Vec<usize>) {
         // The harness speaking (a background task ended …): the model answers, the person said nothing.
         log.turn_open = true;
     } else {
-        log.user(text, changed);
+        log.user_message(text, blocks.iter(), changed);
     }
 }
 
@@ -200,13 +203,16 @@ fn assistant(log: &mut Log, d: &Value, home: &str, changed: &mut Vec<usize>) {
                     log.append(Kind::Assistant, t, changed);
                 }
             }
+            "image" if !synthetic => {
+                log.assistant_images(b, changed);
+            }
             "tool_use" | "server_tool_use" => {
                 let name = b["name"].as_str().unwrap_or("tool");
                 let (title, detail) = label(name, &b["input"], home);
                 log.tool(b["id"].as_str(), name, &title, &detail, changed);
             }
             ty if ty.ends_with("_tool_result") => {
-                log.settle(b["tool_use_id"].as_str(), false, &plain(&b["content"]), changed);
+                log.result(b["tool_use_id"].as_str(), false, &plain(&b["content"]), &b["content"], changed);
             }
             _ => {}
         }

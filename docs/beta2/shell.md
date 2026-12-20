@@ -203,7 +203,7 @@ beta.4 PR-3、PR-4 之後要重拍或新增的（截圖尚未重拍，圖檔不�
 - **L2–L5**：側欄模式的標頭可用 `spaceBadges()` 畫 Space 徽章（用法見上）；徽章數與狀態列文字照「共享狀態」的 key 寫入。工具 pane 在 `mod.json` 宣告 `"yuzora": {"pane": …}` 就會出現在「＋ 新增 pane」選單。
 - **L4**：`yuzora-ssh-herdr`、`yuzora-sidebar-ssh` 只帶 `machine` 的 `space.new`（在 herdr 機器新增 Space）現在也會先開資料夾對話框；帶 `argv` 的 SSH session 不受影響。之後若 L4 提供遠端目錄瀏覽，可以接進 `yuzora-new-space` 取代路徑輸入框。
 - **L2、L5**：#194、#192 在淺色主題下的對比問題（git graph 色盤、ref chip、編輯器與 Markdown 的 One Dark 語法色、警告橫幅等）已列給總指揮轉交。原則同上：顏色從 theme 名稱或 `tokens()` 取，不寫死。
-- **L8**：狀態列最右端（指令面板快捷鍵右邊）保留給 L8 的 `yuzora-perf`，由 L8 把 layout 的 `status` 節點改成 row。L1 維持 `status` 的 id 與 26px 高度，不在快捷鍵右邊加東西；`yuzora-statusbar` 根元素的背景（`theme().chrome`）或上緣分隔線（1px，`theme().divider ?? theme().border`）若要改，要在 PR 註明讓 L8 對齊。
+- **L8 效能監視**使用右側工具列最下方 104px 顯示 CPU 與記憶體用量和最近七次取樣。沒有可見的工具列才使用狀態列右端。內建 `yuzora` 保留 `status` 的 id 與 26px 高度，位置選擇由 `app/src/yuzora/perf_chip.rs` 統一處理。
 - **總指揮**：lanes.md 的同步檢查用 `git grep -n 'yuzora:'`，抓不到 lane 用的 `yuzora(L1):` 註記，建議改成 `git grep -n 'yuzora[:(]'`。
 
 ## 狀態列 Git 的呼叫次數（beta.3 效能）

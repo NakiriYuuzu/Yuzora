@@ -47,7 +47,7 @@ pub fn locate(r: &Proc, look: &dyn Look, home: &Path) -> Option<PathBuf> {
         .into_iter()
         .filter(|e| !e.dir && e.path.extension().is_some_and(|x| x == "lock"))
         .collect();
-    locks.sort_by(|a, b| b.modified.cmp(&a.modified));
+    locks.sort_by_key(|lock| std::cmp::Reverse(lock.modified));
     let locks: Vec<PathBuf> = locks.into_iter().take(LOCKS).map(|e| e.path).collect();
     let held: Vec<String> = look.held_by(&pids, &locks).iter().map(|p| p.to_string_lossy().into_owned()).collect();
     if let Some(id) = conversation(&held) {
@@ -86,7 +86,7 @@ fn recent(r: &Proc, look: &dyn Look, root: &Path) -> Option<PathBuf> {
     if fresh.len() == 1 {
         return fresh.pop().map(|e| e.path);
     }
-    fresh.sort_by(|a, b| b.modified.cmp(&a.modified));
+    fresh.sort_by_key(|session| std::cmp::Reverse(session.modified));
     fresh.into_iter().take(8).map(|e| e.path).find(|p| look.first_line(p).is_some_and(|v| names(&v, r.cwd)))
 }
 
@@ -109,7 +109,10 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
     let Ok(d) = serde_json::from_str::<Value>(line) else { return };
     let ty = d["type"].as_str().unwrap_or("");
     match ty {
-        "USER_INPUT" => log.user(&user_text(&plain(&d["content"])), changed),
+        "USER_INPUT" => {
+            let media = ["content", "attachments", "media"].into_iter().flat_map(|key| crate::media::parts(&d[key]));
+            log.user_message(&user_text(&plain(&d["content"])), media, changed);
+        }
         "PLANNER_RESPONSE" => {
             if let Some(m) = d["model"].as_str().filter(|m| !m.is_empty()) {
                 log.model = Some(m.to_string());
@@ -126,9 +129,10 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
             let content = content.trim();
             if !content.is_empty() {
                 log.append(Kind::Assistant, content, changed);
-                if calls.is_empty() {
-                    log.turn_open = false;
-                }
+            }
+            let image = log.assistant_images(&d["content"], changed);
+            if (image || !content.is_empty()) && calls.is_empty() {
+                log.turn_open = false;
             }
             for call in &calls {
                 tool_call(log, call, home, changed);
@@ -151,7 +155,7 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
         }
         "CHECKPOINT" => {
             let summary = checkpoint_summary(&plain(&d["content"]));
-            log.push(Kind::Checkpoint, &clip(&summary, 4000), changed);
+            log.checkpoint(&summary, changed);
         }
         "EPHEMERAL_MESSAGE" | "CONVERSATION_HISTORY" | "SYSTEM_MESSAGE" => {}
         _ if ty == "GENERIC" || d["source"] == "MODEL" => tool_result(log, &d, changed),
@@ -185,7 +189,7 @@ fn tool_result(log: &mut Log, d: &Value, changed: &mut Vec<usize>) {
     } else {
         plain(&d["content"])
     };
-    log.settle(None, failed, &clean_output(&raw), changed);
+    log.result(None, failed, &clean_output(&raw), &d["content"], changed);
 }
 
 /// The words the person typed, out of agy's wrapper tags.

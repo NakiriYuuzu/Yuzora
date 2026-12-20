@@ -20,8 +20,9 @@ pub mod tree;
 
 use health::{Health, Outcome};
 use sample::{Sampler, Snapshot};
+use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use yuzora_core::host::to_host;
 use yuzora_core::{HostModule, HostValue};
 
@@ -55,7 +56,9 @@ export interface PerfSnapshot {
 export interface PerfHealth { attempts: number; failures: number; empty: number; skipped: number; last_error: string | null }
 /** What one sample took, over the last 30 samples. */
 export interface PerfCost { last_ms: number; median_ms: number; p95_ms: number; samples: number }
-export interface PerfState { snapshot: PerfSnapshot | null; health: PerfHealth; cost: PerfCost | null }
+/** Oldest first. at is Unix time in milliseconds. No measurement means null, even when the last good snapshot is kept. */
+export interface PerfPoint { at: number; outcome: "ok" | "failed" | "empty" | "skipped_no_focus"; usage: PerfUsage | null; partial: boolean }
+export interface PerfState { snapshot: PerfSnapshot | null; health: PerfHealth; cost: PerfCost | null; history: PerfPoint[] }
 /** The yuzora-perf crate's version (Yuzora's). */
 export function version(): string;
 /** One poll (every 2 s). focused: the window is in front, so this computer's usage is sampled on a worker thread;
@@ -76,11 +79,20 @@ pub enum Begin {
     Sample,
 }
 
+#[derive(Debug, serde::Serialize)]
+struct Point {
+    at: u64,
+    outcome: Outcome,
+    usage: Option<tree::Usage>,
+    partial: bool,
+}
+
 /// The last sample and how sampling went, shared by every copy of the mod.
 #[derive(Debug, Default)]
 pub struct Monitor {
     snapshot: Option<Snapshot>,
     health: Health,
+    history: VecDeque<Point>,
     last_poll: Option<Instant>,
     busy: bool,
 }
@@ -96,7 +108,7 @@ impl Monitor {
         }
         self.last_poll = Some(now);
         if !focused {
-            self.health.record(Outcome::SkippedNoFocus, None);
+            self.record(Outcome::SkippedNoFocus, None);
             return Begin::Skipped;
         }
         self.busy = true;
@@ -110,18 +122,38 @@ impl Monitor {
         match result {
             Ok(Some(snapshot)) => {
                 self.snapshot = Some(snapshot);
-                self.health.record(Outcome::Ok, None);
+                self.record(Outcome::Ok, None);
             }
-            Ok(None) => self.health.record(Outcome::Empty, None),
-            Err(e) => self.health.record(Outcome::Failed, Some(e)),
+            Ok(None) => self.record(Outcome::Empty, None),
+            Err(e) => self.record(Outcome::Failed, Some(e)),
         }
         if let Some(took) = took {
             self.health.record_cost(took);
         }
     }
 
+    fn record(&mut self, outcome: Outcome, error: Option<String>) {
+        self.health.record(outcome, error);
+        let sample = self.snapshot.as_ref().filter(|_| outcome == Outcome::Ok);
+        if self.history.len() == health::WINDOW {
+            self.history.pop_front();
+        }
+        self.history.push_back(Point {
+            at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+            outcome,
+            usage: sample.map(|s| s.usage.total),
+            partial: sample.is_some_and(|s| s.core_pid.is_none()),
+        });
+    }
+
     pub fn state(&self) -> serde_json::Value {
-        serde_json::json!({ "snapshot": self.snapshot, "health": self.health.summary(), "cost": self.health.cost() })
+        serde_json::json!({
+            "snapshot": self.snapshot, "health": self.health.summary(),
+            "cost": self.health.cost(), "history": self.history
+        })
     }
 }
 
@@ -232,6 +264,38 @@ mod tests {
             yuzora_core::host::from_host(&m.call("state", &HostArguments::new([])).unwrap());
         assert!(state["health"]["attempts"].is_number());
         assert!(state.get("snapshot").is_some() && state.get("cost").is_some());
+    }
+
+    #[test]
+    fn the_history_is_shared_bounded_and_leaves_gaps_instead_of_replaying_stale_values() {
+        let mut m = Monitor::default();
+        let t = Instant::now();
+        assert_eq!(m.state()["history"], serde_json::json!([]));
+        for n in 0..=health::WINDOW {
+            let now = t + INTERVAL * n as u32;
+            assert_eq!(m.begin(true, now), Begin::Sample);
+            m.finish(Ok(Some(snapshot(n as u64))), None);
+            assert_eq!(m.begin(true, now), Begin::Folded);
+        }
+        let s = m.state();
+        let history = s["history"].as_array().unwrap();
+        assert_eq!(history.len(), health::WINDOW);
+        assert_eq!(history[0]["usage"]["memory"], 1);
+        assert_eq!(history[0]["usage"]["cpu"], 1.0);
+        assert!(history[0]["at"].as_u64().unwrap() > 0);
+        let now = t + INTERVAL * (health::WINDOW as u32 + 1);
+        assert_eq!(m.begin(false, now), Begin::Skipped);
+        m.begin(true, now + INTERVAL);
+        m.finish(Ok(None), None);
+        m.begin(true, now + INTERVAL * 2);
+        m.finish(Err("no permissions".into()), None);
+        let s = m.state();
+        for (i, outcome) in ["failed", "empty", "skipped_no_focus"].iter().enumerate() {
+            let point = &s["history"][health::WINDOW - 1 - i];
+            assert_eq!(point["outcome"], *outcome);
+            assert!(point["usage"].is_null());
+        }
+        assert_eq!(s["snapshot"]["total"]["memory"], health::WINDOW);
     }
 
     #[test]

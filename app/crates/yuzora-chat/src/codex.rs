@@ -113,10 +113,22 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
     let Ok(d) = serde_json::from_str::<Value>(line) else { return };
     let p = &d["payload"];
     match (d["type"].as_str().unwrap_or(""), p["type"].as_str().unwrap_or("")) {
+        ("world_state", _) => {
+            if let Some(body) = p["state"]["host_skills"]["body"].as_str() {
+                log.codex_skills = crate::files::codex_catalog(body);
+            }
+        }
         ("turn_context", _) => {
+            log.effort = p["effort"].as_str().map(str::to_owned);
             if let Some(m) = p["model"].as_str().filter(|m| !m.is_empty()) {
                 log.model = Some(m.to_string());
             }
+        }
+        ("compacted", _) | ("event_msg", "context_compacted") | ("response_item", "compaction") => {
+            log.checkpoint(p["summary"].as_str().or_else(|| p["message"].as_str()).unwrap_or_default(), changed);
+        }
+        ("response_item", "image_generation_call") => {
+            log.assistant_images(p, changed);
         }
         ("response_item", "message") => message(log, p, changed),
         ("response_item", "reasoning") => {
@@ -151,7 +163,7 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
         }
         ("response_item", "function_call_output" | "custom_tool_call_output") => {
             let (failed, out) = output(&p["output"]);
-            log.settle(p["call_id"].as_str(), failed, &out, changed);
+            log.result(p["call_id"].as_str(), failed, &out, &p["output"], changed);
         }
         ("event_msg", "task_started") => {
             log.turn_open = true;
@@ -184,20 +196,46 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
 fn message(log: &mut Log, p: &Value, changed: &mut Vec<usize>) {
     let parts = p["content"].as_array().map(Vec::as_slice).unwrap_or_default();
     match p["role"].as_str() {
+        Some("developer") => {
+            for part in parts {
+                if let Some(items) = part["text"].as_str().and_then(crate::files::codex_catalog) {
+                    log.codex_skills = Some(items);
+                }
+            }
+        }
         Some("user") => {
             let kinds = p["internal_chat_message_metadata_passthrough"]["content_item_kinds"].as_array();
-            let typed: Vec<&str> = parts
+            let typed: Vec<&Value> = parts
                 .iter()
                 .enumerate()
                 .filter(|(i, part)| match kinds {
                     Some(k) => k.get(*i).and_then(Value::as_str).is_some_and(|k| k.starts_with("user.")),
-                    None => part["text"].as_str().is_some_and(|t| !t.starts_with('<') && !t.starts_with("# AGENTS.md")),
+                    None => {
+                        part["type"] == "input_image"
+                            || part["text"]
+                                .as_str()
+                                .is_some_and(|t| !t.starts_with('<') && !t.starts_with("# AGENTS.md"))
+                    }
                 })
-                .filter_map(|(_, part)| part["text"].as_str())
+                .map(|(_, part)| part)
                 .collect();
-            if !typed.is_empty() {
-                log.user(typed.join("\n").trim(), changed);
-            }
+            // A clipboard image is wrapped in two internal text parts. Do
+            // not display the temporary path or open that path ourselves.
+            let text: Vec<&str> = typed
+                .iter()
+                .enumerate()
+                .filter_map(|(i, part)| {
+                    let s = part["text"].as_str()?;
+                    if (s.trim_start().starts_with("<image ")
+                        && typed.get(i + 1).is_some_and(|p| p["type"] == "input_image"))
+                        || (s.trim() == "</image>" && i > 0 && typed[i - 1]["type"] == "input_image")
+                    {
+                        return None;
+                    }
+                    Some(s)
+                })
+                .collect();
+            log.user_message(text.join("\n").trim(), typed.into_iter(), changed);
         }
         Some("assistant") => {
             let text: Vec<&str> = parts.iter().filter_map(|x| x["text"].as_str()).collect();
@@ -205,6 +243,7 @@ fn message(log: &mut Log, p: &Value, changed: &mut Vec<usize>) {
             if !text.trim().is_empty() {
                 log.append(Kind::Assistant, text.trim(), changed);
             }
+            log.assistant_images(&p["content"], changed);
         }
         _ => {}
     }

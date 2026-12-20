@@ -178,30 +178,14 @@
         },
         {
           "id": "status",
-          "type": "row",
+          "type": "block",
           "size": {
             "px": 26
           },
           "resizable": false,
-          "children": [
-            {
-              "id": "yuzora-statusbar",
-              "type": "block",
-              "content": {
-                "mod": "yuzora-statusbar"
-              }
-            },
-            {
-              "id": "yuzora-perf",
-              "type": "block",
-              "size": {
-                "px": 150
-              },
-              "content": {
-                "mod": "yuzora-perf"
-              }
-            }
-          ]
+          "content": {
+            "mod": "yuzora-statusbar"
+          }
         }
       ]
     }

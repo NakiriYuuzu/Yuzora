@@ -2,12 +2,13 @@
 //! how much of the context window is used.
 //! Each agent module maps one transcript line into calls on [`Log`].
 
+use crate::media::{Picture, parts, picture};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
+use std::sync::Arc;
 
-pub const MAX_OUT: usize = 1600;
 pub const MAX_TEXT: usize = 60_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +48,7 @@ pub struct Tool {
     pub detail: String,
     pub state: ToolState,
     pub out: String,
+    images: Vec<Arc<Picture>>,
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +56,7 @@ pub struct Entry {
     pub kind: Kind,
     pub text: String,
     pub tools: Vec<Tool>,
+    images: Vec<Arc<Picture>>,
 }
 
 impl Entry {
@@ -61,6 +64,9 @@ impl Entry {
         let mut v = json!({"i": i, "k": self.kind.word()});
         if !self.text.is_empty() {
             v["t"] = json!(self.text);
+        }
+        if !self.images.is_empty() {
+            v["images"] = json!(self.images.iter().map(|p| &p.id).collect::<Vec<_>>());
         }
         if !self.tools.is_empty() {
             let tools: Vec<Value> = self
@@ -72,7 +78,11 @@ impl Entry {
                         ToolState::Done => "ok",
                         ToolState::Failed => "err",
                     };
-                    json!({"ti": t.title, "d": t.detail, "s": s, "o": t.out})
+                    let mut tool = json!({"name": t.name, "ti": t.title, "d": t.detail, "s": s, "o": t.out});
+                    if !t.images.is_empty() {
+                        tool["images"] = json!(t.images.iter().map(|p| &p.id).collect::<Vec<_>>());
+                    }
+                    tool
                 })
                 .collect();
             v["tools"] = Value::Array(tools);
@@ -112,10 +122,15 @@ struct Pending {
 #[derive(Default)]
 pub struct Log {
     pub entries: Vec<Entry>,
+    /// The active Codex rollout's advertised $ mentions, including plugin skills.
+    pub codex_skills: Option<Vec<Value>>,
+    pub uploads: Option<std::path::PathBuf>,
+    pub workspace: Option<std::path::PathBuf>,
     /// A message was sent and the turn it started hasn't ended.
     pub turn_open: bool,
     /// The model the last reply came from, as the agent names it.
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub usage: Usage,
     pending: VecDeque<Pending>,
 }
@@ -126,7 +141,7 @@ impl Log {
     }
 
     pub fn push(&mut self, kind: Kind, text: &str, changed: &mut Vec<usize>) -> usize {
-        self.entries.push(Entry { kind, text: clip(text, MAX_TEXT), tools: Vec::new() });
+        self.entries.push(Entry { kind, text: clip(text, MAX_TEXT), tools: Vec::new(), images: Vec::new() });
         let i = self.entries.len() - 1;
         changed.push(i);
         i
@@ -134,19 +149,25 @@ impl Log {
 
     /// Adds to the last entry when it is of the same kind, else starts one.
     pub fn append(&mut self, kind: Kind, text: &str, changed: &mut Vec<usize>) {
-        match self.last_is(kind) {
+        let (text, images) =
+            crate::media::markdown(text, self.workspace.as_deref().filter(|_| kind == Kind::Assistant));
+        let text = text.as_ref();
+        let i = match self.last_is(kind) {
             Some(i) => {
                 let e = &mut self.entries[i];
                 // The same block again is left out; one that only ends the same way is not.
-                if e.text != text && !e.text.ends_with(&format!("\n\n{text}")) {
+                if e.text.is_empty() {
+                    e.text = clip(text, MAX_TEXT);
+                } else if !text.is_empty() && e.text != text && !e.text.ends_with(&format!("\n\n{text}")) {
                     e.text = clip(&format!("{}\n\n{}", e.text, text), MAX_TEXT);
                 }
                 changed.push(i);
+                i
             }
-            None => {
-                self.push(kind, text, changed);
-            }
-        }
+            None => self.push(kind, text, changed),
+        };
+        let row = &mut self.entries[i].images;
+        row.extend(images.into_iter().take(8usize.saturating_sub(row.len())));
     }
 
     /// A message from the person starts a turn; tools still running belonged to the one before.
@@ -156,6 +177,46 @@ impl Log {
         if !text.is_empty() {
             self.push(Kind::User, text, changed);
         }
+    }
+
+    pub fn user_message<'a>(&mut self, text: &str, content: impl Iterator<Item = &'a Value>, changed: &mut Vec<usize>) {
+        let images: Vec<_> = content
+            .filter_map(|v| picture(v).or_else(|| crate::media::uploaded(self.uploads.as_deref()?, v)))
+            .take(8)
+            .collect();
+        if text.is_empty() && images.is_empty() {
+            return;
+        }
+        self.settle_all(changed);
+        self.turn_open = true;
+        let i = self.push(Kind::User, text, changed);
+        self.entries[i].images = images;
+    }
+
+    pub fn assistant_images(&mut self, content: &Value, changed: &mut Vec<usize>) -> bool {
+        let mut images = parts(content).filter_map(picture).peekable();
+        if images.peek().is_none() {
+            return false;
+        }
+        let i = self.last_is(Kind::Assistant).unwrap_or_else(|| self.push(Kind::Assistant, "", changed));
+        let row = &mut self.entries[i].images;
+        row.extend(images.take(8usize.saturating_sub(row.len())));
+        changed.push(i);
+        true
+    }
+
+    /// A boundary event may be followed by its human-readable summary.
+    pub fn checkpoint(&mut self, summary: &str, changed: &mut Vec<usize>) {
+        let text = clip(summary.trim(), 4000);
+        if let Some(i) = self.last_is(Kind::Checkpoint) {
+            if self.entries[i].text.is_empty() && !text.is_empty() {
+                self.entries[i].text = text;
+                changed.push(i);
+            }
+        } else {
+            self.push(Kind::Checkpoint, &text, changed);
+        }
+        self.usage.ctx = None;
     }
 
     /// A tool call, into the tools entry at the end (or a new one).
@@ -171,6 +232,7 @@ impl Log {
             detail: detail.to_string(),
             state: ToolState::Running,
             out: String::new(),
+            images: Vec::new(),
         });
         self.pending.push_back(Pending { entry, tool: e.tools.len() - 1, id: id.map(str::to_string) });
         changed.push(entry);
@@ -178,14 +240,21 @@ impl Log {
 
     /// A tool's result: the call with this id, or without one the oldest still waiting.
     pub fn settle(&mut self, id: Option<&str>, failed: bool, out: &str, changed: &mut Vec<usize>) {
+        self.result(id, failed, out, &Value::Null, changed);
+    }
+
+    pub fn result(&mut self, id: Option<&str>, failed: bool, out: &str, content: &Value, changed: &mut Vec<usize>) {
         let at = match id {
             Some(id) => self.pending.iter().position(|p| p.id.as_deref() == Some(id)),
             None => (!self.pending.is_empty()).then_some(0),
         };
         let Some(p) = at.and_then(|i| self.pending.remove(i)) else { return };
-        let Some(t) = self.entries.get_mut(p.entry).and_then(|e| e.tools.get_mut(p.tool)) else { return };
+        let Some(entry) = self.entries.get_mut(p.entry) else { return };
+        let count: usize = entry.tools.iter().map(|t| t.images.len()).sum();
+        let Some(t) = entry.tools.get_mut(p.tool) else { return };
         t.state = if failed { ToolState::Failed } else { ToolState::Done };
-        t.out = clip(out.trim(), MAX_OUT);
+        t.out = clip(out.trim(), MAX_TEXT);
+        t.images.extend(parts(content).filter_map(picture).take(8usize.saturating_sub(count)));
         changed.push(p.entry);
     }
 

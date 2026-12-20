@@ -194,6 +194,20 @@ status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
 
+<!-- yuzora(chat): -->
+In the `yuzora-chat` layout each Claude Code, Antigravity, Codex or pi pane
+has its own Chat and Terminal buttons. Focus a pane before running
+`yuzora-chat.chat`, `yuzora-chat.terminal` or `yuzora-chat.toggle`. These
+commands keep the terminal running and leave the other panes alone.
+The built-in layout uses the `yuzora-chat` pane header with `chatPane: true`.
+It has no window-wide `view` stack. Model and effort options come from
+the running agent. Leave login and unrecognised prompts to Terminal.
+In Codex, type `$` to search skills. After tools finish, the last call
+stays open. Click any other title to inspect its result.
+Click a picture in Chat or in the attachment strip to open its preview.
+Use Fit, 1:1 or the zoom buttons, then Esc to return to the same draft.
+<!-- /yuzora(chat) -->
+
 Under Settings > Look, Pane gaps sets the space between split panes
 (off, 4, 8 or 12), and Sidebar button chooses whether the button folds
 the sidebar to a rail or hides it. Space marks shows each space as a
@@ -2019,15 +2033,16 @@ with these differences.
 - The chip in the bottom-right corner is `yuzora-perf`: what this computer's Yuzora uses (the app, its herdr-core
   with the terminals and agents in it, and the tools the app starts). `yuzora-perf.toggle` (a key in keys.json, or
   `herdr-app do`) opens or closes the details. Remote (SSH) Spaces are not measured.
-- A layout with no `yuzora-perf` block or float of its own gets the chip at the right end of its status bar: the last
-  child of a column that holds the tab, when it is a mod block of a fixed height of at most 56px as the layout file
-  has it, whatever the zoom (`main`'s `status`, `win98`'s taskbar). The window draws it there, 150px wide, and gives
-  the bar's mod the width that is left. The chip is not in `layout()` and never reaches the layout file. Hiding the
-  bar hides the chip. A layout without such a bar shows no chip, and `yuzora-perf.toggle` then answers
-  `unknown command`. Place your own `yuzora-perf` block to choose where the chip goes, or a hidden one to have none.
+- The bottom of the right dock shows CPU and memory readings and short histories even when the drawer is closed.
+  Click to open the last 30 polls. Hover to compare readings and click a time to pin it. Without a visible dock bar, the window
+  uses the last 150px of the status bar if present. That bar must be the last child of a column containing
+  the tab, with a mod block at most 56px tall in the layout file. The automatic monitor stays out of
+  `layout()` and the layout file. A personal `yuzora-perf` block or float overrides automatic placement,
+  including when hidden. With neither bar nor an explicit monitor, `yuzora-perf.toggle` has no target.
 - `yuzora:perf`: `tick(focused)` samples on a worker thread (at most once every 1.5 s, whatever the number of
   callers) and `state()` reads the last sample without sampling: `{snapshot: {total, app, core, tools, core_pid,
-  core_error}, health: {attempts, failures, empty, skipped, last_error}, cost}`. Each category is
+  core_error}, health: {attempts, failures, empty, skipped, last_error}, cost, history}`. Each history point
+  contains a millisecond timestamp `at`, an `outcome`, a `partial` flag and total `usage` (null for gaps). Each category is
   `{cpu, memory, count}`: cpu is one core = 100, summed; memory is RSS in bytes. The categories add up to total.
 <!-- yuzora:lane:L8:end -->
 

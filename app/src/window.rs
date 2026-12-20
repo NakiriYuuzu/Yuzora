@@ -11,6 +11,7 @@ mod movable;
 mod pane_drag;
 mod pane_size;
 mod titlebar;
+mod yuzora_chat; // yuzora(chat): each pane owns its Chat / Terminal surface
 mod yuzora_unsaved; // yuzora(unsaved): a close or quit that would lose unsaved changes asks first
 
 use crate::layout::{Axis, Background as Paint, Content, Divider, Fit, HeaderContent, Kind, Line, Node, PaneFrame, Size as Span};
@@ -160,7 +161,7 @@ const LAYOUTS: &[(&str, &str)] = &[
     ("yuzora", include_str!("../defaults/layouts/yuzora.json")), // yuzora: the default layout
     ("terminals", include_str!("../defaults/layouts/terminals.json")),
     ("win98", include_str!("../defaults/layouts/win98.json")),
-    ("yuzora-chat", include_str!("../defaults/layouts/yuzora-chat.json")), // yuzora: Herdr's main with a chat face
+    ("yuzora-chat", include_str!("../defaults/layouts/yuzora-chat.json")), // yuzora: Herdr's main with per-pane chat
 ];
 
 /// Pictures shipped layouts name as their `preview`, written beside them.
@@ -1516,7 +1517,7 @@ impl AppWindow {
                 }
             }
         }
-        mods.extend(crate::yuzora::perf_chip::slot(&self.chrome, &self.file_chrome)); // yuzora(L8): the resource chip at the status bar's right end, no node of the layout
+        mods.extend(crate::yuzora::perf_chip::slot(&self.chrome, &self.file_chrome)); // yuzora(L8): the monitor belongs to the visible dock or status bar
         if self.shows_tab()
             && let Some(c) = self.model.active_tab()
         {
@@ -1571,7 +1572,7 @@ impl AppWindow {
                 }
             }
         }
-        out.extend(crate::yuzora::perf_chip::slot(&self.chrome, &self.file_chrome)); // yuzora(L8): the chip's copy lives while its status bar shows
+        out.extend(crate::yuzora::perf_chip::slot(&self.chrome, &self.file_chrome)); // yuzora(L8): one copy for the monitor
         // The layout's pane header, shown or not (`pane_frame` says what's drawn now).
         let header = self
             .chrome
@@ -2081,6 +2082,14 @@ impl AppWindow {
     }
 
     fn pane_focus(&self, pane: &str, cx: &App) -> Option<FocusHandle> {
+        if let Some(chat) = self.pane_chat(pane) { // yuzora(chat): only this pane's composer gets the keyboard
+            // restore_focus also looks up the pane underneath a dialog. Its
+            // asynchronous focus command would steal the dialog's keyboard.
+            if !self.overlays.iter().any(|o| o.kind.modal_keys()) {
+                mods::send_command_to(chat.id, "focus");
+            }
+            return None;
+        }
         self.pane_term(pane).map(|t| t.view.read(cx).focus_target(cx))
     }
 
@@ -2960,6 +2969,7 @@ impl AppWindow {
         let folder = folder.or_else(here).unwrap_or_else(|| if on.is_some() { String::new() } else { home() });
         let (space, ctx, pane) = (self.model.fresh_id_on("sp", on), self.model.fresh_id_on("tb", on), self.model.fresh_id_on("p", on));
         let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
+        let argv = self.chat_argv(argv, &folder, on); // yuzora(chat): context for this launch only
         let (addr, folder) = self.spawn(Self::agent_argv(argv.clone(), task, on).or(argv), folder, follow, &space, &ctx, on, size, window)?;
         let ctx_name = ctx_name.map(str::trim).unwrap_or_default();
         let tab = Tab::new(&ctx, ctx_name, &pane, &addr);
@@ -2981,6 +2991,7 @@ impl AppWindow {
         let on = self.machine_of(&space);
         let (ctx, pane) = (self.model.fresh_id_on("tb", on.as_deref()), self.model.fresh_id_on("p", on.as_deref()));
         let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
+        let argv = self.chat_argv(argv, &folder, on.as_deref()); // yuzora(chat): same for a new tab
         let (addr, _) = self.spawn(Self::agent_argv(argv.clone(), task, on.as_deref()).or(argv), folder, follow, &space, &ctx, on.as_deref(), size, window)?;
         self.add_new_tab(&space, Tab::new(&ctx, name.trim(), &pane, &addr), focus);
         Ok(json!({ "space": space, "tab": ctx, "terminal": addr }))
@@ -3026,6 +3037,7 @@ impl AppWindow {
         root.split(&target, axis, Node::block(new.clone(), Content::Terminal { terminal: String::new() }), "initial-size".into());
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
             .and_then(|_| self.initial_size(&root, &new, window));
+        let argv = self.chat_split_argv(argv, &cwd, on.as_deref()); // yuzora(chat): same environment as a tab
         let (addr, _) = self.spawn(argv, cwd, follow, &space, &ctx, on.as_deref(), size, window)?;
         self.model.split(&target, axis, &new, &addr);
         Ok(json!({ "pane": new, "terminal": addr }))
@@ -4440,7 +4452,7 @@ impl AppWindow {
     /// Which copies are on screen, for `<mod>.<command>` (`mods::send_command`).
     fn publish_shown_copies(&self) {
         let (_, shown) = self.visible();
-        mods::set_shown_copies(shown.iter().filter_map(|(s, i)| self.copies.get(s).filter(|c| c.inst == *i)).map(|c| c.id).collect());
+        self.publish_chat_visibility(shown.iter().filter_map(|(s, i)| self.copies.get(s).filter(|c| c.inst == *i)).map(|c| c.id).collect()); // yuzora(chat): notify newly hidden panes
     }
 
     /// Closes an overlay; a kept window stays closed on the next start too.
@@ -4881,7 +4893,7 @@ impl AppWindow {
         }
         if let Some(p) = &self.focused_pane {
             // Pane selection survives an input, float or dialog taking the keyboard.
-            if self.pane_term(p).is_some_and(|t| !t.view.read(cx).owns_keyboard_focus(window, cx)) {
+            if self.pane_chat(p).is_none() && self.pane_term(p).is_some_and(|t| !t.view.read(cx).owns_keyboard_focus(window, cx)) { // yuzora(chat): the composer holds focus
                 return out;
             }
             if let Some(c) = self.model.active_tab()
@@ -5016,6 +5028,7 @@ impl AppWindow {
         if let Some(v) = veil {
             body = body.child(veil_layer(v));
         }
+        if self.pane_chat(&n.id).is_some() { return finish(el.child(body)) } // yuzora(chat): the surface includes the strip
         let Some(h) = &f.header else { return finish(el.child(body)) };
         let mut head = div().flex_none().h(settings::z(pane_size::header_height(h))).w_full().flex();
         if h.program_background && f.radius.unwrap_or(0.) == 0. && n.radius.unwrap_or(0.) == 0.
@@ -5173,12 +5186,12 @@ impl AppWindow {
                                 cx.notify();
                             }
                         }))
-                        .child(shown_terminal(&t.view, cx))
+                        .child(self.pane_surface(&n.id, t, cx)) // yuzora(chat): draw this frame's selected surface
                         .into_any_element()
                 }
                 None => div().into_any_element(),
             },
-            Content::Mod { .. } => crate::yuzora::perf_chip::beside(self.render_slot(&n.id, cx), crate::yuzora::perf_chip::at(&self.chrome, &n.id, |k| self.copies.contains_key(k)).map(|k| self.render_slot(&k, cx))), // yuzora(L8): the resource chip at a status bar's right end
+            Content::Mod { .. } => crate::yuzora::perf_chip::beside(&n.id, self.render_slot(&n.id, cx), crate::yuzora::perf_chip::at(&self.chrome, &n.id, |k| self.copies.contains_key(k)).map(|k| self.render_slot(&k, cx))), // yuzora(L8): bottom of the right dock, or end of a status bar
             Content::Agent { .. } => match self.shown_agent() {
                 Some(addr) => match self.agent_view(&n.id, &addr) {
                     Some(t) => div().size_full().child(shown_terminal(&t.view, cx)).into_any_element(),
@@ -5490,6 +5503,10 @@ impl AppWindow {
                 .when(o.layout.is_none() && o.kind.modal_keys(), |d| d.key_context("Overlay"))
                 .when(sized(o.size.width), |d| d.w(w))
                 .when(sized(o.size.height), |d| if o.fit { d.max_h(h) } else { d.h(h) })
+                // yuzora(chat): keep the fixed photo dialog inside a smaller window, including after a resize.
+                .when(self.copies.get(&o.slot).is_some_and(|c| c.inst.name == "yuzora-chat-image"), |d| {
+                    d.max_w((viewport.width - inset * 2.0).max(px(1.0))).max_h((viewport.height - inset * 2.0).max(px(1.0)))
+                })
                 .when(!o.bare, |d| d.bg(c("popover")).border_1().border_color(c("border")).rounded(settings::z(8.0)).shadow_lg())
                 .overflow_hidden()
                 .when(o.kind == OverlayKind::Toast && !fit_toast, |d| d.flex_none())
@@ -5578,9 +5595,11 @@ impl AppWindow {
         let (update_pill_slot, update_pill) = self.render_update_pill(cx).map(|body| OverlaySlot::new(body, None)).unzip();
         // The padding gives the cards' shadows room while keeping their positions.
         let shadow = px(16.0);
+        // yuzora(L8): leave both dock readings and the chat controls visible under notifications.
+        let bottom = inset + crate::yuzora::perf_chip::notification_gap(&self.chrome, |k| self.copies.contains_key(k)).min(viewport.height * 0.4);
         windows.push(
-            div().absolute().right(inset).bottom(inset)
-                .max_h((viewport.height - inset * 2.0).max(px(0.0)))
+            div().absolute().right(inset).bottom(bottom)
+                .max_h((viewport.height - inset - bottom).max(px(0.0)))
                 .flex().flex_col().items_end().gap(gap)
                 .children(update_error_slot)
                 .when(!toasts.is_empty(), |layer| layer.child(
@@ -9185,9 +9204,10 @@ export default class Probe extends View {
 
     include!("window/pane_size_tests.rs");
     include!("window/overlay_motion_tests.rs"); // yuzora(motion): the arrival of dialogs, popups and toasts
+    include!("window/yuzora_chat_tests.rs"); // yuzora(chat): one surface per terminal, independent of focus
     include!("window/yuzora_pane_list_tests.rs"); // yuzora(v0.1.0 files-open): what panes() lists of a pane not started, and a pane replaced in place
     include!("window/yuzora_dock_tests.rs"); // yuzora(dock): the right dock never reaches a layout file
-    include!("window/yuzora_perf_chip_tests.rs"); // yuzora(L8): the resource chip at the right end of a status bar
+    include!("window/yuzora_perf_chip_tests.rs"); // yuzora(L8): the monitor in the dock or status bar
     include!("window/yuzora_unsaved_tests.rs"); // yuzora(unsaved): a person's close asks before unsaved changes are lost
 
     /// What a `{"command":"tab.move","args":{"by":-1}}` key runs.

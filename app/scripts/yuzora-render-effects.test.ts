@@ -357,6 +357,8 @@ const UNSUPPORTED_REVIEWED: Record<string, string> = {
   "frame/welcome/welcome/main.js#Welcome.render:this as a value": "the same expression: this is the receiver of the .call()",
   "yuzora-chat/Chat.diagram:.call()": "Chatd.call, a request to the chat's sidecar (chatd.js), not Function.prototype.call: asked once per diagram and colors (kept in this.mmd), and the reply notifies after its await",
   "yuzora-chat/Chat.poke:a call through a variable: w": "the resolver of the promise Chat.run awaits (this.wake): its loop goes on in a later task, after the frame",
+  "yuzora-chat/Chat.thread:this as a value": "chatRow reads the thread, Markdown cache and expansion state. List actions run only on item events.",
+  "yuzora-chat/Chat.render:this as a value": "composer reads the pane state to build controls. Picking a file, sending and answering only run inside event handlers.",
 };
 
 test("a call the scanner cannot follow, found in a Yuzora render, has been read by hand", () => {

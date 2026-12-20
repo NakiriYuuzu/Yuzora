@@ -1,6 +1,6 @@
 [package]
 name = "yuzora-chat"
-description = "The yuzora-chat layout's sidecar: reads an agent's own session and screen (Antigravity, Claude Code, Codex, pi) and serves them to the chat view. Runs as a child of the Yuzora executable (inside it on Windows)."
+description = "The shared service for Yuzora's chat panes. Reads the active Antigravity, Claude Code, Codex or pi session and terminal screen."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

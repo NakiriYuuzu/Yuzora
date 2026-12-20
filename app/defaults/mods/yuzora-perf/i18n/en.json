@@ -12,6 +12,21 @@
     "open": "Click for details"
   },
   "title": "Resource usage",
+  "mem_short": "MEM",
+  "details": "Sampling details",
+  "history": "Hover to compare readings · Click to pin",
+  "pinned": "Pinned at {time}",
+  "waiting": "Sampling",
+  "live": "Live",
+  "paused": "Paused",
+  "partial": "Partial",
+  "unavailable": "Unavailable",
+  "point": {
+    "ok": "Recorded",
+    "failed": "Sampling failed",
+    "empty": "No reading",
+    "skipped_no_focus": "Window inactive"
+  },
   "close": "Close resource usage",
   "scope": "This computer only: the Yuzora app, the tools it starts, and its herdr-core with the terminals and agents in it. Remote (SSH) Spaces are not measured.",
   "memory": "Memory",

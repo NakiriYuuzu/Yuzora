@@ -260,8 +260,13 @@ impl Look for Local {
 
     fn heads(&self, jobs: &[(Shape, PathBuf)]) -> Vec<Vec<(String, String)>> {
         let head = |p: &Path| -> Option<String> {
-            let text = std::fs::read_to_string(p).ok()?;
-            Some(text.chars().take(8192).collect())
+            use std::io::Read;
+            if !p.is_file() {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            std::fs::File::open(p).ok()?.take(8192).read_to_end(&mut bytes).ok()?;
+            Some(String::from_utf8_lossy(&bytes).into_owned())
         };
         jobs.iter()
             .map(|(shape, root)| {

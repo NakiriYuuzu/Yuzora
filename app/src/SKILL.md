@@ -54,6 +54,13 @@ herdr-app do agent.select --index 3
 `agent.select` uses the same navigation order as `agent.next` (1 = first).
 In `keys.json`, `agent.select:3` selects the third agent in that order.
 
+<!-- yuzora(chat): -->
+With `herdr-app do layout.switch --name yuzora-chat`, use
+`herdr-app do pane.focus --terminal t7` to target a Claude Code, Antigravity,
+Codex or pi pane. Then `herdr-app do yuzora-chat.chat` shows its conversation.
+`yuzora-chat.terminal` and `yuzora-chat.toggle` also affect only the focused pane.
+<!-- /yuzora(chat) -->
+
 For a remote space:
 
 ```sh

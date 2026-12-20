@@ -19,7 +19,7 @@ v0.1.0-beta.2 以 [herdr-app](https://github.com/herdrdev/herdr-app)（Rust＋GP
 | `app/src/` | herdr-app 殼（上游）。`app/src/yuzora/mod.rs` 是 Yuzora 唯一整合點：品牌常數、外連開關、掛上所有 `yuzora:*` HostModule；同目錄另有 lane glue（`shell.rs`、`herdr_compat.rs`、`release/` 更新通道與 manifest 驗證） |
 | `app/crates/yuzora-core/` | 共用層：app home、`hc exec --on` 遠端執行、keyring、i18n、Yuzora 設定、mod 探索、design tokens、beta.1 資料遷移框架（`migrate`） |
 | `app/crates/yuzora-{shell,git,db,ssh,files,settings,perf}/` | 各 lane 的原生層；各自提供 `host_module()`（JS `import … from "yuzora:<name>"`） |
-| `app/crates/yuzora-chat/` | 聊天 layout（`app/defaults/layouts/yuzora-chat.json`，mods `yuzora-chat`、`yuzora-chat-pane`）的 sidecar：讀 agent 的 session，由 app 執行檔以 `--yuzora-chatd` 啟動（`app/src/main.rs`），不是 HostModule；Windows 不啟動。上游改動只有 `terminal.send_text`（聊天把打的字放回 agent 的輸入框）：`app/src/terminal.rs`、`app/src/window.rs`、`app/src/commands.rs` 與 `app/defaults/AGENTS.md` 各一處，標 `yuzora(chat)` |
+| `app/crates/yuzora-chat/` | `yuzora-chat` layout 的聊天服務。各 pane 使用獨立 mod 副本與連線，透過 `app/src/yuzora/chat.rs` 的 `yuzora:chat` 共用行程內服務。Mermaid 仍交給 `--yuzora-chatd` 子行程。顯示與焦點切換見 `app/src/window/yuzora_chat.rs`，上游掛點標 `yuzora(chat)`。兩個 chat mod 的 `header.js` 要同步。操作和測試見 `docs/beta2/chat.md` |
 | `app/defaults/mods/yuzora-*` | Yuzora 的 JS mods（側欄模式、模式列、狀態列、tool panes、設定頁）；i18n 在各 mod 的 `i18n/en.json`（介面只有英文） |
 | `app/defaults/layouts/yuzora.json` | 新安裝的預設 layout（248px 側欄＋5 模式 stack＋右側 tab 區與狀態列） |
 | `app/defaults/themes/yuzora-{dark,light}.json`、`app/defaults/yuzora/tokens.json` | 深淺兩套 theme 色名與 theme 沒有的設計 tokens（`light` 區塊是淺色覆寫值） |
@@ -138,7 +138,7 @@ scripts/yuzora/package             # release build 並打包到 dist/（YUZORA_P
 #### L8 效能監控
 
 - 文件：`docs/beta2/perf.md`。mod：`yuzora-perf`（右下角 chip＋popover，指令 `yuzora-perf.toggle`）；crate `yuzora-perf`（`tick()`、`state()`）。
-- 沒有自己放 `yuzora-perf` 的 layout，chip 由視窗在畫狀態列時畫在它的右端（`app/src/yuzora/perf_chip.rs`；哪個 block 是狀態列見 `docs/beta2/perf.md`「放置」），沒有狀態列就沒有 chip。chip 不是 layout 的節點：不要把它放進樹，檔案、`.state` 與 `layout()` 都不能出現它。
+- 沒有自己放 `yuzora-perf` 的 layout，由視窗將監視器畫在右側工具列最下方。沒有可見工具列才用狀態列右端（`app/src/yuzora/perf_chip.rs`，見 `docs/beta2/perf.md`「放置」）。自動加入的監視器不進 layout 樹、檔案、`.state` 或 `layout()`。
 - 聚合與分類在 `app/crates/yuzora-perf/src/tree.rs`（純函式＋單元測試）。三類加總＝總量是不變式，改分類先改測試。
 - herdr-core 的 server 在行程樹裡的位置不固定（由 app 的 `hc connect` 啟動時是 app 的孫行程，否則在 launchd 底下），也可能同時有好幾個。一律用 app 的 `hc server status --json` 取 `pid` 與 `holders` 辨識；只在 app 底下有 `hc` 子行程時才問，因為沒有 core 時 `hc server status` 會自己啟動一個。
 - 取樣只在 worker thread。量單次取樣成本：用 app 的隔離環境變數執行 `cargo run --release -p yuzora-perf --example cost -- <app pid>`。
