@@ -25,7 +25,10 @@ pub(super) fn read(screen: &str) -> Option<Value> {
         return None;
     }
     let hint = body[foot.saturating_sub(1)..].join(" ").to_lowercase();
-    if !hint.contains("esc") || !(hint.contains("select") || hint.contains("default") || hint.contains("to save")) {
+    let more_models = title == "Select model" && (hint.contains("to expand") || hint.contains("to collapse"));
+    if !hint.contains("esc")
+        || !(more_models || hint.contains("select") || hint.contains("default") || hint.contains("to save"))
+    {
         return None;
     }
     let list = &body[..foot];
@@ -41,14 +44,39 @@ pub(super) fn read(screen: &str) -> Option<Value> {
     if track {
         p["track"] = json!(true);
     }
-    if hint.contains("s session") || hint.contains("s to use this session only") {
+    // Claude replaces its session shortcut with "enter to expand/collapse"
+    // on the disclosure row. Every model still uses the session shortcut.
+    if title == "Select model"
+        && let Some(i) = options.iter().position(|s| disclosure(s))
+    {
+        p["disclosure"] = json!(i);
+    }
+    if more_models && p["disclosure"] != sel {
+        return None;
+    }
+    if more_models || hint.contains("s session") || hint.contains("s to use this session only") {
         p["sessionOnly"] = json!(true);
     }
     if let Some(warning) = list.iter().find(|l| l.trim().starts_with('⚠')) {
         p["note"] = json!(warning.trim());
     }
-    if list.iter().any(|l| matches!(l.trim(), "↑" | "↓") || l.trim().ends_with(" more")) {
+    if title.starts_with("Scope:") && list.iter().any(|l| l.trim_start().starts_with("tab scope")) {
+        p["scope"] = json!(true);
+    }
+    let mut above = list.iter().any(|l| scroll_marker(l) == Some('↑'));
+    let mut below = list.iter().any(|l| scroll_marker(l) == Some('↓'));
+    if title.starts_with("Scope:")
+        && let Some((pos, total)) = list.iter().find_map(|l| counter(l))
+    {
+        above = pos > sel + 1;
+        below = total - pos > options.len() - 1 - sel;
+        p["position"] = json!(pos);
+        p["total"] = json!(total);
+    }
+    if above || below {
         p["more"] = json!(true);
+        p["above"] = json!(above);
+        p["below"] = json!(below);
     }
     Some(p)
 }
@@ -74,23 +102,48 @@ fn track_choices(lines: &[&str]) -> Option<(Vec<String>, usize)> {
     Some((options, sel))
 }
 
+fn counter(line: &str) -> Option<(usize, usize)> {
+    let (pos, total) = line.trim().strip_prefix('(')?.strip_suffix(')')?.split_once('/')?;
+    let (pos, total) = (pos.parse().ok()?, total.parse().ok()?);
+    (pos > 0 && pos <= total).then_some((pos, total))
+}
+
+fn scroll_marker(line: &str) -> Option<char> {
+    let line = line.trim();
+    let arrow = line.chars().next()?;
+    (matches!(arrow, '↑' | '↓') && (line.len() == arrow.len_utf8() || line.ends_with(" more"))).then_some(arrow)
+}
+
 // pi draws an arrow at the cursor and a separate check by the current model.
+// A long model label can wrap at column zero, including its [provider].
 fn pi_choices(lines: &[&str]) -> Option<(Vec<String>, usize)> {
     let at = lines.iter().position(|l| l.trim_start().starts_with('→'))?;
-    let option = |s: &str| {
-        let s = s.trim_start();
-        s.starts_with('→') || s.starts_with('✓') || (!s.is_empty() && !is_rule(s))
-    };
+    let option =
+        |s: &str| !s.trim().is_empty() && !s.trim_start().starts_with('>') && !is_rule(s) && counter(s).is_none();
     let mut first = at;
-    while first > 0 && option(lines[first - 1]) && lines[first - 1].trim() != ">" {
+    while first > 0 && option(lines[first - 1]) {
         first -= 1;
     }
-    let options = lines[first..]
-        .iter()
-        .take_while(|s| option(s))
-        .map(|s| s.trim().trim_start_matches('→').trim().to_string())
-        .collect();
-    Some((options, at - first))
+    let mut options = Vec::<String>::new();
+    let mut sel = None;
+    for &line in lines[first..].iter().take_while(|s| option(s)) {
+        if let Some(label) = line.trim().strip_prefix('→') {
+            sel = Some(options.len());
+            options.push(label.trim().to_owned());
+        } else if depth(line) < 2 && !line.trim_start().starts_with('✓') {
+            if let Some(label) = options.last_mut() {
+                label.push(' ');
+                label.push_str(line.trim());
+            }
+        } else {
+            options.push(line.trim().to_owned());
+        }
+    }
+    Some((options, sel?))
+}
+
+fn disclosure(label: &str) -> bool {
+    label.strip_prefix(['▸', '▾']).is_some_and(|text| text.trim() == "More models")
 }
 
 fn rows(lines: &[&str], agy: bool) -> Option<(Vec<String>, usize)> {
@@ -100,14 +153,14 @@ fn rows(lines: &[&str], agy: bool) -> Option<(Vec<String>, usize)> {
     let mut selected = None;
     for (i, &line) in lines.iter().enumerate() {
         let text = marked(line).map_or(line.trim(), |(_, s)| s);
-        if text.is_empty() || is_rule(text) || text.starts_with("Search:") {
+        if text.is_empty() || is_rule(text) || text.starts_with("Search:") || scroll_marker(line).is_some() {
             continue;
         }
         if text.starts_with("Effort ") || text.contains("←/→") || text.starts_with("Keyboard:") {
             break;
         }
         let label = strip_number(text);
-        if i == at || (agy && depth(line) == indent) || text.starts_with('▸') || text != label {
+        if i == at || (agy && depth(line) == indent) || disclosure(text) || text != label {
             if i == at {
                 selected = Some(options.len());
             }

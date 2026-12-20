@@ -4,7 +4,7 @@ import { ChatImage } from "yuzora:chat";
 import { icon } from "./ui.js";
 import { contextMeter } from "./ai-context-meter.js";
 import { modelButton, modelSelector, liveSelector } from "./ai-model-selector.js";
-import { selectorKind, isPicture } from "./controls.js";
+import { selectorKind, isPicture, modelWindow } from "./controls.js";
 import { isApproval, toolApproval } from "./ai-tool-approval.js";
 import { messageQueue } from "./ai-message-queue.js";
 
@@ -66,7 +66,8 @@ function question(chat, p, t) {
 export function composer(chat, t, ready) {
   const m = chat.menu, s = chat.state, files = chat.files();
   const typed = chat.input.value(), held = chat.heldText();
-  const keys = m ? "YzcMenu" : !typed && ((s?.panel && !s.panel.auth) || s?.prompt?.selector) ? "YzcPanel" : s?.prompt && !typed ? "YzcPrompt"
+  const prompt = s?.prompt, model = !s?.panel && prompt?.selector === "model";
+  const keys = model ? "YzcModel" : m ? "YzcMenu" : !typed && ((s?.panel && !s.panel.auth) || prompt?.selector) ? "YzcPanel" : prompt && !typed ? "YzcPrompt"
     : !typed || chat.step ? "YzcHist" : "YzcComposer";
   let box = v_flex().id("yzc-composer").w_full().rounded(18).border_1()
     .border_color(chat.inputFocused ? t.focus : t.border).bg(t.surface).shadow_sm().key_context(keys)
@@ -76,12 +77,17 @@ export function composer(chat, t, ready) {
     .on_action("yzc_menu_close", (_e, cx) => { chat.closeMenu(); cx.notify(); })
     .on_action("yzc_hist_prev", (_e, cx) => { chat.recall(-1); cx.notify(); })
     .on_action("yzc_hist_next", (_e, cx) => { chat.recall(1); cx.notify(); });
-  const prompt = s?.prompt;
   for (let n = 1; n <= 9; n++) {
     box = box.on_action("yzc_answer_" + n, (_e, cx) => { chat.answer(n - 1, prompt); cx.notify(); });
   }
-  for (const key of ["up", "down", "left", "right", "space", "pageup", "pagedown"]) {
-    box = box.on_action("yzc_panel_" + key, (_e, cx) => { chat.keys([key]); cx.notify(); });
+  for (const key of ["up", "down", "left", "right", "space", "pageup", "pagedown", "tab"]) {
+    box = box.on_action("yzc_panel_" + key, (_e, cx) => {
+      if (model) {
+        const page = modelWindow(prompt, chat.paneHeight).count;
+        chat.moveModel(prompt, { up: -1, down: 1, pageup: -page, pagedown: page, tab: "scope" }[key]);
+      } else if (key !== "tab") chat.keys([key]);
+      cx.notify();
+    });
   }
   box = box.when(!ready, (el) => el.opacity(0.65))
     .when(Boolean(held) || chat.pasting > 0, (el) => el.child(chat.heldView(held, t)))
@@ -90,7 +96,8 @@ export function composer(chat, t, ready) {
   const options = s?.panel ? chat.panelCard(s.panel, t) : s?.prompt ? question(chat, s.prompt, t) :
     chat.selector ? modelSelector(chat, t) : m?.items.length || m?.kind === "skill" ? chat.menuView(m, t) : null;
   return v_flex().w_full().min_w(0).gap(8)
-    .when(Boolean(options), (el) => el.child(div().id("yzc-options").w_full().max_h(Math.max(96, Math.min(385, (chat.paneHeight || 720) - 225)))
+    .when(model, (el) => el.child(options))
+    .when(!model && Boolean(options), (el) => el.child(div().id("yzc-options").w_full().max_h(Math.max(96, Math.min(385, (chat.paneHeight || 720) - 225)))
       .overflow_y_scrollbar().child(options)))
     .when(Boolean(chat.notice), (el) => el.child(h_flex().px(12).py(6).gap(8).items_center().rounded(10).bg(t.warning + "14")
       .text_size(12).text_color(t.warning).child(div().flex_1().min_w(0).child(chat.notice))

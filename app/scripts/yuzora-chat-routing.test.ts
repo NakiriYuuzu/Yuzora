@@ -115,6 +115,72 @@ test("the Codex skill picker rejects stale panes, shell syntax and non-Codex har
   expect(c.menu).toBeNull();
 });
 
+test("wheel gestures follow the live model cursor across pages without selecting a model", async () => {
+  const { c, bind, input, requests } = setup("A");
+  const b = await bind("A");
+  b.commands.resolve({ items: [] });
+  await b.done;
+  input.set_value("a draft");
+  const page = (offset: number) => ({ selector: "model", q: "Select Model and Effort", sel: 2, below: true,
+    options: [1, 2, 3].map((i) => "Model " + (i + offset)) });
+  const show = (prompt: any) => c.onEvent({ ev: "live", prompt });
+  const wheel = (y: number, mouse = false) => c.modelWheel(c.state.prompt, { delta: { y }, delta_lines: mouse ? { y } : undefined });
+  show(page(0));
+  wheel(-18);
+  wheel(10);
+  wheel(0);
+  expect(requests).toHaveLength(0);
+  wheel(-18);
+  wheel(-18);
+  wheel(-1, true);
+  wheel(-1, true);
+  show(page(0));
+  expect(requests).toHaveLength(1);
+  const first = requests.shift();
+  expect(first.op).toBe("navigate");
+  expect(first.args).toEqual({ terminal: "A", prompt: page(0), step: 1 });
+  first.resolve({ ok: true });
+  await Promise.resolve();
+  show(page(1));
+  expect(requests.shift().args).toEqual({ terminal: "A", prompt: page(1), step: 1 });
+  show({ ...page(2), below: false });
+  wheel(-1, true);
+  expect(requests).toHaveLength(0);
+  wheel(1, true);
+  expect(requests.shift().args.step).toBe(-1);
+  wheel(1, true);
+  show({ q: "Allow?", options: ["Yes", "No"], sel: 1 });
+  wheel(1, true);
+  expect(requests).toHaveLength(0);
+  expect(input.value()).toBe("a draft");
+});
+
+test("limits, scope, stale menus and pane changes keep navigation separate from confirmation", async () => {
+  const { c, bind, requests } = setup("A");
+  const b = await bind("A");
+  b.commands.resolve({ items: [] });
+  await b.done;
+  const p = { q: "Scope: all | scoped", selector: "model", scope: true, sel: 0, options: ["A", "B"], position: 52, total: 53 };
+  c.onEvent({ ev: "live", prompt: p });
+  c.moveModel(p, 7);
+  expect(requests.shift().args.step).toBe(1);
+  const end = { ...p, position: 53, sel: 1 };
+  c.onEvent({ ev: "live", prompt: end });
+  c.moveModel(end, 1);
+  c.moveModel(p, -1);
+  expect(requests).toHaveLength(0);
+  c.moveModel(end, "scope");
+  expect(requests.shift().args.step).toBe("scope");
+  const next = { ...p, position: 1, total: 2 };
+  c.onEvent({ ev: "live", prompt: next });
+  c.moveModel(next, -1);
+  c.answer(1, next);
+  expect(requests.shift()).toMatchObject({ op: "answer", args: { answer: 1, terminal: "A", prompt: next } });
+  c.swap("B");
+  c.moveModel(next, 1);
+  expect(requests).toHaveLength(0);
+});
+
 test("tool rows show live calls, then only the final result, with independent manual disclosures", () => {
   const { c } = setup("A");
   c.swap("A");
@@ -147,6 +213,24 @@ test("tool rows show live calls, then only the final result, with independent ma
   expect(rows()).toHaveLength(1);
   click(c.rows({}).find((r: any) => r.key === "e1"));
   expect(expanded()).toEqual(["a", "d"]);
+});
+
+test("the first visible reply folds completed calls once and a later tool can still open", () => {
+  const { c } = setup("A");
+  const group = (i: number, s: string) => ({ i, k: "tools", tools: [{ ti: "Read", s }] });
+  const groups = () => c.rows({}).filter((r: any) => r.kind === "tools");
+  const open = () => groups().map((r: any) => r.expanded);
+  c.entries = [group(0, "ok"), { i: 1, k: "thinking" }, group(2, "ok"), { i: 3, k: "assistant", t: " " }];
+  expect(open()).toEqual([true, true]);
+  c.entries[3] = { i: 3, k: "assistant", t: "A" };
+  expect(open()).toEqual([false, false]);
+  c.clickRow("e2", cx, groups()[1]);
+  c.entries[3] = { i: 3, k: "assistant", t: "An answer" };
+  expect(open()).toEqual([false, true]);
+  c.entries.push(group(4, "run"), { i: 5, k: "assistant", images: ["file"] });
+  expect(open()).toEqual([false, true, true]);
+  c.entries[4] = group(4, "ok");
+  expect(open()).toEqual([false, true, false]);
 });
 
 test("starting a new turn folds old groups and reopening a group shows its last result", () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { addFiles, effortCommand, fileContent, messageWithFiles, pastedImage, selectorKind } from "../defaults/mods/yuzora-chat/controls.js";
+import { addFiles, effortCommand, fileContent, messageWithFiles, modelStep, modelWindow, pastedImage, selectorKind } from "../defaults/mods/yuzora-chat/controls.js";
 
 // Pure decisions used by the native components, without loading GPUI in Bun.
 function decision(module: string, name: string) {
@@ -33,6 +33,22 @@ test("only recognised picker protocols navigate the real agent", () => {
   expect(selectorKind(p)).toBeNull();
   expect(selectorKind({ ...p, selector: "model" })).toBe("Model");
   expect(selectorKind({ ...p, selector: "effort" })).toBe("Reasoning effort");
+});
+
+test("a short pane keeps the cursor visible and moving through all pages never wraps", () => {
+  for (const height of [290, 420, 840]) {
+    const total = 53;
+    for (let position = 1; position <= total; position++) {
+      const offset = Math.min(Math.max(0, position - 6), total - 10);
+      const options = Array.from({ length: 10 }, (_, i) => "Model " + (offset + i + 1));
+      const p = { options, position, total, sel: position - offset - 1 };
+      const { start, count } = modelWindow(p, height);
+      expect(count).toBe(height === 290 ? 1 : height === 420 ? 3 : 7);
+      expect(p.options.slice(start, start + count)).toContain("Model " + position);
+      expect(position + modelStep(p, count)).toBe(Math.min(total, position + count));
+      expect(position + modelStep(p, -count)).toBe(Math.max(1, position - count));
+    }
+  }
 });
 
 test("permissions and ordinary questions stay distinct", () => {

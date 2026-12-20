@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { icon } from "./ui.js";
-import { effortCommand } from "./controls.js";
+import { effortCommand, modelWindow } from "./controls.js";
 
 function glyph(name, color) {
   return svg(icon(name)).size(14).flex_none().text_color(color);
@@ -64,28 +64,39 @@ function track(chat, p, t) {
 }
 
 export function liveSelector(chat, p, title, t) {
+  const model = p.selector === "model";
+  const { start, count } = model ? modelWindow(p, chat.paneHeight) : { start: 0, count: p.options.length };
   const slider = (p.track || p.q === "Thinking Level") && (chat.paneWidth || 500) >= 48 * p.options.length + 50;
-  const step = (key, label) => div().id("yzc-picker-" + key).px(8).py(3).rounded(8).cursor_pointer()
-    .hover((d) => d.bg(t.hover)).on_click(() => chat.keys([key])).child(label);
+  const step = (key, label, delta) => div().id("yzc-picker-" + key).px(7).py(3).rounded(8).cursor_pointer()
+    .hover((d) => d.bg(t.hover)).on_click(() => model ? chat.moveModel(p, delta) : chat.keys([key])).child(label);
   const choice = (label, j) => {
-    const [name, ...rest] = label.replace(/[✓✔]/g, "").trim().replace(/^▸\s*/, "").split(/\s{2,}/);
+    const disclosure = j === p.disclosure;
+    const [name, ...rest] = label.replace(/[✓✔]/g, "").trim().replace(/^[▸▾]\s*/, "").replace(/ (\[[^\]]+\])$/, "  $1").split(/\s{2,}/);
+    const symbol = disclosure ? (label.startsWith("▾") ? "chevron-down" : "chevron-right") : model ? "sparkle" : "effort";
     return h_flex().id("yzc-opt-" + j).w_full().gap(10).px(10).py(8).rounded(12).tooltip(label)
+      .when(model, (d) => d.h(46).flex_none().py(4))
       .items_center().cursor_pointer().when(p.sel === j, (d) => d.bg(t.shell)).hover((d) => d.bg(t.hover))
       .on_click((_e, cx) => { chat.answer(j, p); cx.notify(); })
-      .child(glyph(title === "Model" ? "sparkle" : "effort", t.muted))
+      .child(glyph(symbol, t.muted))
       .child(v_flex().min_w(0).flex_1().gap(2)
-        .child(div().text_size(13).font_medium().text_color(t.foreground).child(name))
+        .child(div().truncate().text_size(13).font_medium().text_color(t.foreground).child(name))
         .when(rest.length > 0, (d) => d.child(div().truncate().text_size(12).text_color(t.dim).child(rest.join(" ")))))
-      .when(p.sel === j, (d) => d.child(glyph("check", t.foreground)));
+      .when(!disclosure && p.sel === j, (d) => d.child(glyph("check", t.foreground)));
   };
-  return v_flex().w_full().max_w(320).gap(1).p(4).rounded(16).bg(t.popover).border_1().border_color(t.border).shadow_md()
+  return v_flex().w_full().max_w(model ? 368 : 320).gap(1).p(4).rounded(16).bg(t.popover).border_1().border_color(t.border).shadow_md()
+    .when(model, (d) => d.id("yzc-model-list").on_scroll_wheel((e, cx) => {
+      cx.stop_propagation();
+      chat.modelWheel(p, e);
+    }))
     .child(h_flex().px(9).h(32).gap(5).items_center().text_color(t.muted).text_size(12)
       .child(div().min_w(0).flex_1().truncate().child(title))
+      .when(Boolean(p.total), (d) => d.child(div().text_size(11).text_color(t.dim).child(p.position + " / " + p.total)))
+      .when(p.scope, (d) => d.child(step("scope", "Scope ⇥", "scope").tooltip("Toggle all or scoped models (Tab)")))
       .when(p.sessionOnly, (d) => d.child(div().text_size(11).text_color(t.dim).child("This session")))
-      .when(p.more, (d) => d.child(step("up", "↑")).child(step("down", "↓")))
+      .when(p.more || count < p.options.length, (d) => d.child(step("up", "↑", -1)).child(step("down", "↓", 1)))
       .child(div().id("yzc-picker-close").p(4).rounded(8).cursor_pointer().hover((d) => d.bg(t.hover))
         .on_click(() => chat.keys(["esc"])).child(glyph("x", t.muted))))
     .when(Boolean(p.note), (d) => d.child(div().px(9).pb(5).text_size(12).text_color(t.warning).child(p.note)))
     .when(slider, (d) => d.child(track(chat, p, t)))
-    .when(!slider, (d) => d.children(p.options.map(choice)));
+    .when(!slider, (d) => d.children(p.options.slice(start, start + count).map((label, i) => choice(label, start + i))));
 }

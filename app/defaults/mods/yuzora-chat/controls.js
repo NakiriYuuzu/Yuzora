@@ -16,6 +16,24 @@ export function selectorKind(prompt) {
   return null;
 }
 
+// The CLI only exposes its visible page. Clip it around the live cursor,
+// keeping indices relative to that page so a click selects the exact row.
+export function modelWindow(p, height) {
+  const room = Math.min(385, (height || 720) - 225) - 44 - (p.note ? 24 : 0);
+  const count = Math.min(p.options.length, Math.max(1, Math.floor(room / 47)));
+  const start = Math.max(0, Math.min(p.sel - Math.floor(count / 2), p.options.length - count));
+  return { start, count };
+}
+
+// pi reports an absolute position. For a CLI that only shows an arrow at
+// the edge, discover one more row before going farther to avoid wrapping.
+export function modelStep(p, delta) {
+  const down = delta > 0;
+  const limit = p.position ? (down ? p.total - p.position : p.position - 1)
+    : down ? p.options.length - p.sel - 1 + (p.below ? 1 : 0) : p.sel + (p.above ? 1 : 0);
+  return Math.sign(delta) * Math.min(Math.abs(delta), limit, 8);
+}
+
 // The same UTF-16 offsets that TextareaState and String.slice use. A skill
 // can occur inside a sentence and may be namespaced by a plugin.
 export function skillAt(value, cursor) {

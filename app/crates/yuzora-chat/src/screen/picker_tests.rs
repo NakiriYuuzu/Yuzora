@@ -135,6 +135,69 @@ fn pi_arrow_and_current_check_are_independent() {
 }
 
 #[test]
+fn claude_expand_and_collapse_stay_in_the_model_picker_and_never_save_a_default() {
+    let menu = |list: &str, hint: &str| {
+        format!(
+            "  Select model\n  Your pick is the default for new sessions.\n{list}\n  ↑/↓ to navigate · {hint} · esc to cancel"
+        )
+    };
+    let save = "s to use this session only · enter to save";
+    let collapsed = menu("  ❯ 1.  Alpha ✔\n    ▸   More models", save);
+    let expand = menu("    1.  Alpha ✔\n  ❯ ▸   More models", "enter to expand");
+    let collapse = menu("    1.  Alpha ✔\n  ❯ ▾   More models\n    2.  Beta", "enter to collapse");
+    let expanded = menu("    1.  Alpha ✔\n    ▾   More models\n  ❯ 2.  Beta", save);
+    for (s, selected, keys) in [
+        (&collapsed, 0, json!(["down", "enter"])),
+        (&expand, 1, json!(["enter"])),
+        (&collapse, 1, json!(["enter"])),
+        (&expanded, 2, json!(["up", "enter"])),
+    ] {
+        let p = live(s).0;
+        assert_eq!(p["selector"], "model", "{s}");
+        assert_eq!(p["sel"], selected);
+        assert_eq!(p["disclosure"], 1);
+        assert_eq!(crate::answer_keys(&json!({"prompt":p,"answer":1}), s).unwrap(), keys);
+        assert_eq!(crate::answer_keys(&json!({"prompt":p,"answer":0}), s).unwrap()[selected as usize], "s");
+    }
+    assert_eq!(live(&expanded).0["options"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn pi_scroll_counts_only_models_and_preserves_the_cursor_across_wraps() {
+    let s = "Scope: all | scoped\ntab scope (all/scoped)\n\n>\n\n    Alpha (a long label)\n[provider]\n→   Beta\n    Gamma\n  (10/53)\n\n  Model Name: Beta\n  Enter to select · Ctrl+S to set as default ·\nEscape/Ctrl+C to cancel";
+    let p = live(s).0;
+    assert_eq!(p["options"], json!(["Alpha (a long label) [provider]", "Beta", "Gamma"]));
+    assert_eq!(p["sel"], 1);
+    assert_eq!((p["position"].as_u64(), p["total"].as_u64()), (Some(10), Some(53)));
+    assert_eq!(p["scope"], true);
+    assert_eq!(p["above"], true);
+    assert_eq!(p["below"], true);
+    assert_eq!(crate::answer_keys(&json!({"prompt":p,"answer":0}), s).unwrap(), json!(["up", "enter"]));
+    let first = live(&s.replace("10/53", "2/53")).0;
+    assert_ne!(first["above"], true);
+    assert_eq!(first["below"], true);
+    let last = live(&s.replace("10/53", "52/53")).0;
+    assert_eq!(last["above"], true);
+    assert_ne!(last["below"], true);
+}
+
+#[test]
+fn scroll_markers_are_not_choices_or_continuations() {
+    let s = "  Select Model and Effort\n↑\n  1. First      details\n› 2. Another    more detail\n↓\n  enter select · esc back";
+    let p = live(s).0;
+    assert_eq!(p["above"], true);
+    assert_eq!(p["below"], true);
+    assert_eq!(p["sel"], 1);
+    assert_eq!(p["options"], json!(["First      details", "Another    more detail"]));
+    let s = "Switch Model\n  Search:\n\n  ↑ 4 more\n  First\n> Another\n  ↓ 2 more\n  Effort  ◂  ●━━━━◉────○ ▸\nKeyboard: ↑/↓ Navigate  enter Select  esc Go Back";
+    let p = live(s).0;
+    assert_eq!(p["options"], json!(["First", "Another"]));
+    assert_eq!(p["sel"], 1);
+    assert_eq!(p["above"], true);
+    assert_eq!(p["below"], true);
+}
+
+#[test]
 fn wrapped_context_ignores_the_weekly_quota() {
     let s = "› Ask Codex to do anything\n  GPT-6.3-Astra max fast · 428K window · Context 98%\n  left · weekly 92% left\n  ← for agents";
     assert_eq!(usage(s), json!({"ctxPct":2.0,"win":428000.0}));

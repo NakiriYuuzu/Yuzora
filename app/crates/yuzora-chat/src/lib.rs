@@ -273,8 +273,26 @@ fn answer_keys(req: &Value, screen: &str) -> Result<Value, String> {
     };
     let (prev, next) = if prompt["track"] == true { ("left", "right") } else { ("up", "down") };
     let mut keys = vec![if index > sel { next } else { prev }; index.abs_diff(sel) as usize];
-    keys.push(if prompt["sessionOnly"] == true { "s" } else { "enter" });
+    let session = prompt["sessionOnly"] == true && prompt["disclosure"] != index;
+    keys.push(if session { "s" } else { "enter" });
     Ok(json!(keys))
+}
+
+// Wheel events can arrive after the menu closed or changed. Navigation can
+// only move a live model cursor, never confirm a choice or answer a prompt.
+fn model_keys(req: &Value, screen: &str) -> Option<Value> {
+    let (prompt, _) = screen::live(screen);
+    if prompt["selector"] != "model" || prompt != req["prompt"] {
+        return None;
+    }
+    if req["step"] == "scope" && prompt["scope"] == true {
+        return Some(json!(["tab"]));
+    }
+    let step = req["step"].as_i64()?;
+    if step == 0 || !(-8..=8).contains(&step) {
+        return None;
+    }
+    Some(json!(vec![if step > 0 { "down" } else { "up" }; step.unsigned_abs() as usize]))
 }
 
 // A picker isn't a turn. terminal.send waits for one and can retry Enter,
@@ -362,22 +380,27 @@ fn serve_client(s: &Server, client: &Arc<Client>, reader: &mut BufReader<TcpStre
                     Err(e) => json!({"error":e}),
                 });
             }
-            "keys" | "answer" => {
+            "keys" | "answer" | "navigate" => {
                 let r = input_target(&req, hub.terminal_of(client)).and_then(|t| {
                     hub.verify_input(&t)?;
                     hub.look(&t, LOOK_AFTER_KEYS);
-                    let keys = if req["op"] == "answer" {
-                        let shown = hub.rpc("terminal.read", json!({"terminal": t, "lines": 0}))?;
-                        answer_keys(&req, shown["text"].as_str().unwrap_or(""))?
-                    } else {
+                    let keys = if req["op"] == "keys" {
                         req["keys"].clone()
+                    } else {
+                        let shown = hub.rpc("terminal.read", json!({"terminal": t, "lines": 0}))?;
+                        let screen = shown["text"].as_str().unwrap_or("");
+                        if req["op"] == "answer" {
+                            answer_keys(&req, screen)?
+                        } else if let Some(keys) = model_keys(&req, screen) {
+                            keys
+                        } else {
+                            return Ok(json!({"stale": true}));
+                        }
                     };
-                    hub.rpc("terminal.keys", json!({"terminal": t, "keys": keys}))
+                    hub.rpc("terminal.keys", json!({"terminal": t, "keys": keys}))?;
+                    Ok(json!({"ok": true}))
                 });
-                reply(match r {
-                    Ok(_) => json!({"ok": true}),
-                    Err(e) => json!({"error": e}),
-                });
+                reply(r.unwrap_or_else(|e| json!({"error": e})));
             }
             "send" => {
                 // terminal.send waits for the program to be ready; on its own connection, so the
@@ -621,7 +644,7 @@ mod connection {
 
     #[test]
     fn input_requires_an_explicit_target_matching_the_whole_watched_address() {
-        for op in ["send", "keys", "answer", "attachments"] {
+        for op in ["send", "keys", "answer", "navigate", "attachments"] {
             let req = json!({"op": op, "terminal": "build/t1"});
             for target in [None, Some("t1"), Some("other/t1"), Some("build/t2")] {
                 assert!(input_target(&req, target.map(str::to_owned)).is_err());
@@ -629,6 +652,21 @@ mod connection {
             assert!(input_target(&json!({"op": op}), Some("t1".into())).is_err());
             assert_eq!(input_target(&req, Some("build/t1".into())).unwrap(), "build/t1");
         }
+    }
+
+    #[test]
+    fn model_navigation_never_confirms_or_spills_into_another_dialog() {
+        let s = "Scope: all | scoped\ntab scope (all/scoped)\n\n>\n\n→ ✓ Alpha\n    Beta\n\n  Enter to select · Escape to cancel";
+        let req = |step: Value| json!({"prompt":screen::live(s).0, "step":step});
+        assert_eq!(model_keys(&req(json!(1)), s), Some(json!(["down"])));
+        assert_eq!(model_keys(&req(json!("scope")), s), Some(json!(["tab"])));
+        for invalid in [json!(0), json!(-9), json!("enter"), json!("s")] {
+            assert_eq!(model_keys(&req(invalid), s), None);
+        }
+        let other = "Allow editing?\n❯ 1. Yes\n  2. No\nEnter to confirm · Esc to cancel";
+        assert_eq!(model_keys(&req(json!(1)), &s.replace("Beta", "Gamma")), None);
+        assert_eq!(model_keys(&json!({"prompt":screen::live(other).0,"step":1}), other), None);
+        assert_eq!(model_keys(&req(json!(1)), ""), None);
     }
 
     #[test]

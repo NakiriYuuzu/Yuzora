@@ -11,13 +11,13 @@ Run Chat in one pane and a terminal in the next. Each keeps its own session, dra
 ### Added
 
 - **Choose Chat or Terminal per pane.** In the built-in `yuzora-chat` layout, split a tab and use each pane’s header to switch that pane. Claude Code, Antigravity, Codex and pi keep running when you switch.
-- **Attach files and choose a model.** Drop files into the composer or use the plus button. The model and reasoning menus use the running agent’s choices. In Codex, type `$` anywhere a word begins to search skills.
+- **Attach files and choose a model.** Drop files into the composer or use the plus button. Scroll through the running agent’s models and choose a reasoning level. In Codex, type `$` anywhere a word begins to search skills.
 - **Inspect images in place.** Photos, screenshots and diagrams fit in a fixed frame. Click to open a larger preview, zoom or pan. Press Esc to return to your draft.
 - **Compare CPU and memory.** Click either reading at the bottom of the right dock to open the last 30 polls. Hover to compare both readings, click to pin a sample or sort the current processes by CPU or memory.
 
 ### Improved
 
-- **Follow tool calls without losing the conversation.** Running calls open automatically. Once they finish, only the last result stays open by default. Click any title for its arguments, output and images.
+- **Follow tool calls without losing the conversation.** Running calls open automatically. The last result stays open until the reply starts. Reopen the group and click any title for its arguments, output and images.
 - **Read wider conversations.** The thread uses the available pane width. Reasoning summaries, compaction checkpoints, approval requests and questions each have their own controls.
 - **Check remaining context at a glance.** Yuzora reads available session limits and the CLI’s context indicators without typing commands for you. In Claude Code and Antigravity, click the meter for a manual `/context` report.
 

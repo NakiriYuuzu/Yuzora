@@ -23,7 +23,7 @@ import { TICK, MAX_MS, unitsAt, revealStops, stopAt, shownAt } from "./reveal.js
 import { palette, icon as ICON, inset } from "./ui.js";
 import { chatRow, chip, pictureFrame, replyActions } from "./ai-chat.js";
 import { composer } from "./ai-composer.js";
-import { addFiles, fileContent, messageWithFiles, isPicture, pastedImage, skillAt, skillChoices } from "./controls.js";
+import { addFiles, fileContent, messageWithFiles, isPicture, pastedImage, skillAt, skillChoices, modelStep } from "./controls.js";
 
 const MENU_ROWS = 8;
 const PAGE = 60;
@@ -206,6 +206,8 @@ export default class Chat extends View {
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ keystroke: String(n), action: "yzc_answer_" + n, context: "YzcPrompt > Input" })),
       // A panel the agent shows (/config): with nothing typed, the arrows and Space move in it.
       ...["up", "down", "left", "right", "space", "pageup", "pagedown"].map((k) => ({ keystroke: k, action: "yzc_panel_" + k, context: "YzcPanel > Input" })),
+      ...["up", "down", "pageup", "pagedown", "tab"].map((k) => ({ keystroke: k, action: "yzc_panel_" + k, context: "YzcModel > Input" })),
+      { keystroke: "escape", action: "yzc_escape", context: "YzcModel > Input" },
       { keystroke: "escape", action: "yzc_escape", context: "YzcPanel > Input" },
       { keystroke: "cmd-shift-j", action: "yzc_terminal", context: "YzcRoot" },
       { keystroke: "ctrl-shift-j", action: "yzc_terminal", context: "YzcRoot" },
@@ -333,6 +335,7 @@ export default class Chat extends View {
   // draws it in the same frame instead of loading and measuring it again.
   swap(next) {
     this.epoch++;
+    this.modelNav = this.gesture = null;
     this.watching = undefined;
     this.notice = null;
     this.menuSeq++;
@@ -384,6 +387,7 @@ export default class Chat extends View {
   }
 
   apply(s) {
+    this.modelNav = this.gesture = null;
     if (this.menu?.kind === "skill" && (this.state?.session !== s?.session || s?.agent !== "codex")) this.menu = null;
     if (this.state?.session && this.state.session !== s?.session) {
       this.open.clear();
@@ -417,7 +421,13 @@ export default class Chat extends View {
       Object.assign(this.state, { working: m.working, blocked: m.blocked });
     } else if (m.ev === "live") {
       for (const k of ["prompt", "panel", "screen", "working", "blocked"]) if (k in m) this.state[k] = m[k];
-      if (!this.state.prompt) this.answering = null;
+      const p = this.state.prompt, nav = this.modelNav;
+      if (p?.selector !== "model") this.modelNav = this.gesture = null;
+      else if (nav && JSON.stringify(p) !== JSON.stringify(nav.prompt)) {
+        this.modelNav = null;
+        if (nav.pending && p.q === nav.prompt.q && Date.now() - nav.at < 1000) this.moveModel(p, nav.pending);
+      }
+      if (!p || (this.answering && this.answering.q !== JSON.stringify([p.q, p.options]))) this.answering = null;
       // The panel that held a message back has closed: the message can go now.
       if (!this.state.panel && this.notice === this.panelNotice()) this.notice = null;
     }
@@ -535,6 +545,7 @@ export default class Chat extends View {
 
   setShown(on) {
     if (this.shown === on) return;
+    if (!on) this.modelNav = this.gesture = null;
     this.shown = on;
     this.poke();
   }
@@ -847,6 +858,7 @@ export default class Chat extends View {
   // ---- composer ----
 
   updateMenu() {
+    if (this.state?.prompt?.selector) return;
     const v = this.input.value();
     if (this.menuClosed !== null && this.menuClosed === v) return;
     this.menuClosed = null;
@@ -955,7 +967,7 @@ export default class Chat extends View {
       return cx.notify();
     }
     this.input.set_value(without);
-    if (!without.trim() && this.state?.prompt?.selector) {
+    if (this.state?.prompt?.selector === "model" || (!without.trim() && this.state?.prompt?.selector)) {
       this.answer(this.state.prompt.sel, this.state.prompt);
     } else if (!without.trim() && !this.files().length && this.state?.panel) {
       if (!this.state.panel.auth) this.keys(["enter"]);
@@ -1176,7 +1188,7 @@ export default class Chat extends View {
     if (this.selector) { this.selector = false; return; }
     if (this.menu) return this.closeMenu();
     // The agent's question or panel takes it, unless something is being typed in the box.
-    if ((!this.inputFocused || !this.input.value()) && (s?.prompt || s?.panel)) return this.keys(["esc"]);
+    if (s?.prompt?.selector === "model" || ((!this.inputFocused || !this.input.value()) && (s?.prompt || s?.panel))) return this.keys(["esc"]);
     if (s?.working || this.waiting()) this.stop();
   }
 
@@ -1278,8 +1290,46 @@ export default class Chat extends View {
     });
   }
 
+  modelWheel(p, e) {
+    if (e.delta_lines) {
+      this.gesture = null;
+      return this.moveModel(p, -Math.sign(e.delta_lines.y));
+    }
+    const dy = -e.delta.y, now = Date.now();
+    if (e.touch_phase === "cancelled") { this.gesture = null; return; }
+    if (!dy) return;
+    const g = this.gesture;
+    const pixels = dy + (g && now - g.at < 250 && e.touch_phase !== "started" && dy * g.pixels > 0 ? g.pixels : 0);
+    this.gesture = { pixels: pixels % 32, at: now };
+    this.moveModel(p, Math.trunc(pixels / 32));
+  }
+
+  // Wait for the CLI to repaint before consuming another batch of wheel
+  // events. A changed prompt must never receive the previous list's keys.
+  moveModel(p, delta) {
+    if (!delta || p?.selector !== "model" || !this.canSend() || p !== this.state.prompt) return;
+    if (this.answering && Date.now() - this.answering.at < 3000) return;
+    const nav = this.modelNav;
+    if (nav && Date.now() - nav.at < 1000) {
+      if (delta !== "scope" && nav.step !== "scope") {
+        nav.pending = Math.max(-16, Math.min(16, delta + (nav.pending * delta > 0 ? nav.pending : 0)));
+      }
+      return;
+    }
+    const step = delta === "scope" ? (p.scope && delta) : modelStep(p, delta);
+    if (!step) return;
+    const pending = step === "scope" ? 0 : Math.max(-16, Math.min(16, delta - step));
+    const sent = this.modelNav = { prompt: p, step, pending, at: Date.now() };
+    this.chatd.call("navigate", { terminal: this.want, prompt: p, step }).then((r) => {
+      if (sent !== this.modelNav || (!r.error && !r.stale)) return;
+      this.modelNav = null;
+      if (r.error) { this.notice = r.error; this.acx?.notify(); }
+    });
+  }
+
   keys(keys) {
     if (!this.canSend() || this.state.panel?.auth) return;
+    if (keys[0] === "esc") this.modelNav = this.gesture = null;
     const epoch = this.epoch;
     this.chatd.call("keys", { terminal: this.want, keys }).then((r) => {
       if (r.error && epoch === this.epoch) { this.notice = r.error; this.acx?.notify(); }
@@ -1291,6 +1341,7 @@ export default class Chat extends View {
     // One answer per question: a second press before it goes would answer what comes after it.
     const q = JSON.stringify([p.q, p.options]);
     if (this.answering?.q === q && Date.now() - this.answering.at < 3000) return;
+    this.modelNav = this.gesture = null;
     this.answering = { q, at: Date.now() };
     const epoch = this.epoch;
     this.chatd.call("answer", { terminal: this.want, answer: j, prompt: p }).then((r) => {
@@ -1366,11 +1417,14 @@ export default class Chat extends View {
     const out = [];
     const w = this.width;
     if (this.first > 0) out.push({ key: "earlier", kind: "earlier", sig: "earlier:" + this.first + (this.loadingEarlier ? "…" : "") + "|" + w });
-    const turn = this.entries.findLast((e) => e.k === "user")?.i ?? -1;
+    // A placeholder or thinking entry can precede the first visible token.
+    // Fold automatically opened groups only when the reply actually begins.
+    const boundary = this.entries.findLast((e) => e.k === "user" ||
+      (e.k === "assistant" && (e.t?.trim() || e.images?.length || e.previews?.length)))?.i ?? -1;
     const latest = this.entries.findLast((e) => e.k === "tools");
     const running = this.entries.some((e) => e.k === "tools" && e.tools.some((x) => x.s === "run"));
     for (const e of this.entries) {
-      if (e.k === "tools") this.toolRows(out, e, e.i > turn, e === latest, running);
+      if (e.k === "tools") this.toolRows(out, e, e.i > boundary, e === latest, running);
       else out.push(this.entryRow(e, t));
     }
     for (const p of this.pending) out.push({ key: "p" + p.at, kind: "pending", p, sig: "p" + p.text.length + "|" + w });

@@ -5,8 +5,8 @@
 ## [0.1.11] - 2026-12-21
 
 ### New
-- **Chat and Terminal side by side.** Choose a view for each pane in the Chat layout. Attach files, switch models, adjust reasoning effort or click an image to zoom. In Codex, type `$` to pick a skill.
-- **Follow the active tool.** While tools run, their details open. When they finish, the last result stays open. Click a title to inspect any other call.
+- **Chat and Terminal side by side.** Choose a view for each pane in the Chat layout. Attach files, scroll through models, adjust reasoning effort or click an image to zoom. In Codex, type `$` to pick a skill.
+- **Follow the active tool.** While tools run, their details open. The last result stays open until the reply starts. Click the group to inspect calls again.
 - **CPU and memory at a glance.** The right dock keeps both readings and their history visible when the sidebar is closed. Click to compare samples and see which processes use the most.
 
 ### Fixed

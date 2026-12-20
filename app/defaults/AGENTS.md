@@ -201,9 +201,12 @@ has its own Chat and Terminal buttons. Focus a pane before running
 commands keep the terminal running and leave the other panes alone.
 The built-in layout uses the `yuzora-chat` pane header with `chatPane: true`.
 It has no window-wide `view` stack. Model and effort options come from
-the running agent. Leave login and unrecognised prompts to Terminal.
+the running agent. Scroll, use the arrows or press Page Up / Page Down in the
+model list. Click or press Enter to confirm. In pi, Tab switches scope when
+available. Leave login and unrecognised prompts to Terminal.
 In Codex, type `$` to search skills. After tools finish, the last call
-stays open. Click any other title to inspect its result.
+stays open until the reply starts. Reopen the group and click any title to
+inspect its result.
 Click a picture in Chat or in the attachment strip to open its preview.
 Use Fit, 1:1 or the zoom buttons, then Esc to return to the same draft.
 <!-- /yuzora(chat) -->
