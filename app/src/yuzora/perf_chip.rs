@@ -1,10 +1,10 @@
-//! The resource chip in every layout with a status bar (lane L8, docs/beta2/perf.md): where the window draws the
-//! status bar's block, it draws the bar's own mod in the width that is left and a `yuzora-perf` copy at its right end.
-//! The chip is no node of the layout, so `layout()`, the layout file, `.state` and every tree operation never see
-//! it. A layout with no status bar shows no chip.
+//! One resource monitor per window, at the bottom of the right dock or,
+//! without that dock, at the end of the status bar. Its slot stays out of
+//! the layout file, layout() and .state (docs/beta2/perf.md).
 
 use crate::layout::{Content, Kind, Node, Size};
 use crate::mods::Instance;
+use crate::yuzora::dock::{BAR_ID, MODEBAR_MOD};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div};
 
 /// The chip's mod.
@@ -14,8 +14,19 @@ pub const MOD: &str = "yuzora-perf";
 /// copy of `win98`'s layout, win98 writes its taskbar as 28 × scale / zoom px: at the default font size that is 56 px
 /// at zoom 0.5 and less at every larger zoom.
 const BAR_MAX: f32 = 56.0;
-/// The chip's width at zoom 1: what `yuzora`'s status bar gives its `yuzora-perf` block.
+/// Space reserved by the status bar and right dock respectively, at zoom 1.
 const WIDTH: f32 = 150.0;
+const DOCK_HEIGHT: f32 = 104.0;
+
+/// Keep notifications above the two dock readings, including the 26 px
+/// status bar under the dock in the default layout.
+pub fn notification_gap(shown: &Node, held: impl Fn(&str) -> bool) -> gpui::Pixels {
+    if at(shown, BAR_ID, held).is_some() {
+        crate::settings::z(DOCK_HEIGHT + 26.0)
+    } else {
+        gpui::px(0.0)
+    }
+}
 
 #[cfg(test)]
 static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -26,9 +37,8 @@ pub fn set_for_tests(on: bool) {
     OFF.store(!on, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// The chip's copy among the window's copies, keyed to the status bar it is drawn in and told that bar's mod (it
-/// paints as that bar does). None when `shown` (the tree on screen) has a `yuzora-perf` of its own, as a block or a
-/// float, shown or hidden, or no shown status bar. `file` is the same layout as its file has it, without clicks.
+/// An explicit monitor, even if hidden, takes precedence in a personal layout.
+/// Otherwise use the visible right dock first, then the layout's status bar.
 pub fn slot(shown: &Node, file: &Node) -> Option<(String, Instance)> {
     #[cfg(test)]
     if OFF.load(std::sync::atomic::Ordering::SeqCst) {
@@ -38,14 +48,21 @@ pub fn slot(shown: &Node, file: &Node) -> Option<(String, Instance)> {
     if shown.walk().iter().any(|n| n.content().is_some_and(chip) || n.floating.iter().any(|f| chip(&f.content))) {
         return None;
     }
-    let bar = bar(shown, file)?;
-    let Some(Content::Mod { name, .. }) = bar.content() else { return None };
-    let key = key(&bar.id);
+    let dock = shown.visible_blocks().into_iter().any(|n| {
+        n.id == BAR_ID && matches!(n.content(), Some(Content::Mod { name, props }) if name == MODEBAR_MOD && props["dock"] == "bar")
+    });
+    let (key, props) = if dock {
+        (key(BAR_ID), serde_json::json!({ "dock": "bar" }))
+    } else {
+        let bar = bar(shown, file)?;
+        let Some(Content::Mod { name, .. }) = bar.content() else { return None };
+        (key(&bar.id), serde_json::json!({ "bar": name }))
+    };
     // Node ids are free text: a node named like the slot keeps the slot to itself.
     if shown.find(&key).is_some() {
         return None;
     }
-    Some((key, Instance { name: MOD.to_owned(), props: serde_json::json!({ "bar": name }) }))
+    Some((key, Instance { name: MOD.to_owned(), props }))
 }
 
 /// The chip's slot at the block `id`, named as upstream names a mod slot that belongs to a node (`<stack>#header`).
@@ -91,10 +108,15 @@ fn to_tab(n: &Node) -> Option<Vec<&Node>> {
     Some([vec![n], below].concat())
 }
 
-/// A mod block's element, with the chip's at its right end when the window draws one there. The bar's mod gets the
-/// width that is left and lays itself out as in a narrower window; what it cannot fit is cut at the chip.
-pub fn beside(block: AnyElement, chip: Option<AnyElement>) -> AnyElement {
+/// The rail keeps its fixed width. The mode buttons lay out above the monitor.
+pub fn beside(id: &str, block: AnyElement, chip: Option<AnyElement>) -> AnyElement {
     let Some(chip) = chip else { return block };
+    if id == BAR_ID {
+        return div().size_full().flex().flex_col()
+            .child(div().flex_1().min_h_0().w_full().overflow_hidden().flex().child(block))
+            .child(div().flex_none().h(crate::settings::z(DOCK_HEIGHT)).w_full().flex().child(chip))
+            .into_any_element();
+    }
     div()
         .size_full()
         .flex()
@@ -137,18 +159,16 @@ mod tests {
     }
 
     #[test]
-    fn the_status_bar_of_each_shipped_layout() {
+    fn the_monitor_of_each_shipped_layout() {
         let mut names = crate::window::shipped_layouts();
         names.sort();
         assert_eq!(names, ["main", "terminals", "win98", "yuzora", "yuzora-chat"], "a new shipped layout says here where its chip goes");
         for (name, text, bar) in [
-            // Herdr's main has had no status bar since upstream 0.1.20 (its sheet-* mods).
-            ("main", include_str!("../../defaults/layouts/main.json"), None),
+            ("main", include_str!("../../defaults/layouts/main.json"), Some("yuzora-dock-bar")),
             ("terminals", include_str!("../../defaults/layouts/terminals.json"), None),
             ("win98", include_str!("../../defaults/layouts/win98.json"), Some("taskbar")),
-            ("yuzora", include_str!("../../defaults/layouts/yuzora.json"), None),
-            // main's with the chat beside the tabs: no status bar either.
-            ("yuzora-chat", include_str!("../../defaults/layouts/yuzora-chat.json"), None),
+            ("yuzora", include_str!("../../defaults/layouts/yuzora.json"), Some("yuzora-dock-bar")),
+            ("yuzora-chat", include_str!("../../defaults/layouts/yuzora-chat.json"), Some("yuzora-dock-bar")),
         ] {
             assert_eq!(found(&shown(text, name)).as_deref(), bar, "{name}");
         }
@@ -158,6 +178,18 @@ mod tests {
         assert_eq!((key.as_str(), copy.name.as_str(), &copy.props), ("status#yuzora-perf", MOD, &json!({ "bar": "workspace-status" })));
         let win98 = shown(include_str!("../../defaults/layouts/win98.json"), "win98");
         assert_eq!(slot(&win98, &win98).unwrap().1.props, json!({ "bar": "win98" }));
+    }
+
+    #[test]
+    fn the_right_bar_wins_over_a_status_bar_without_duplicating_a_custom_monitor() {
+        let mut layout = shown(include_str!("../../defaults/layouts/yuzora.json"), "yuzora");
+        let key = "yuzora-dock-bar";
+        assert_eq!(slot(&layout, &layout).unwrap().1.props, json!({"dock": "bar"}));
+        layout.find_mut(key).unwrap().hidden = true;
+        assert_eq!(found(&layout).as_deref(), Some("status"));
+        layout.find_mut(key).unwrap().hidden = false;
+        layout.children_mut().unwrap().push(Node::block("own".to_owned(), Content::Mod { name: MOD.to_owned(), props: Value::Null }));
+        assert_eq!(found(&layout), None);
     }
 
     #[test]

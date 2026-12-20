@@ -339,49 +339,37 @@
               },
               "children": [
                 {
-                  "id": "view",
-                  "type": "stack",
-                  "active": "main",
-                  "children": [
-                    {
-                      "id": "main",
-                      "type": "block",
-                      "background": "border",
-                      "content": {
-                        "tab": "active",
-                        "pane": {
-                          "gap": 1,
-                          "background": "background",
-                          "border": {
-                            "width": 1,
-                            "color": "background"
-                          },
-                          "focus": {
-                            "width": 1,
-                            "color": "accent"
-                          },
-                          "focus_lone": false,
-                          "veil": 0.15,
-                          "lone": true,
-                          "header": {
-                            "content": {
-                              "mod": "yuzora-chat-pane"
-                            },
-                            "program_background": true,
-                            "height": 32
-                          }
-                        }
-                      }
-                    },
-                    {
-                      "id": "chat",
-                      "type": "block",
+                  "id": "main",
+                  "type": "block",
+                  "background": "border",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "gap": 1,
                       "background": "background",
-                      "content": {
-                        "mod": "yuzora-chat"
+                      "border": {
+                        "width": 1,
+                        "color": "background"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "accent"
+                      },
+                      "focus_lone": false,
+                      "veil": 0.15,
+                      "lone": true,
+                      "header": {
+                        "content": {
+                          "mod": "yuzora-chat",
+                          "props": {
+                            "chatPane": true
+                          }
+                        },
+                        "program_background": true,
+                        "height": 32
                       }
                     }
-                  ]
+                  }
                 },
                 {
                   "id": "panel",

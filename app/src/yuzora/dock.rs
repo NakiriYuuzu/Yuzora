@@ -35,6 +35,7 @@ pub const PREFIX: &str = "yuzora-dock";
 pub const MODES: [&str; 4] = ["files", "git", "database", "ssh"];
 /// The mod showing the mode bar (panel) or the drawer, told apart by its `dock` prop.
 pub const MODEBAR_MOD: &str = "yuzora-modebar";
+pub const BAR_ID: &str = "yuzora-dock-bar";
 /// The mods that already are modes (or their bar): a layout using one places them itself.
 const OWN: [&str; 6] = [
     MODEBAR_MOD,
@@ -151,7 +152,7 @@ fn place_panel(x: &mut Node) -> bool {
         for m in MODES {
             modes.push(Node::block(format!("{PREFIX}-{m}"), Content::Mod { name: format!("yuzora-sidebar-{m}"), props: Value::Null }));
         }
-        let mut bar = Node::block(format!("{PREFIX}-bar"), Content::Mod { name: MODEBAR_MOD.into(), props: json!({ "dock": "bar" }) });
+        let mut bar = Node::block(BAR_ID.to_owned(), Content::Mod { name: MODEBAR_MOD.into(), props: json!({ "dock": "bar" }) });
         bar.size = Some(Size::Px { px: BAR_PX });
         bar.min = Some(BAR_PX);
         bar.max = Some(BAR_PX);
@@ -419,7 +420,7 @@ mod tests {
         assert!(yuzora.find("yuzora-dock-bar").is_some() && yuzora.find("yuzora-dock-git").is_some());
         // The beta.3 file places the modes itself: left alone.
         assert_eq!(injected(YUZORA_BETA3).2, Placed::Own);
-        // yuzora-chat.json is main's with the chat in a stack beside the tabs: a Panel, like main.
+        // The per-pane chat layout keeps main's right panel.
         let (_, chat, placed) = injected(YUZORA_CHAT);
         assert_eq!(placed, Placed::Panel);
         assert!(chat.find("yuzora-dock-bar").is_some() && chat.find("yuzora-dock-git").is_some());

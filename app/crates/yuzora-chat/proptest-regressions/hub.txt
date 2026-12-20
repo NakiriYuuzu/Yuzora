@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 3e4e8f4e26d5a1a6fe3b2e6b91547e2c1495531566728bf4fe5d0d36061daf2f # shrinks to steps = [Claude(0)]
+cc 8d476565e2ffd2e5e57710791c267d2345a58b969fd62a0755a1ba5ab91a6e1b # shrinks to steps = [Command]

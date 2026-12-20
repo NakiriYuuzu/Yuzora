@@ -2,15 +2,9 @@
 //! line is {"type":"session","cwd",…}; then model changes, messages (user,
 //! assistant with thinking/text/toolCall, toolResult) and compactions.
 //!
-//! pi keeps no session file open, so the session is the file for the terminal's
-//! folder that was started (or written) since the process started. Another pi in
-//! the same folder writes there too: a session started after it is its, and one
-//! started before both (its own, or one resumed) is only taken by a pi alone there.
-//! A pi with no message yet has no file: none is the answer then.
-//!
-//! What this can't tell: two pis opened in a folder before either wrote. The first
-//! session started after the second opened is taken for the second's, though the
-//! first may have written it: the first then shows none, the second the first's.
+//! pi keeps no session file open. A lone pi can use the newest file since
+//! launch. With multiple pis in one folder that time does not identify a
+//! pane. Use an explicit session, or a unique user message on that terminal.
 
 use crate::agent::Proc;
 use crate::chat::{Kind, Log, clip, detail, humanize, plain, utc_ms};
@@ -19,15 +13,28 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// rivals: when the other live pis in the folder started (as [`crate::agent::since`] says).
-pub fn locate(r: &Proc, look: &dyn Look, home: &Path, rivals: &[SystemTime]) -> Option<PathBuf> {
+#[derive(Default, Clone, Copy)]
+pub struct Binding<'a> {
+    pub requested: Option<&'a str>,
+    /// Some (including a blank screen) when the folder is shared by multiple pis.
+    pub screen: Option<&'a str>,
+    pub previous: Option<&'a Path>,
+}
+
+pub fn requested(argv: &Value) -> Option<&str> {
+    argv.as_array()?
+        .windows(2)
+        .find_map(|pair| matches!(pair[0].as_str()?, "--session-id" | "--session").then(|| pair[1].as_str()).flatten())
+}
+
+pub fn locate(r: &Proc, look: &dyn Look, home: &Path, binding: Binding<'_>) -> Option<PathBuf> {
     let since = crate::agent::since(r, look)?;
     let cwd = r.cwd;
     let root = home.join(".pi/agent/sessions");
     let real = look.real(cwd);
     std::iter::once(cwd)
         .chain(real.as_deref().filter(|r| *r != cwd))
-        .find_map(|c| newest(&root.join(folder(c)), c, since, rivals, look))
+        .find_map(|c| newest(&root.join(folder(c)), c, since, binding, look))
 }
 
 /// pi's own name for a folder's sessions.
@@ -36,46 +43,81 @@ pub fn folder(cwd: &str) -> String {
     format!("--{}--", c.replace(['/', '\\', ':'], "-"))
 }
 
-/// The most recently written session in dir for cwd that was started or written since `since`,
-/// and is not a rival's (see the module's note). Only the first lines of those are read.
-pub fn newest(dir: &Path, cwd: &str, since: SystemTime, rivals: &[SystemTime], look: &dyn Look) -> Option<PathBuf> {
-    let ms = |t: &SystemTime| t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64);
-    let since_ms = ms(&since)?;
-    let rivals: Vec<u64> = rivals.iter().filter_map(ms).collect();
+fn newest(dir: &Path, cwd: &str, since: SystemTime, binding: Binding<'_>, look: &dyn Look) -> Option<PathBuf> {
+    let since_ms = since.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
     let mut best: Option<(SystemTime, PathBuf)> = None;
+    let mut previous = None;
+    let mut matches = Vec::new();
     for e in look.list(dir) {
         let Some(name) = e.path.file_name().and_then(|n| n.to_str()).filter(|n| n.ends_with(".jsonl")) else {
             continue;
         };
         let started = name.split('_').next().and_then(utc_ms).unwrap_or(0);
-        if e.dir || started < since_ms && e.modified < since {
-            continue;
-        }
-        // Started before this pi and written since: resumed here (pi -c), or the session another
-        // pi in the folder writes. Only a pi alone there can tell.
-        if started < since_ms && !rivals.is_empty() {
-            continue;
-        }
-        // Started after a pi that started after this one: that pi's.
-        if rivals.iter().any(|&r| r > since_ms && r <= started) {
+        if e.dir || binding.requested.is_none() && started < since_ms && e.modified < since {
             continue;
         }
         if best.as_ref().is_some_and(|(t, _)| *t > e.modified) {
             continue;
         }
-        if look
-            .first_line(&e.path)
-            .is_some_and(|v| v["type"] == "session" && v["cwd"].as_str().is_some_and(|c| same_dir(c, cwd)))
-        {
+        let Some(header) = look.first_line(&e.path) else { continue };
+        if header["type"] != "session" || !header["cwd"].as_str().is_some_and(|c| same_dir(c, cwd)) {
+            continue;
+        }
+        if let Some(id) = binding.requested {
+            // Compare against a file already in this folder. Never open an argv path.
+            if header["id"] == id || e.path == Path::new(id) {
+                return Some(e.path);
+            }
+        } else if let Some(screen) = binding.screen {
+            if binding.previous == Some(&e.path) {
+                previous = Some(e.path.clone());
+            }
+            if !screen.is_empty() && echoed(&e.path, screen, look) {
+                matches.push(e.path);
+            }
+        } else {
             best = Some((e.modified, e.path));
         }
     }
-    best.map(|(_, p)| p)
+    if matches.len() == 1 {
+        return matches.pop();
+    }
+    previous.or_else(|| best.map(|(_, p)| p))
+}
+
+// Read a bounded tail only for agents sharing a folder. Timestamps, file
+// modification order and a model's reply are not evidence of a user prompt.
+fn echoed(path: &Path, screen: &str, look: &dyn Look) -> bool {
+    let Some(chunk) = look.read_from(path, 0, 128 * 1024) else { return false };
+    for line in chunk.bytes.rsplit(|b| *b == b'\n') {
+        let Ok(row) = serde_json::from_slice::<Value>(line) else { continue };
+        if row["type"] != "message" || row["message"]["role"] != "user" {
+            continue;
+        }
+        let prompt = plain(&row["message"]["content"]);
+        let prompt = prompt.trim();
+        // A narrow split wraps the echo. Match consecutive whole rows, with
+        // whitespace at a line break optional, never a substring of a reply.
+        let mut rest = prompt;
+        for row in screen.lines().map(str::trim).filter(|row| !row.is_empty()) {
+            if let Some(tail) = rest.strip_prefix(row).or_else(|| prompt.strip_prefix(row)) {
+                rest = tail.trim_start();
+                if rest.is_empty() {
+                    return true;
+                }
+            } else {
+                rest = prompt;
+            }
+        }
+        return false;
+    }
+    false
 }
 
 pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
     let Ok(d) = serde_json::from_str::<Value>(line) else { return };
     match d["type"].as_str().unwrap_or("") {
+        "thinking_level_change" => log.effort = d["thinkingLevel"].as_str().map(str::to_owned),
         "model_change" => {
             if let Some(m) = d["modelId"].as_str().filter(|m| !m.is_empty()) {
                 log.model = Some(m.to_string());
@@ -84,9 +126,7 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
         "message" => message(log, &d["message"], home, changed),
         "compaction" => {
             let s = d["summary"].as_str().unwrap_or("").trim();
-            if !s.is_empty() {
-                log.push(Kind::Checkpoint, &clip(s, 4000), changed);
-            }
+            log.checkpoint(s, changed);
         }
         _ => {}
     }
@@ -94,7 +134,7 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
 
 fn message(log: &mut Log, m: &Value, home: &str, changed: &mut Vec<usize>) {
     match m["role"].as_str().unwrap_or("") {
-        "user" => log.user(plain(&m["content"]).trim(), changed),
+        "user" => log.user_message(plain(&m["content"]).trim(), crate::media::parts(&m["content"]), changed),
         "assistant" => {
             if let Some(model) = m["model"].as_str().filter(|m| !m.is_empty()) {
                 log.model = Some(model.to_string());
@@ -112,6 +152,9 @@ fn message(log: &mut Log, m: &Value, home: &str, changed: &mut Vec<usize>) {
                         if !t.is_empty() {
                             log.append(Kind::Assistant, t, changed);
                         }
+                    }
+                    "image" => {
+                        log.assistant_images(b, changed);
                     }
                     "toolCall" => {
                         let name = b["name"].as_str().unwrap_or("tool");
@@ -145,7 +188,7 @@ fn message(log: &mut Log, m: &Value, home: &str, changed: &mut Vec<usize>) {
         }
         "toolResult" => {
             let out = plain(&m["content"]);
-            log.settle(m["toolCallId"].as_str(), m["isError"] == true, &out, changed);
+            log.result(m["toolCallId"].as_str(), m["isError"] == true, &out, &m["content"], changed);
         }
         _ => {}
     }
@@ -255,7 +298,7 @@ mod tests {
         set_old(&old);
         let since = SystemTime::now() - Duration::from_secs(60);
         assert_eq!(
-            newest(&dir, cwd, since, &[], &crate::host::LOCAL),
+            newest(&dir, cwd, since, Binding::default(), &crate::host::LOCAL),
             None,
             "started before the process and not written since"
         );
@@ -264,11 +307,11 @@ mod tests {
         std::fs::write(&fresh, header(cwd)).unwrap();
         let elsewhere = dir.join(format!("{now}_other.jsonl"));
         std::fs::write(&elsewhere, header("/somewhere/else")).unwrap();
-        assert_eq!(newest(&dir, cwd, since, &[], &crate::host::LOCAL), Some(fresh.clone()));
+        assert_eq!(newest(&dir, cwd, since, Binding::default(), &crate::host::LOCAL), Some(fresh.clone()));
         // pi -c: an old session written to again.
         std::fs::write(&old, header(cwd) + "{}\n").unwrap();
         set_old(&fresh);
-        assert_eq!(newest(&dir, cwd, since, &[], &crate::host::LOCAL), Some(old));
+        assert_eq!(newest(&dir, cwd, since, Binding::default(), &crate::host::LOCAL), Some(old));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -291,28 +334,40 @@ mod tests {
         // The other pi started at 1000 and writes its session (started then) now.
         let theirs = name(1000);
         std::fs::write(&theirs, &header).unwrap();
-        let rival = [at(1000)];
+        let blank = Binding { screen: Some(""), ..Binding::default() };
+        let mine_on_screen = Binding { screen: Some("  My question  "), ..Binding::default() };
         let me = at(5000);
-        assert_eq!(newest(&dir, cwd, me, &rival, &crate::host::LOCAL), None, "no message here yet");
-        assert_eq!(newest(&dir, cwd, me, &[], &crate::host::LOCAL), Some(theirs.clone()), "alone: pi -c");
+        assert_eq!(newest(&dir, cwd, me, blank, &crate::host::LOCAL), None, "no message here yet");
+        assert_eq!(
+            newest(&dir, cwd, me, Binding::default(), &crate::host::LOCAL),
+            Some(theirs.clone()),
+            "alone: pi -c"
+        );
         // A message here: a session started after this pi.
         let mine = name(5100);
-        std::fs::write(&mine, &header).unwrap();
-        assert_eq!(newest(&dir, cwd, me, &rival, &crate::host::LOCAL), Some(mine.clone()));
+        let write = |path: &Path, text: &str| {
+            let message = json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":text}]}});
+            std::fs::write(path, format!("{header}{message}\n")).unwrap();
+        };
+        write(&mine, "My question");
+        assert_eq!(newest(&dir, cwd, me, mine_on_screen, &crate::host::LOCAL), Some(mine.clone()));
         // A third pi opened at 6000 starts a session at 6100: not this one's.
         let later = name(6100);
-        std::fs::write(&later, &header).unwrap();
-        let rivals = [at(1000), at(6000)];
+        write(&later, "Another question");
+        let other = Binding { screen: Some("Another question"), ..Binding::default() };
         let f = std::fs::File::options().write(true).open(&mine).unwrap();
         f.set_modified(at(5200)).unwrap();
-        assert_eq!(newest(&dir, cwd, me, &rivals, &crate::host::LOCAL), Some(mine));
-        assert_eq!(newest(&dir, cwd, at(6000), &[at(1000), me], &crate::host::LOCAL), Some(later));
+        assert_eq!(newest(&dir, cwd, me, mine_on_screen, &crate::host::LOCAL), Some(mine.clone()));
+        assert_eq!(newest(&dir, cwd, at(6000), other, &crate::host::LOCAL), Some(later.clone()));
+        write(&later, "My question");
+        assert_eq!(newest(&dir, cwd, me, mine_on_screen, &crate::host::LOCAL), None, "same prompt twice");
+        let known = Binding { previous: Some(&mine), ..blank };
+        assert_eq!(newest(&dir, cwd, me, known, &crate::host::LOCAL), Some(mine.clone()));
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    /// The limit the module's note names: what a session's start time can't tell.
     #[test]
-    fn two_new_pis_take_a_session_by_when_it_started_not_by_who_wrote_it() {
+    fn a_second_pi_with_an_empty_editor_does_not_take_the_first_pis_late_session() {
         let home = std::env::temp_dir().join(format!("yzc-pi-two-new-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let cwd = "/work/proj";
@@ -323,9 +378,18 @@ mod tests {
         let (a, b) = (at(1000), at(2000));
         let as_first = dir.join(format!("{}_a.jsonl", chrono_name(3000)));
         let header = json!({"type": "session", "version": 3, "id": "a", "cwd": cwd}).to_string() + "\n";
-        std::fs::write(&as_first, header).unwrap();
-        assert_eq!(newest(&dir, cwd, a, &[b], &crate::host::LOCAL), None, "A's own, taken for B's");
-        assert_eq!(newest(&dir, cwd, b, &[a], &crate::host::LOCAL), Some(as_first));
+        let message = json!({"type":"message","message":{"role":"user","content":"Reply to A only"}});
+        std::fs::write(&as_first, header + &message.to_string() + "\n").unwrap();
+        let shown = Binding { screen: Some(" Reply to A only \nDone"), ..Binding::default() };
+        let wrapped = Binding { screen: Some("  Reply to\n  A only \nDone"), ..Binding::default() };
+        let blank = Binding { screen: Some(""), ..Binding::default() };
+        assert_eq!(newest(&dir, cwd, a, shown, &crate::host::LOCAL), Some(as_first.clone()));
+        assert_eq!(newest(&dir, cwd, a, wrapped, &crate::host::LOCAL), Some(as_first.clone()));
+        assert!(!echoed(&as_first, " Reply to\n  B only", &crate::host::LOCAL));
+        assert_eq!(newest(&dir, cwd, b, blank, &crate::host::LOCAL), None, "B has not sent anything");
+        let argv = json!(["pi", "--session-id", "a"]);
+        let explicit = Binding { requested: requested(&argv), ..blank };
+        assert_eq!(newest(&dir, cwd, a, explicit, &crate::host::LOCAL), Some(as_first));
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -87,6 +87,16 @@ pub fn host_modules(mod_name: &str) -> Vec<herdr_shell::HostModule> {
 /// folder name (`""` for `herdr-app check`).
 pub fn with_modules(policy: Policy, mod_name: &str) -> Policy {
     init_once();
+    // Chat reads untrusted Markdown. Its only network dependency is the
+    // local chat service. TextView checks this same grant for image URLs.
+    let policy = if mod_name == "yuzora-chat" {
+        let caps = policy.capabilities();
+        let hosts = caps.may_reach("127.0.0.1").then(|| "127.0.0.1".to_owned());
+        let chat = caps.clone().network_hosts(hosts);
+        policy.with_capabilities(chat)
+    } else {
+        policy
+    };
     host_modules(mod_name)
         .into_iter()
         .fold(policy, |p, m| p.with_host_module(m).expect("yuzora modules are valid"))

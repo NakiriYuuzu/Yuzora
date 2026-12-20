@@ -1,4 +1,4 @@
-//! What the composer offers: files for "@" and commands and skills for "/".
+//! What the composer offers: files for "@", commands for "/" and Codex skills for "$".
 
 use crate::agent::Agent;
 use crate::chat::clip;
@@ -107,6 +107,7 @@ type Cmd = (&'static str, &'static str, &'static str);
 // Names and descriptions adapted from AIPIXZ/herdr-chat-plus (MIT).
 const AGY: &[Cmd] = &[
     ("model", "Choose the model and reasoning effort", "[model]"),
+    ("context", "Check remaining context", ""),
     ("effort", "Set reasoning effort for the active model", "[low|medium|high|xhigh]"),
     ("permissions", "Choose how Antigravity asks before acting", ""),
     ("plan", "Switch to Plan mode or make a step-by-step plan", "[prompt]"),
@@ -263,6 +264,61 @@ fn skill(dir: &str, text: &str, prefix: &str, out: &mut Vec<Value>) {
     out.push(json!({"name": format!("{prefix}{name}"), "desc": clip(&desc, 140), "hint": "", "kind": "skill"}));
 }
 
+fn mention(name: &str) -> bool {
+    name.len() <= 160
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
+}
+
+/// Keep only labels from Codex's list. Never open a path in a transcript.
+pub fn codex_catalog(text: &str) -> Option<Vec<Value>> {
+    let mut lines = text.lines();
+    lines.find(|line| line.trim() == "### Available skills")?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for line in lines.map(str::trim).take_while(|l| !l.starts_with(['#', '<'])) {
+        let Some((name, rest)) = line.strip_prefix("- ").and_then(|s| s.split_once(": ")) else { continue };
+        let Some((desc, file)) = rest.rsplit_once("(file: ") else { continue };
+        if mention(name) && file.ends_with("SKILL.md)") && seen.insert(name) {
+            out.push(json!({"name":name, "desc":clip(desc.trim(),140)}));
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Before the first turn, the rollout can still be empty. Resolve skills on
+/// the terminal's own machine and prefer the nearest definition of a name.
+pub fn codex_skills(cwd: &Path, home: &Path, look: &dyn Look, local: bool) -> Vec<Value> {
+    let mut roots = vec![cwd.join(".agents/skills")];
+    if local && let Some(repo) = cwd.ancestors().find(|d| d.join(".git").exists()) {
+        for dir in cwd.ancestors().skip(1).take_while(|d| d.starts_with(repo)) {
+            roots.push(dir.join(".agents/skills"));
+        }
+    }
+    let codex = if local && home == crate::home() {
+        std::env::var_os("CODEX_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+    } else {
+        None
+    }
+    .unwrap_or_else(|| home.join(".codex"));
+    roots.extend([home.join(".agents/skills"), codex.join("skills"), codex.join("skills/.system")]);
+    if !crate::host::windows_path(&home.to_string_lossy()) {
+        roots.push(PathBuf::from("/etc/codex/skills"));
+    }
+    let jobs: Vec<_> = roots.into_iter().map(|root| (Shape::Skill, root)).collect();
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (dir, text) in look.heads(&jobs).into_iter().flatten() {
+        let name = frontmatter(&text, "name").unwrap_or(dir);
+        if mention(&name) && seen.insert(name.clone()) {
+            let desc = frontmatter(&text, "description").unwrap_or_default();
+            out.push(json!({"name":name, "desc":clip(&desc,140)}));
+        }
+    }
+    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    out
+}
+
 /// A prompt template or custom command (its file's start) as /<prefix><stem>.
 fn prompt(stem: &str, text: &str, prefix: &str, out: &mut Vec<Value>) {
     let desc = frontmatter(text, "description").unwrap_or_else(|| {
@@ -404,6 +460,38 @@ mod tests {
 
     fn names(all: &[Value]) -> Vec<&str> {
         all.iter().filter_map(|v| v["name"].as_str()).collect()
+    }
+
+    #[test]
+    fn dollar_skills_use_the_closest_project_and_system_but_not_parent_repos_or_prompts() {
+        let dir = std::env::temp_dir().join(crate::random_hex(12));
+        let home = dir.join("home");
+        let repo = dir.join("outer/repo");
+        let cwd = repo.join("src");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        for (root, name, label) in [
+            (cwd.join(".agents/skills"), "model", "nearest"),
+            (repo.join(".agents/skills"), "model", "shadowed"),
+            (repo.join(".agents/skills"), "release", "project"),
+            (dir.join("outer/.agents/skills"), "unrelated", "parent"),
+            (home.join(".agents/skills"), "audit", "user"),
+            (home.join(".codex/skills"), "audit", "legacy"),
+            (home.join(".codex/skills/.system"), "install", "builtin"),
+            (home.join(".codex/prompts"), "other", "prompt"),
+        ] {
+            let path = root.join(label);
+            std::fs::create_dir_all(&path).unwrap();
+            let file = format!("---\nname: {name}\ndescription: {label}\n---\n");
+            std::fs::write(path.join("SKILL.md"), file).unwrap();
+        }
+        let all = codex_skills(&cwd, &home, &crate::host::LOCAL, true);
+        let find = |name| all.iter().find(|v| v["name"] == name).unwrap()["desc"].as_str().unwrap();
+        assert_eq!(find("model"), "nearest");
+        assert_eq!(find("audit"), "user");
+        assert_eq!(find("release"), "project");
+        assert_eq!(find("install"), "builtin");
+        assert!(!names(&all).contains(&"other") && !names(&all).contains(&"unrelated"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -3,7 +3,12 @@
 //! (/usage, /status) and how full its footer says the context is. Read from the rows
 //! herdr-core returns, for agy, Claude Code, Codex and pi alike.
 
+use crate::parse::strip_number;
 use serde_json::{Value, json};
+
+mod picker;
+#[cfg(test)]
+mod picker_tests;
 
 const SPINNER: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷";
 /// Claude Code's spinner glyphs; it keeps one on its last line after a turn too ("✻ Brewed for 4s").
@@ -48,6 +53,20 @@ fn input_box(lines: &[&str]) -> usize {
     }
     let rules: Vec<usize> = near(14).filter(|&i| is_rule(lines[i])).collect();
     if rules.len() >= 2 { rules[rules.len() - 2] } else { n }
+}
+
+/// A path pasted separately becomes an attachment in the CLI's own editor.
+/// Only count markers in that editor (agy puts the count directly above it).
+pub fn images(screen: &str) -> usize {
+    let lines = screen_lines(screen);
+    let top = input_box(&lines);
+    if let Some(row) = top.checked_sub(1).and_then(|i| lines.get(i))
+        && let Some((_, text)) = row.split_once("📎 ")
+        && let Some((count, _)) = text.split_once(" media attached")
+    {
+        return count.trim().parse::<usize>().unwrap_or(0).min(100);
+    }
+    lines[top..].iter().map(|l| l.to_ascii_lowercase().matches("[image #").count()).sum()
 }
 
 /// Whether a line is the one an agent animates while it works.
@@ -96,8 +115,25 @@ pub fn panel(screen: &str) -> Value {
 /// settings, not answers. So is a menu longer than 1–9 can answer (a session picker):
 /// it shows as the screen does, with the keys to move in it.
 pub fn live(screen: &str) -> (Value, Value) {
+    if (screen.contains("Choose how you want to use Codex") && screen.contains("Sign in with"))
+        || screen.trim_end().lines().next_back().is_some_and(|l| l.trim() == "Not logged in · run /login")
+        || screen
+            .lines()
+            .any(|l| matches!(l.trim(), "Select login method:" | "Select login method" | "Choose a login method"))
+    {
+        return (Value::Null, json!({"auth":true}));
+    }
+    if let Some(picker) = picker::read(screen) {
+        return (picker, Value::Null);
+    }
+    if screen.contains("No matching models") && screen.contains("Ctrl+S to set as default") {
+        return (Value::Null, json!({"lines":["No matching models"],"hint":"Esc to close"}));
+    }
     let shown = panel(screen);
     if !shown.is_null() {
+        if let Some((remaining, _)) = context(screen) {
+            return (Value::Null, json!({"remaining": remaining}));
+        }
         return (Value::Null, shown);
     }
     let asked = prompt(screen);
@@ -140,6 +176,32 @@ fn panel_at(lines: &[&str], hint_at: usize) -> Value {
     json!({"lines": shown, "hint": lines[hint_at].trim()})
 }
 
+// Claude reserves an auto-compact buffer, so prefer the reported free space
+// over subtracting tokens from a presumed model limit. agy uses a scrollable
+// panel. Never read an unrelated percentage in a reply or the plan quota.
+fn context(screen: &str) -> Option<(f64, f64)> {
+    let block = if let Some((_, rest)) = screen.rsplit_once("└ Context Usage") {
+        rest.lines().any(closes).then_some(rest)?
+    } else {
+        let (_, rest) = screen.rsplit_once("❯ /context")?;
+        let block = rest.split("──────────").next()?;
+        if !block.contains("Context usage") || block.contains("\n❯ ") {
+            return None;
+        }
+        block
+    };
+    let limit = block.split_whitespace().find_map(|token| {
+        let (used, win) = token.split_once('/')?;
+        if used != "0" {
+            number(used)?;
+        }
+        number(win)
+    })?;
+    let free = block.lines().find_map(|l| l.split_once("Free space:").map(|(_, rest)| rest))?;
+    let pct = free.rsplit_once('(')?.1.split_once('%')?.0.trim().parse::<f64>().ok()?;
+    (0.0..=100.0).contains(&pct).then_some((pct, limit))
+}
+
 fn number(s: &str) -> Option<f64> {
     let (num, mul) = match s.chars().last()? {
         'k' | 'K' => (&s[..s.len() - 1], 1e3),
@@ -155,32 +217,153 @@ pub fn usage(screen: &str) -> Value {
     let lines = screen_lines(screen);
     let mut out = serde_json::Map::new();
     // Footers only: the input box and the rows under it, so a percentage in a reply never reads as one.
-    for l in lines[input_box(&lines)..].iter().rev().filter(|l| !l.trim().is_empty()).take(6) {
-        for tok in l.split_whitespace() {
-            if let Some((p, w)) = tok.split_once("%/")
-                && let (Ok(p), Some(w)) = (p.parse::<f64>(), number(w))
-                && p.is_finite()
-                && p >= 0.0
-            {
-                out.insert("ctxPct".into(), json!(p));
-                out.insert("win".into(), json!(w));
-            }
+    let footer = &lines[input_box(&lines)..];
+    let l = footer[footer.len().saturating_sub(7)..].iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
+    for tok in l.split_whitespace() {
+        if let Some((p, w)) = tok.split_once("%/")
+            && let (Ok(p), Some(w)) = (p.parse::<f64>(), number(w))
+            && p.is_finite()
+            && p >= 0.0
+        {
+            out.insert("ctxPct".into(), json!(p));
+            out.insert("win".into(), json!(w));
         }
-        if l.contains(" window · ") && l.contains("% left") {
-            for part in l.split('·').map(str::trim) {
-                if let Some(w) = part.strip_suffix(" window").and_then(|w| w.split_whitespace().last()).and_then(number)
-                {
-                    out.insert("win".into(), json!(w));
-                } else if let Some(left) = part.strip_prefix("Context ").and_then(|p| p.strip_suffix("% left"))
-                    && let Ok(pct) = left.trim().parse::<f64>()
-                    && (0.0..=100.0).contains(&pct)
-                {
-                    out.insert("ctxPct".into(), json!(100.0 - pct));
-                }
+    }
+    if l.contains(" window · ") && l.contains("% left") {
+        for part in l.split('·').map(str::trim) {
+            if let Some(w) = part.strip_suffix(" window").and_then(|w| w.split_whitespace().last()).and_then(number) {
+                out.insert("win".into(), json!(w));
+            } else if let Some(left) = part.strip_prefix("Context ").and_then(|p| p.strip_suffix("% left"))
+                && let Ok(pct) = left.trim().parse::<f64>()
+                && (0.0..=100.0).contains(&pct)
+            {
+                out.insert("ctxPct".into(), json!(100.0 - pct));
             }
         }
     }
     if out.is_empty() { Value::Null } else { Value::Object(out) }
+}
+
+fn percentage(s: &str) -> Option<f64> {
+    let pct = s.strip_suffix('%')?.parse::<f64>().ok()?;
+    (0.0..=100.0).contains(&pct).then_some(pct)
+}
+
+/// agy draws *used* context inside the lower prompt divider. Claude status
+/// lines may instead show remaining context beside separate 5h and 7d quotas.
+/// Ignore the answer, the prompt itself and unlabelled percentages.
+fn status_context(lines: &[&str]) -> Option<(f64, Option<f64>)> {
+    let divider = lines.iter().rposition(|line| is_rule(line))?;
+    if divider == 0 || !is_rule(lines.first()?) {
+        return None;
+    }
+    if let Some((_, tail)) = lines[divider].rsplit_once(" ctx ")
+        && let Some(used) = tail.split_whitespace().next().and_then(percentage)
+    {
+        return Some((100.0 - used, None));
+    }
+    for part in lines[divider + 1..].iter().flat_map(|line| line.split('·')).map(str::trim) {
+        if let Some(rest) = part.strip_prefix("◕ ")
+            && let Some(token) = rest.split_whitespace().next_back()
+        {
+            let (pct, limit) = token.split_once('|').unwrap_or((token, ""));
+            if let Some(left) = percentage(pct) {
+                return Some((left, number(limit)));
+            }
+        }
+        let lower = part.to_ascii_lowercase();
+        let mut words = lower.split_whitespace();
+        let label = |s: &str| matches!(s.trim_end_matches(':'), "context" | "ctx");
+        if let (Some(a), Some(b), Some(direction)) = (words.next(), words.next(), words.next()) {
+            let pct = if label(a) {
+                percentage(b)
+            } else if label(b) {
+                percentage(a)
+            } else {
+                None
+            };
+            if let Some(pct) = pct {
+                match direction {
+                    "left" | "remaining" => return Some((pct, None)),
+                    "used" => return Some((100.0 - pct, None)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    None
+}
+
+/// A model change can update the footer before it reaches the transcript.
+/// Read only labelled footer fields. In particular the account quota and
+/// context window on the same line are different numbers.
+pub fn footer(screen: &str) -> Value {
+    let lines = screen_lines(screen);
+    let mut info = usage(screen);
+    let usage = context(screen);
+    if let Some((remaining, win)) = usage {
+        info["remaining"] = json!(remaining);
+        info["win"] = json!(win);
+    } else if let Some((left, win)) = status_context(&lines[input_box(&lines)..]) {
+        info["statusLeft"] = json!(left);
+        if let Some(win) = win {
+            info["win"] = json!(win);
+        }
+    }
+    let levels = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+    let start = if usage.is_some() { lines.len().saturating_sub(6) } else { input_box(&lines) };
+    for line in lines[start..].iter().rev().take(6) {
+        let line = line.trim();
+        let (model, effort) = if let Some(name) = line.strip_prefix("✦ ") {
+            (name.split('·').next().unwrap_or_default().trim(), "")
+        } else if let Some((prefix, _)) = line.split_once(" window · ") {
+            let head = prefix.split('·').next().unwrap_or_default();
+            let mut words = head.split_whitespace();
+            (words.next().unwrap_or_default(), words.next().unwrap_or_default())
+        } else if line.contains("%/")
+            && let Some((name, level)) = line.rsplit_once(" • ")
+        {
+            (name.split_whitespace().next_back().unwrap_or_default(), level.trim())
+        } else if let Some((left, level)) = line.rsplit_once(" · ")
+            && let Some((mode, name)) = left.rsplit_once(" · ")
+            && ["plan", "auto", "accept edits", "accept-edits", "normal"].iter().any(|m| mode.ends_with(m))
+        {
+            (name.trim(), level.trim())
+        } else {
+            continue;
+        };
+        if !model.is_empty() && model.len() <= 80 {
+            info["model"] = json!(model);
+        }
+        if let Some(level) = levels.iter().find(|&&s| s == effort || effort.len() >= 4 && s.starts_with(effort)) {
+            info["effort"] = json!(level);
+        }
+        break;
+    }
+    info
+}
+
+/// The menu can cover the footer. Carry a queried limit and remaining
+/// share back to the same model until a turn or a model switch changes it.
+pub fn keep_context(mut next: Value, last: &Value) -> Value {
+    if next.is_null() {
+        return last.clone();
+    }
+    if (!next["remaining"].is_null() || !next["statusLeft"].is_null()) && next["model"].is_null() {
+        for key in ["model", "effort"] {
+            if let Some(v) = last.get(key) {
+                next[key] = v.clone();
+            }
+        }
+    }
+    if last["model"].is_null() || next["model"] == last["model"] {
+        for key in ["win", "remaining", "statusLeft"] {
+            if next[key].is_null() && !last[key].is_null() {
+                next[key] = last[key].clone();
+            }
+        }
+    }
+    next
 }
 
 fn hint(l: &str) -> bool {
@@ -226,20 +409,6 @@ fn marked(l: &str) -> Option<(usize, &str)> {
     }
     let text = rest.trim_start();
     Some((l.chars().count() - text.chars().count(), text))
-}
-
-pub(crate) fn strip_number(s: &str) -> &str {
-    let t = s.trim_start();
-    let digits = t.chars().take_while(char::is_ascii_digit).count();
-    if digits > 0 {
-        let after = &t[digits..];
-        if let Some(r) = after.strip_prefix('.').or_else(|| after.strip_prefix(')'))
-            && r.starts_with(' ')
-        {
-            return r.trim_start();
-        }
-    }
-    t
 }
 
 /// A menu at the bottom of the screen: {q, options, sel}. Only when a key hint

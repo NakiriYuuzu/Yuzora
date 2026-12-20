@@ -27,9 +27,9 @@ def patch(src: str) -> str:
       }
     });
 """)
-    imp = 'import { panes, focused, run, theme, settings, shared, setShared, nextCommand, window } from "herdr";\n'
-    assert src.count(imp) == 1, "herdr import"
-    src = src.replace(imp, imp.replace("window }", "window, appHome, readTextFile }"))
+    # yuzora(chat): the diagram and attachment controls already import both.
+    names = re.search(r'import \{([^}]+)\} from "herdr";', src)
+    assert names and {"appHome", "readTextFile"} <= {n.strip() for n in names[1].split(",")}, "herdr import"
     return src
 
 

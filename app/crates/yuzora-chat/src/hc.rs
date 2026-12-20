@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
-/// How hc is started: from a path, or, inside the app (Windows), with the app's own
+/// How hc is started: from a path, or, inside the app, with the app's own
 /// command, which runs the core in WSL or natively and opens no console window.
 #[derive(Clone)]
 pub struct Bin {

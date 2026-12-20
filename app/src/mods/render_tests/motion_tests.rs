@@ -6,6 +6,8 @@ use gpui::{Entity, VisualTestContext};
 use herdr_shell::ShellRoot;
 use std::ops::Deref;
 
+mod chat_picker;
+
 /// The zoom is one value for the whole process (`herdr_shell::set_pixel_scale`), and the tests beside this one read
 /// exact pixels at zoom 1. A test that changes it therefore runs alone, in a test process of its own: this returns
 /// true there, and elsewhere runs the test in that process, checks it passed and returns false.

@@ -1,5 +1,5 @@
-// Resource usage in the window's bottom-right corner, at the right end of the status bar: a block of its own in
-// yuzora's, and in a layout that places no chip, the window draws it there and names that bar's mod (props().bar).
+// Resource usage at the bottom of the right dock, with a horizontal
+// version for a status bar or a layout that places the monitor itself.
 // Owned by lane L8.
 // The chip shows this computer's Yuzora (the app, its herdr-core, the tools it starts) as
 // "{cpu}% · {memory}MB", with ⚠ while sampling has trouble; a press opens the details above it,
@@ -11,6 +11,7 @@ import { h_flex, v_flex, Popover, ToggleGroup, Toggle } from "gpui-base";
 import { theme, window, settings, shared, nextCommand, props } from "herdr";
 import { t, tokens, motion } from "yuzora:core";
 import { state, tick } from "yuzora:perf";
+import { rail, uptimeCard } from "./uptime-card.js";
 
 const ICONS = "mods/yuzora-perf";
 const CATEGORIES = [
@@ -22,7 +23,6 @@ const MONO = "JetBrains Mono";
 // A bar animates only in pixels, so its track's width is known here: the panel's, less its two borders, the list's 12 px
 // padding and the row's 4 px, on each side (a test paints it and compares).
 const PANEL_W = 420;
-const TRACK_W = PANEL_W - 2 - 2 * 12 - 2 * 4;
 
 const mb = (bytes) => bytes / 1_000_000;
 const one = (n) => (Number.isFinite(n) ? n.toFixed(1) : "—");
@@ -31,8 +31,11 @@ const processes = (count) => (count === 1 ? t("process_one") : t("process_other"
 export default class Perf extends View {
   init(_props, cx) {
     this.bar = props()?.bar ?? null;
+    this.dock = props()?.dock === "bar";
     this.state = state();
     this.open = false;
+    this.selection = {};
+    this.showNotes = false;
     this.sort = "memory";
     this.poll(cx);
     cx.timer.every(2000, (cx) => this.poll(cx));
@@ -41,6 +44,7 @@ export default class Perf extends View {
       for (;;) {
         if ((await nextCommand()) !== "toggle") continue;
         this.open = !this.open;
+        this.selection = {};
         cx.notify();
       }
     });
@@ -81,6 +85,20 @@ export default class Perf extends View {
     const text = snap
       ? t("chip", { cpu: Math.round(snap.total.cpu), memory: Math.round(mb(snap.total.memory)) })
       : t(trouble > 0 ? "chip_unavailable" : "chip_waiting");
+    const details = (trigger) => Popover.new("usage").anchor("bottom_right").open(this.open)
+      .on_open_change((open, cx) => { this.open = open; this.selection = {}; cx.notify(); })
+      .trigger(trigger)
+      .when(this.open, (el) => el.content(this.panel(th, tk)));
+    if (this.dock) {
+      const button = v_flex().id("chip").w(36).h(92).gap(8).rounded(7).items_center().justify_center()
+        .accessibility_label(t("title") + " · " + text).cursor_pointer()
+        .text_color(this.open ? th.foreground : th.muted)
+        .when(this.open, (el) => el.bg(th.selected))
+        .when(!this.open, (el) => el.tooltip(this.tip(snap, h)).hover((s) => s.bg(th.hover).text_color(th.foreground)))
+        .children(rail(this.state, warn, th, tk));
+      return v_flex().id("root").size_full().items_center().bg(th.chrome).border_l(1).border_color(th.border)
+        .child(div().w(24).h(1).mb(5).bg(th.border)).child(details(button));
+    }
     const chip = h_flex().id("chip").h(20 * k).px(6 * k).gap(5 * k).items_center().rounded(4 * k).cursor_pointer()
       .text_size(f.size * k).text_color(this.open ? th.foreground : f.text)
       .when(this.open, (el) => el.bg(th.selected))
@@ -93,10 +111,7 @@ export default class Perf extends View {
     return v_flex().id("root").size_full().min_w(0).bg(f.bg).text_size(11.5).text_color(th.muted)
       .children(f.edge.map(([px, color]) => div().flex_none().h(px).w_full().bg(color)))
       .child(h_flex().flex_1().min_h(0).pr(4 * k).justify_end().items_center()
-        .child(Popover.new("usage").anchor("bottom_right").open(this.open)
-          .on_open_change((open, cx) => { this.open = open; cx.notify(); })
-          .trigger(chip)
-          .when(this.open, (el) => el.content(this.panel(th, tk)))));
+        .child(details(chip)));
   }
 
   tip(snap, h) {
@@ -121,11 +136,11 @@ export default class Perf extends View {
     const rows = snap ? CATEGORIES.map((c) => ({ ...c, ...snap[c.id] })).sort((a, b) => b[key] - a[key]) : [];
     const total = snap ? snap.total[key] : 0;
     const muted = (el) => el.text_size(12).text_color(th.muted);
-    const amount = (label, icon, value, unit) => v_flex().flex_1().gap(4)
-      .child(muted(h_flex().gap(6).items_center()).child(svg(icon).size(14).flex_none()).child(label))
-      .child(h_flex().gap(4).items_end()
-        .child(div().font_family(MONO).text_size(26).font_medium().text_color(th.foreground).child(value))
-        .child(muted(div().pb(4)).text_size(13).child(unit)));
+    const viewport = globalThis.window.viewport_size();
+    const zoom = Number(settings().zoom) || 1;
+    const width = Math.min(PANEL_W, Math.max(200, viewport.width / zoom - 16));
+    const height = Math.max(160, viewport.height / zoom - (this.dock ? 128 : 64));
+    const trackWidth = width - 2 - 2 * 12 - 2 * 4;
     const sortBy = (id) => Toggle.new(`sort-${id}`).pressed(key === id).accessibility_label(t(id))
       .on_change((pressed, cx) => { if (pressed) { this.sort = id; cx.notify(); } })
       .h(24).px(9).rounded(6).flex().items_center().cursor_pointer().text_size(12)
@@ -149,15 +164,15 @@ export default class Perf extends View {
         .child(div().h(3).w_full().rounded(2).bg(th.divider).overflow_hidden()
           // Keyed by category: the rows sort by memory, so a bar changes places as its share changes. And by the
           // zoom: a new zoom is a new bar, which starts at its width instead of sliding there.
-          .child(div().id(`share-${r.id}-${settings().zoom}`).h_full().rounded(2).bg(th.dim).w(TRACK_W * Math.min(100, Math.max(0, share ?? 0)) / 100)
+          .child(div().id(`share-${r.id}-${settings().zoom}`).h_full().rounded(2).bg(th.dim).w(trackWidth * Math.min(100, Math.max(0, share ?? 0)) / 100)
             .transition("width", motion("base"))));
     };
     const close = h_flex().id("close").size(22).flex_none().rounded(5).items_center().justify_center().cursor_pointer()
       .text_color(th.muted).hover((s) => s.bg(th.hover).text_color(th.foreground))
       .accessibility_label(t("close")).tooltip(t("close"))
-      .on_click((_event, cx) => { this.open = false; cx.notify(); })
+      .on_click((_event, cx) => { this.open = false; this.selection = {}; cx.notify(); })
       .child(svg("mods/workspace-chrome/x.svg").size(14));
-    const notes = [t("measurement"), t("cadence")];
+    const notes = [t("scope"), t("measurement"), t("cadence")];
     if (snap?.core_pid != null) notes.push(t("core_pid", { pid: snap.core_pid }));
     if (h.attempts > 0) notes.push(t("sampling", { attempts: h.attempts, failures: h.failures, empty: h.empty, skipped: h.skipped }));
     if (cost) notes.push(t("cost", { median: one(cost.median_ms), p95: one(cost.p95_ms), samples: cost.samples }));
@@ -166,31 +181,29 @@ export default class Perf extends View {
     if (h.failures > 0 && h.last_error) alerts.push(t("last_error", { error: h.last_error }));
 
     // The bottom padding is the gap above the status bar (Popover has no offset).
-    return div().pb(6).child(v_flex().id("panel").w(PANEL_W).bg(th.popover).border(1).border_color(th.border).rounded(10)
-      .shadow_lg().overflow_hidden().text_size(12.5).text_color(th.foreground)
-      .child(h_flex().px(16).pt(14).gap(8).items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child(t("title")))
-        .child(close))
-      .child(muted(div().px(16).pt(4).pb(12)).child(t("scope")))
-      .child(h_flex().px(16).pb(12).gap(32)
-        .child(amount(t("memory"), `${ICONS}/memory-stick.svg`, snap ? one(mb(snap.total.memory)) : "—", "MB"))
-        .child(amount(t("cpu"), `${ICONS}/cpu.svg`, snap ? one(snap.total.cpu) : "—", "%")))
-      .child(h_flex().id("summary").px(16).py(10).gap(12).bg(th.raised).border_t(1).border_b(1).border_color(th.divider)
+    return div().pb(6).child(v_flex().id("panel").w(width).max_h(height).bg(th.popover).border(1).border_color(th.border).rounded(16)
+      .shadow_lg().overflow_y_scroll().text_size(12.5).text_color(th.foreground)
+      .child(uptimeCard(this.state, this.selection, width - 34, th, tk, close))
+      .child(h_flex().id("summary").flex_none().px(16).py(10).gap(12).bg(th.raised).border_t(1).border_b(1).border_color(th.divider)
         .accessibility_label(t("summary_label"))
         .children(CATEGORIES.map((c) => v_flex().flex_1().min_w(0).gap(3)
           .child(muted(div().truncate()).child(t(`category.${c.id}`)))
           .child(div().font_family(MONO).text_size(13).font_medium()
             .child(snap ? `${one(mb(snap[c.id].memory))} MB` : "—")))))
-      .child(h_flex().pl(16).pr(12).pt(10).pb(6).items_center().justify_between()
+      .child(h_flex().pl(16).pr(12).flex_none().pt(10).pb(6).items_center().justify_between()
         .child(muted(div()).child(t("largest_first")))
         .child(ToggleGroup.new("sort").axis("horizontal").accessibility_label(t("sort_label"))
           .flex().gap(2).p(2).border(1).border_color(th.divider).rounded(8)
           .child(sortBy("memory")).child(sortBy("cpu"))))
-      .child(v_flex().id("list").px(12).accessibility_label(t("list_label"))
+      .child(v_flex().id("list").flex_none().px(12).accessibility_label(t("list_label"))
         .when(!snap, (el) => el.child(muted(div().px(4).py(10)).child(t("no_sample"))))
         .children(rows.map(row)))
-      .child(v_flex().id("notes").px(16).py(10).gap(3)
-        .children(notes.map((n) => muted(div()).child(n)))
-        .children(alerts.map((n) => div().text_size(12).text_color(amber).child(n)))));
+      .child(v_flex().id("notes").flex_none().px(16).py(10).gap(4)
+        .child(h_flex().id("sampling-details").items_center().justify_between().cursor_pointer().text_color(th.muted)
+          .hover((el) => el.text_color(th.foreground))
+          .on_click((_event, cx) => { this.showNotes = !this.showNotes; cx.notify(); })
+          .child(t("details")).child(div().text_size(14).child(this.showNotes ? "−" : "+")))
+        .children(alerts.map((n) => div().text_size(12).text_color(amber).child(n)))
+        .when(this.showNotes, (el) => el.children(notes.map((n) => muted(div()).child(n))))));
   }
 }

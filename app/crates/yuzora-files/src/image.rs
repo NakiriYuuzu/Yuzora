@@ -337,6 +337,23 @@ enum Fit {
     Actual,
 }
 
+/// Read the dimensions for the preview zoom controls on a worker.
+/// SVGs stay with the isolated renderer.
+pub fn local_dimensions(path: &str) -> Option<(u32, u32)> {
+    if matches!(format_of(path)?, ImageFormat::Svg) {
+        return None;
+    }
+    let file = crate::fsops::open_regular(std::path::Path::new(path)).ok()?;
+    if file.metadata().ok()?.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    image::ImageReader::new(std::io::BufReader::new(file))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
 struct Look {
     fit: Fit,
     muted: Hsla,
@@ -381,6 +398,17 @@ pub fn image_component(
     args: herdr_shell::ComponentArgs<'_>,
     window: &mut Window,
     cx: &mut App,
+) -> AnyElement {
+    framed_component(args, window, cx, None)
+}
+
+/// Share the file viewer's validation, loading and SVG child with a chat
+/// thumbnail or zoom canvas whose exact display box is already measured.
+pub fn framed_component(
+    args: herdr_shell::ComponentArgs<'_>,
+    window: &mut Window,
+    cx: &mut App,
+    frame: Option<(f32, ObjectFit)>,
 ) -> AnyElement {
     let props = args.props();
     let path = props
@@ -450,6 +478,15 @@ pub fn image_component(
                     muted,
                 )
             });
+            if let Some((aspect, fit)) = frame {
+                return picture
+                    .size_full()
+                    .aspect_ratio(aspect)
+                    .max_w_full()
+                    .max_h_full()
+                    .object_fit(fit)
+                    .into_any_element();
+            }
             match look.fit {
                 Fit::Contain => div()
                     .flex()

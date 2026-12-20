@@ -1,6 +1,5 @@
 // yuzora(L8): included into `window::tests`, in a file of its own so upstream's new tests in window.rs never meet
-// these in a merge. The resource chip at the right end of a layout's status bar: drawn there, and no tree, file or
-// click ever holds it.
+// these in a merge. The monitor is drawn in the right dock or status bar and stays out of saved layouts.
 
 /// A status bar mod: its own background, a 200 px item that does not shrink at its left, and one at its right end.
 const CHIP_BAR_JS: &str = r##"import { View, div } from "gpui-kit";
@@ -205,7 +204,7 @@ fn perf_chip_without_a_bar(cx: &mut gpui::TestAppContext) {
     assert_eq!(chip_copies(&view, cx), [], "no copy");
     let own = quads.iter().find(|q| q.bg == chip_rgb(0x123456)).expect("the top bar is drawn");
     assert_eq!(own.w, w, "drawn whole: no chip in it");
-    // `yuzora`'s shape: its status bar places the chip itself, and nothing is added.
+    // A clone of the previous `yuzora` layout places the chip itself.
     let yuzora = json!({ "id": "root", "type": "column", "children": [
         { "id": "main", "type": "block", "content": { "tab": "active" } },
         { "id": "status", "type": "row", "size": { "px": 26 }, "children": [
@@ -293,6 +292,49 @@ fn perf_chip_follows_the_bar(cx: &mut gpui::TestAppContext) {
 #[test]
 fn a_click_on_the_chip_opens_its_details() {
     in_own_process("perf_chip_click");
+}
+
+#[test]
+fn the_monitor_opens_from_the_bottom_of_the_right_dock() {
+    in_own_process("perf_chip_dock");
+}
+
+#[gpui::test]
+fn perf_chip_dock(cx: &mut gpui::TestAppContext) {
+    if !running_alone("perf_chip_dock") {
+        return;
+    }
+    cx.update(gpui_base::init);
+    crate::yuzora::dock::force_for_tests();
+    let layout = serde_json::json!({"id":"row","type":"row","children":[
+        {"id":"main","type":"block","content":{"tab":"active"}},
+        {"id":"panel","type":"column","hidden":true,"children":[
+            {"id":"panel-body","type":"stack","active":"test","children":[
+                {"id":"test","type":"block","content":{"mod":"bar"}}]}]}
+    ]});
+    let (view, cx) = open_window(cx, "bar", CHIP_BAR_JS, layout);
+    let (x, y, w, h) = chip_bounds(&view, cx, "yuzora-dock-bar").unwrap();
+    let key = "yuzora-dock-bar#yuzora-perf";
+    assert_eq!(chip_copies(&view, cx), [(key.to_owned(), serde_json::json!({"dock":"bar"}))]);
+    assert!(chip_near(w, 40.0));
+    view.update(cx, |this, cx| {
+        this.update_success = true;
+        this.update_dismissed = None;
+        cx.notify();
+    });
+    let (_, quads) = chip_frame(cx);
+    let pill = quads.iter().find(|q| chip_near(q.h, super::UPDATE_PILL_HEIGHT) && q.w > 160.0 && q.bg == chip_theme("popover"))
+        .expect("the update notification is visible");
+    assert!(pill.y + pill.h <= y + h - 104.0, "the notification must leave both CPU and MEM visible: {pill:?}");
+    view.update(cx, |this, cx| { this.update_success = false; cx.notify(); });
+    let panel = |quads: Vec<ChipQuad>| quads.into_iter().find(|q| chip_near(q.w, 420.0));
+    assert_eq!(panel(chip_frame(cx).1), None);
+    cx.simulate_click(gpui::point(gpui::px(x + w / 2.), gpui::px(y + h - 28.)), gpui::Modifiers::default());
+    let ((width, height), quads) = chip_frame(cx);
+    let open = panel(quads).expect("the button at the bottom of the right dock opens the live monitor");
+    assert!(open.x >= 0. && open.x + open.w <= width + 0.5 && open.y >= 0. && open.y + open.h <= height + 0.5);
+    assert!(crate::mods::send_command("yuzora-perf", "toggle"));
+    assert_eq!(panel(chip_frame(cx).1), None);
 }
 
 #[gpui::test]

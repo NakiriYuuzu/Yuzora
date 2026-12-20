@@ -128,6 +128,9 @@ struct SideWatch {
 #[derive(Default)]
 struct State {
     agent: Option<Agent>,
+    foreground: Option<(i64, bool)>,
+    // Closing a sibling pi does not make its recent transcript ours.
+    shared_pi: bool,
     /// The agent the view says the terminal runs (its program key), for where the
     /// foreground can't be told (Windows).
     hint: Option<Agent>,
@@ -140,7 +143,9 @@ struct State {
     offset: u64,
     partial: Vec<u8>,
     log: Log,
+    context_limit: Option<u64>,
     status: Value,
+    status_version: u64,
     subs: Vec<Arc<Client>>,
     ticking: bool,
     /// The screen shows the line the agent animates while it works.
@@ -165,6 +170,30 @@ struct State {
 }
 
 impl State {
+    fn usage(&self) -> Value {
+        let mut usage = self.log.usage.json();
+        if let Some(limit) = self.context_limit {
+            usage["limit"] = json!(limit);
+        }
+        usage
+    }
+
+    // A delayed terminal.get can be the first to see a completed turn.
+    // Notify the pane here too, even if its transcript hasn't changed.
+    fn apply_status(&mut self, status: Value) -> bool {
+        self.status_version += 1;
+        if status == self.status {
+            return false;
+        }
+        let was = self.activity();
+        self.status = status;
+        let now = self.activity();
+        if now != was {
+            broadcast(&mut self.subs, &json!({"ev": "state", "working": now.0, "blocked": now.1}));
+        }
+        now.0 && !was.0
+    }
+
     /// (working, blocked): the program's own word when it gives one.
     fn activity(&self) -> (bool, bool) {
         match self.status["state"].as_str() {
@@ -335,8 +364,11 @@ impl Hub {
         *client.terminal.lock().unwrap() = Some(terminal.to_string());
         loop {
             let s = self.session(terminal);
-            if let Some(st) = self.statuses.lock().unwrap().get(terminal) {
-                s.st.lock().unwrap().status = st.clone();
+            if let Some(status) = self.statuses.lock().unwrap().get(terminal) {
+                let mut st = s.st.lock().unwrap();
+                if st.status_version == 0 {
+                    st.apply_status(status.clone());
+                }
             }
             s.st.lock().unwrap().hint = hint;
             self.bind(&s);
@@ -406,27 +438,21 @@ impl Hub {
         }
     }
 
-    /// When the other live terminals running pi in cwd started (see `pi::locate`). Their agent
-    /// is what their program says, else what it reports (status.app).
-    fn rivals(&self, terminal: &str, cwd: &str, look: &dyn Look) -> Vec<SystemTime> {
-        let Ok(list) = self.rpc("terminal.list", json!({})) else { return Vec::new() };
-        let mut out = Vec::new();
-        for t in list["terminals"].as_array().into_iter().flatten() {
-            if t["address"].as_str() == Some(terminal) || t["name"].as_str() == Some(terminal) {
-                continue;
+    /// No session id is reported by the terminal. With multiple pis in a
+    /// folder the transcript's timestamp alone can put it in the wrong pane.
+    fn shared_pi_folder(&self, terminal: &str, cwd: &str) -> bool {
+        let Ok(list) = self.rpc("terminal.list", json!({})) else { return true };
+        list["terminals"].as_array().into_iter().flatten().any(|t| {
+            if t["address"].as_str() == Some(terminal)
+                || t["name"].as_str() == Some(terminal)
+                || !t["exit_code"].is_null()
+            {
+                return false;
             }
             let hint = t["status"]["app"].as_str().and_then(Agent::from_program);
-            let (agent, pid, there) = runs(t, hint, cfg!(windows));
-            if agent != Some(Agent::Pi) || !same_dir(&there, cwd) {
-                continue;
-            }
-            let born = t["created_ms"].as_u64().map(|ms| UNIX_EPOCH + Duration::from_millis(ms));
-            let Some((pid, own)) = pid else { continue };
-            if let Some(at) = crate::agent::since(&Proc { pid, own, cwd: &there, born }, look) {
-                out.push(at);
-            }
-        }
-        out
+            let (agent, _, there) = runs(t, hint, cfg!(windows));
+            agent == Some(Agent::Pi) && same_dir(&there, cwd)
+        })
     }
 
     /// Which agent and conversation the terminal runs now; reloads when it changed.
@@ -436,6 +462,7 @@ impl Hub {
             // Nobody watches it any more (a late rebind): nothing to load or watch.
             return;
         }
+        let status_version = s.st.lock().unwrap().status_version;
         let info = self.rpc("terminal.get", json!({"terminal": s.terminal})).unwrap_or(Value::Null);
         let hint = s.st.lock().unwrap().hint;
         let (agent, pid, cwd) = runs(&info, hint, cfg!(windows));
@@ -445,12 +472,27 @@ impl Hub {
             None => Some(self.home.clone()),
         };
         let r = pid.map(|(pid, own)| Proc { pid, own, cwd: &cwd, born });
-        let rivals = match agent {
-            Some(Agent::Pi) if s.core.is_none() => self.rivals(&s.terminal, &cwd, s.look()),
-            _ => Vec::new(),
-        };
+        let mut binding = crate::pi::Binding::default();
+        let (screen, previous);
+        if agent == Some(Agent::Pi) && s.core.is_none() {
+            binding.requested =
+                crate::pi::requested(&info["foreground"]["argv"]).or_else(|| crate::pi::requested(&info["argv"]));
+            let shared = {
+                let st = s.st.lock().unwrap();
+                st.shared_pi && st.foreground == pid && same_dir(&st.cwd, &cwd)
+            };
+            if binding.requested.is_none() && (shared || self.shared_pi_folder(&s.terminal, &cwd)) {
+                screen = self.rpc("terminal.read", json!({"terminal":s.terminal,"lines":120})).unwrap_or_default();
+                binding.screen = Some(screen["text"].as_str().unwrap_or(""));
+                let st = s.st.lock().unwrap();
+                if st.agent == agent && st.foreground == pid {
+                    previous = st.path.clone();
+                    binding.previous = previous.as_deref();
+                }
+            }
+        }
         let path = match (agent, &r, &home) {
-            (Some(a), Some(r), Some(h)) => a.locate(r, s.look(), h, &rivals),
+            (Some(a), Some(r), Some(h)) => a.locate(r, s.look(), h, binding),
             _ => None,
         };
         let side = match (agent, &r, &home) {
@@ -465,8 +507,9 @@ impl Hub {
             if !cwd.is_empty() {
                 st.cwd = cwd;
             }
-            if info["status"].is_object() {
-                st.status = info["status"].clone();
+            // Don't roll back a newer status event while locating a transcript.
+            if info["status"].is_object() && st.status_version == status_version {
+                st.apply_status(info["status"].clone());
             }
             if agent.is_none() && st.agent.is_some() && !info.is_null() && info["exit_code"].is_null() {
                 // The agent runs a command in the foreground for a moment: keep what was bound.
@@ -474,8 +517,17 @@ impl Hub {
             }
         }
         self.set_side(s, side);
+        let context_limit = if agent == Some(Agent::Claude) && s.core.is_none() {
+            crate::context::claude_limit(&self.home)
+        } else {
+            None
+        };
         let mut st = s.st.lock().unwrap();
+        st.shared_pi = binding.screen.is_some();
+        st.foreground = agent.and(pid);
         if st.agent == agent && st.path == path {
+            drop(st);
+            self.kick(s);
             return;
         }
         let old = st.watching.take();
@@ -483,6 +535,7 @@ impl Hub {
         st.offset = 0;
         st.partial.clear();
         st.log = Log::default();
+        st.context_limit = context_limit;
         st.spinning = false;
         st.prompt = Value::Null;
         st.panel = Value::Null;
@@ -610,8 +663,16 @@ impl Hub {
             d
         };
         let from = if tail { memchr::memchr(b'\n', &data).map_or(data.len(), |i| i + 1) } else { 0 };
-        let before = (st.log.turn_open, st.log.model.clone(), st.log.usage.clone());
+        let before = (st.log.turn_open, st.log.model.clone(), st.log.effort.clone(), st.log.usage.clone());
+        // agy: <conversation>/.system_generated/logs/transcript_full.jsonl.
+        // A remote URI must never name a file on this computer.
+        if agent == Agent::Agy && s.core.is_none() {
+            st.log.uploads = path.ancestors().nth(3).map(|dir| dir.join(".user_uploaded"));
+        }
         let home = st.home.as_deref().unwrap_or(&self.home).to_string_lossy().into_owned();
+        if s.core.is_none() && !st.cwd.is_empty() && st.cwd != home {
+            st.log.workspace = Some(PathBuf::from(&st.cwd));
+        }
         let mut changed = Vec::new();
         let mut start = from;
         for end in memchr::memchr_iter(b'\n', &data[from..]).map(|i| from + i) {
@@ -621,7 +682,13 @@ impl Hub {
             start = end + 1;
         }
         st.partial = data[start..].to_vec();
-        let moved = before != (st.log.turn_open, st.log.model.clone(), st.log.usage.clone());
+        let moved = before != (st.log.turn_open, st.log.model.clone(), st.log.effort.clone(), st.log.usage.clone());
+        if before.3 != st.log.usage
+            && let Some(screen) = st.screen.as_object_mut()
+        {
+            screen.remove("remaining");
+            screen.remove("statusLeft");
+        }
         if changed.is_empty() && !reset && !moved {
             return more;
         }
@@ -661,7 +728,10 @@ impl Hub {
                 let (w, b) = st.activity();
                 if !st.reading() || !st.looking() {
                     st.ticking = false;
-                    if st.spinning {
+                    // A fast turn may never show a spinner. When the fallback
+                    // activity window expires there may be no more file events.
+                    let estimated = !st.status["state"].is_string() && (st.expect.is_some() || st.log.turn_open);
+                    if st.spinning || estimated {
                         st.spinning = false;
                         broadcast(&mut st.subs, &json!({"ev": "live", "working": w, "blocked": b}));
                     }
@@ -691,13 +761,13 @@ impl Hub {
             let text = r["text"].as_str().unwrap_or("");
             let spinning = screen::working(text);
             let (prompt, panel) = screen::live(text);
-            let usage = screen::usage(text);
+            let usage = screen::footer(text);
             let mut st = s.st.lock().unwrap();
             if spinning {
                 st.signal = Some(Instant::now());
             }
             // The footer goes when a panel covers it: keep what it said last.
-            let usage = if usage.is_null() { st.screen.clone() } else { usage };
+            let usage = screen::keep_context(usage, &st.screen);
             if spinning != st.spinning || prompt != st.prompt || panel != st.panel || usage != st.screen {
                 st.spinning = spinning;
                 st.prompt = prompt;
@@ -878,20 +948,7 @@ impl Hub {
 
     fn set_status(&self, terminal: &str, status: Value) {
         let Some(s) = self.existing(terminal) else { return };
-        let started = {
-            let mut st = s.st.lock().unwrap();
-            if st.status == status {
-                return;
-            }
-            let was = st.activity();
-            st.status = status;
-            let now = st.activity();
-            if now != was {
-                let msg = json!({"ev": "state", "working": now.0, "blocked": now.1});
-                broadcast(&mut st.subs, &msg);
-            }
-            now.0 && !was.0
-        };
+        let started = s.st.lock().unwrap().apply_status(status);
         if started {
             // A new turn may be in a new conversation (/clear, /resume).
             self.rebind_later(terminal, 0);
@@ -949,6 +1006,19 @@ impl Hub {
 
     pub fn terminal_of(&self, client: &Client) -> Option<String> {
         client.terminal.lock().unwrap().clone()
+    }
+
+    /// A transcript may stay bound while the agent runs a child. A shell or
+    /// a replacement process at the same address must not receive its input.
+    pub fn verify_input(&self, terminal: &str) -> Result<(), String> {
+        let info = self.rpc("terminal.get", json!({"terminal":terminal}))?;
+        if let Some(s) = self.existing(terminal)
+            && same_agent(&s.st.lock().unwrap(), &info)
+        {
+            Ok(())
+        } else {
+            Err("The foreground program changed. Check this terminal before sending.".into())
+        }
     }
 
     /// Where the client's agent is: its session, its folder and the home folder on its machine.
@@ -1013,6 +1083,20 @@ impl Hub {
         let agent = s.st.lock().unwrap().agent;
         Value::Array(files::commands(agent, &cwd, &home, s.look()))
     }
+
+    pub fn codex_skills(&self, client: &Client) -> Vec<Value> {
+        let (Some(s), cwd, home) = self.place(client) else { return Vec::new() };
+        {
+            let st = s.st.lock().unwrap();
+            if st.agent != Some(Agent::Codex) || st.closed {
+                return Vec::new();
+            }
+            if let Some(items) = &st.log.codex_skills {
+                return items.clone();
+            }
+        }
+        files::codex_skills(&cwd, &home, s.look(), s.core.is_none())
+    }
 }
 
 /// What a terminal runs, from terminal.get: the agent, the process to start from (and whether
@@ -1031,6 +1115,11 @@ fn runs(info: &Value, hint: Option<Agent>, windows: bool) -> (Option<Agent>, Opt
     (agent, fg["pid"].as_i64().map(|pid| (pid, told && named.is_some())), cwd)
 }
 
+fn same_agent(st: &State, info: &Value) -> bool {
+    let (agent, foreground, _) = runs(info, st.hint, cfg!(windows));
+    !st.closed && info["exit_code"].is_null() && agent.is_some() && agent == st.agent && foreground == st.foreground
+}
+
 fn snapshot(terminal: &str, st: &State) -> Value {
     let n = st.log.entries.len();
     let from = n.saturating_sub(FIRST_PAGE);
@@ -1039,8 +1128,8 @@ fn snapshot(terminal: &str, st: &State) -> Value {
     json!({
         "terminal": terminal, "agent": st.agent.map(Agent::key), "session": st.session(),
         "total": n, "entries": entries, "working": w, "blocked": b,
-        "prompt": st.prompt, "panel": st.panel, "screen": st.screen, "model": st.log.model,
-        "usage": st.log.usage.json(),
+        "prompt": st.prompt, "panel": st.panel, "screen": st.screen, "model": st.log.model, "effort": st.log.effort,
+        "usage": st.usage(),
     })
 }
 
@@ -1049,7 +1138,8 @@ fn entries_msg(st: &State, changed: &[usize]) -> Value {
     let entries: Vec<Value> = changed.iter().map(|&i| st.log.entries[i].json(i)).collect();
     let (w, b) = st.activity();
     json!({"ev": "entries", "total": st.log.entries.len(), "entries": entries, "working": w, "blocked": b,
-           "model": st.log.model, "usage": st.log.usage.json(), "agent": st.agent.map(Agent::key)})
+           "model": st.log.model, "effort": st.log.effort, "usage": st.usage(), "screen":st.screen,
+           "agent": st.agent.map(Agent::key)})
 }
 
 fn modified_at(p: &Path) -> Option<Instant> {
@@ -1064,6 +1154,19 @@ mod bench;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopped_or_replaced_agents_do_not_receive_input() {
+        let st = State { agent: Some(Agent::Codex), foreground: Some((42, true)), ..State::default() };
+        let view = |name: &str, pid| json!({"foreground":{"name":name,"pid":pid,"argv":[name]}});
+        assert!(same_agent(&st, &view("codex", 42)));
+        assert!(!same_agent(&st, &view("codex", 43)));
+        assert!(!same_agent(&st, &view("zsh", 42)));
+        assert!(!same_agent(&st, &view("claude", 42)));
+        let mut ended = view("codex", 42);
+        ended["exit_code"] = json!(0);
+        assert!(!same_agent(&st, &ended));
+    }
 
     #[test]
     fn without_a_status_a_turn_works_only_while_something_shows_it() {
@@ -1566,6 +1669,45 @@ done
         std::fs::write(&bin, script.replace("ANSWER", &dir.join("answer").to_string_lossy())).unwrap();
         std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         bin
+    }
+
+    #[test]
+    fn finishing_a_turn_during_a_rebind_notifies_the_original_pane_once() {
+        let dir = Scratch::new("rebind-done");
+        let hub = Hub::new(fake_hc(&dir.0), dir.0.clone());
+        let s = hub.session("t2");
+        let (client, mut from) = viewer();
+        {
+            let mut st = s.st.lock().unwrap();
+            st.agent = Some(Agent::Codex);
+            st.status = json!({"state":"working"});
+            st.subs.push(client);
+        }
+        let info = json!({"status":{"state":"done"}, "cwd":dir.0,
+            "foreground":{"name":"codex","argv":["codex"],"pid":4_000_003,"cwd":dir.0}});
+        std::fs::write(dir.0.join("answer"), info.to_string()).unwrap();
+        hub.bind(&s);
+        hub.on_event("t2", "status", &info["status"]);
+        assert_eq!(received(&s, &mut from), [json!({"ev":"state","working":false,"blocked":false})]);
+    }
+
+    #[test]
+    fn a_quick_reply_without_a_status_or_spinner_still_clears_thinking() {
+        let dir = Scratch::new("no-spinner");
+        let hub = Hub::new(dir.0.join("missing"), dir.0.clone());
+        let s = hub.session("t1");
+        let (client, mut from) = viewer();
+        client.visible.store(true, Ordering::Relaxed);
+        {
+            let mut st = s.st.lock().unwrap();
+            st.subs.push(client);
+            st.ticking = true;
+            st.expect = Some(Instant::now() - SIGNAL - Duration::from_millis(1));
+        }
+        hub.tick(&s);
+        let events = received(&s, &mut from);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["working"], false);
     }
 
     /// What a terminal can run in the foreground.

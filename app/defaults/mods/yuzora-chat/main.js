@@ -1,11 +1,9 @@
-// yuzora-chat: an agent's own session, drawn as a chat in the KokonutUI / affectUI
-// look. yuzora-chatd reads the session and the screen and sends what changed; this
-// view draws it and types what you send into the agent's terminal.
+// Each pane draws its agent's session with native GPUI components. The
+// chat service reads the session and screen, and sends only what changed.
 //
-// The layout's "view" stack holds the terminals ("main") and this view ("chat"). Over
-// the chat is the header the terminal's pane has (header.js), so switching faces
-// changes only what is under it. The terminals keep their panes: the agents list and
-// the agent's screen size never change because the chat is showing.
+// In a pane frame this copy owns just props().terminal. A terminal stays attached
+// behind its chat, including when its tab is put away. Older personal layouts can
+// still put one copy in a "view" stack instead (legacyView).
 //
 // The thread is a virtual list: only the rows on screen are built, so scrolling costs
 // the same with ten messages or a thousand. A virtual list needs each row's height
@@ -13,31 +11,26 @@
 // when what they show changes. Until then the list keeps drawing what it measured, so a
 // slot and what fills it always agree: nothing overlaps, jumps or blinks while a reply
 // grows, a sent message lands or the chat comes back to a thread it drew before.
-import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea, VirtualListScrollHandle, Scrollbar, v_virtual_list } from "gpui-base";
-import { panes, focused, run, theme, settings, shared, setShared, nextCommand, window } from "herdr";
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, TextView, TextareaState, VirtualListScrollHandle, Scrollbar, v_virtual_list } from "gpui-base";
+import { appHome, panes, focused, props, checking, pickFiles, readTextFile, run, theme, settings, shared, setShared, nextCommand, window } from "herdr";
 import { Chatd, sleep, hash } from "./chatd.js";
 import { paneHeader, chattable, chatFaces, setChatFace, chatShown } from "./header.js";
 import { parts, pieces, bytes, PIECE } from "./mermaid.js";
 import { readDraft, clearKeys, hasAttachment, attachments, pieces as draftPieces } from "./draft.js";
 import { TICK, MAX_MS, unitsAt, revealStops, stopAt, shownAt } from "./reveal.js";
 
-const ICON = (name) => "mods/yuzora-chat/icons/" + name + ".svg";
-// The theme has no red: Tailwind's red-400 on a dark background, red-600 on a light one.
-const RED = (t) => (lum(t.background) > 0.5 ? "#dc2626" : "#f87171");
-function lum(hex) {
-  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex ?? "");
-  return m ? (0.2126 * parseInt(m[1], 16) + 0.7152 * parseInt(m[2], 16) + 0.0722 * parseInt(m[3], 16)) / 255 : 0;
-}
-const COLUMN = 760;
+import { palette, icon as ICON, inset } from "./ui.js";
+import { chatRow, chip, pictureFrame, replyActions } from "./ai-chat.js";
+import { composer } from "./ai-composer.js";
+import { addFiles, fileContent, messageWithFiles, isPicture, pastedImage, skillAt, skillChoices, modelStep } from "./controls.js";
+
 const MENU_ROWS = 8;
 const PAGE = 60;
 const MEASURE_PER_FRAME = 30;
 // Replies that come this close after one another show whole: the agent is writing faster than
 // typing them out would read.
 const BURST_MS = 2000;
-// What each step adds fades in over this long, eased out, as in KokonutUI's StreamedText.
-const WORD_FADE_MS = 350;
 // A row with Markdown a TextView may parse late is measured again until it holds still this long.
 const SETTLE_MS = 400;
 // How many terminals' threads stay measured for coming back to them.
@@ -88,12 +81,6 @@ function pasteParts(text) {
   return parts;
 }
 
-function tokens(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
-  if (n >= 1e3) return Math.round(n / 1e3) + "k";
-  return String(n);
-}
-
 // Plain text as HTML a TextView shows as written: nothing in it is Markdown or markup, and
 // line breaks and runs of spaces stay.
 function asHtml(text) {
@@ -101,20 +88,41 @@ function asHtml(text) {
   return "<p>" + esc.replace(/\t/g, "    ").replace(/ {2}/g, " &nbsp;").replace(/\r?\n/g, "<br>") + "</p>";
 }
 
-function clip(text, lines) {
-  const all = String(text ?? "").split("\n");
-  return all.length > lines ? all.slice(0, lines).join("\n") + "\n… " + (all.length - lines) + " more lines" : all.join("\n");
+// Mounted only under the last complete reply. This view owns its callbacks,
+// so the virtual list can rebuild its rows without registering any handlers.
+class ReplyActions extends View {
+  init(props) { this.chat = props.chat; }
+  render() {
+    const chat = this.chat, reply = chat.entries.at(-1);
+    if (reply?.k !== "assistant") return div();
+    const vote = this.vote?.entry === reply ? this.vote.value : null;
+    return replyActions(palette(theme()), vote, (name, cx) => {
+      if (chat.entries.at(-1) !== reply) return;
+      if (name === "copy") chat.copyRow("e" + reply.i, cx);
+      else if (name === "again") chat.reusePrompt(reply);
+      else this.vote = vote === name ? null : { entry: reply, value: name };
+      cx.notify();
+    });
+  }
 }
 
 // The thread, a view of its own mounted cached (render()): a keystroke in the composer draws the
 // composer alone. Chat holds its state, and draws it again whenever what it shows changes (redraw()).
 class Thread extends View {
-  init(props) { this.chat = props.chat; }
-  render() { return this.chat.thread(theme()); }
+  init(props, cx) {
+    this.chat = props.chat;
+    this.chat.replyBar = cx.new(ReplyActions, { chat: this.chat });
+    // A promise may resume inside another pane's application. The child task's
+    // own context always addresses this thread and never the waking pane.
+    cx.spawn(async (owner) => { this.chat.threadCx = owner; });
+  }
+  render() { return this.chat.thread(palette(theme())); }
 }
 
 export default class Chat extends View {
   init(_props, cx) {
+    const frame = props();
+    this.bound = frame?.chatPane && frame.pane ? frame : null;
     this.chatd = new Chatd();
     this.conn = "starting";
     this.error = null;
@@ -130,6 +138,7 @@ export default class Chat extends View {
     this.menuClosed = null;
     this.want = undefined;
     this.watching = undefined;
+    this.epoch = 0;
     this.shown = undefined;
     this.shownSent = undefined;
     this.hovered = false;
@@ -153,6 +162,8 @@ export default class Chat extends View {
     this.wake = null;
     // Per terminal: what was typed and not sent, and what was sent (oldest first).
     this.drafts = new Map();
+    this.uploads = new Map();
+    this.selector = false;
     this.history = new Map();
     // While Up and Down walk the history: where, and what was being written before.
     this.step = null;
@@ -166,7 +177,7 @@ export default class Chat extends View {
     this.adoptFor = null;
     this.scroll = VirtualListScrollHandle.new();
     this.threadView = cx.new(Thread, { chat: this });
-    this.input = TextareaState.new({ placeholder: "Message the agent  ·  @ files  ·  / commands" });
+    this.input = TextareaState.new({ placeholder: "Ask anything…" });
     this.input.set_auto_grow(1, 8);
     this.input.on("submit", (e, cx) => this.submit(e, cx));
     // The composer may grow with this change: a thread at its end stays there in the same frame.
@@ -195,18 +206,24 @@ export default class Chat extends View {
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ keystroke: String(n), action: "yzc_answer_" + n, context: "YzcPrompt > Input" })),
       // A panel the agent shows (/config): with nothing typed, the arrows and Space move in it.
       ...["up", "down", "left", "right", "space", "pageup", "pagedown"].map((k) => ({ keystroke: k, action: "yzc_panel_" + k, context: "YzcPanel > Input" })),
+      ...["up", "down", "pageup", "pagedown", "tab"].map((k) => ({ keystroke: k, action: "yzc_panel_" + k, context: "YzcModel > Input" })),
+      { keystroke: "escape", action: "yzc_escape", context: "YzcModel > Input" },
       { keystroke: "escape", action: "yzc_escape", context: "YzcPanel > Input" },
       { keystroke: "cmd-shift-j", action: "yzc_terminal", context: "YzcRoot" },
       { keystroke: "ctrl-shift-j", action: "yzc_terminal", context: "YzcRoot" },
       // Esc with the focus off the text box (a panel's key, selected text): the view's.
       { keystroke: "escape", action: "yzc_escape", context: "YzcRoot" },
     ]);
+    if (checking()) return;
     cx.spawn(async (cx) => this.run(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        if (c === "hide") { this.setShown(false); continue; }
+        // Mod key bindings are broadcast to all visible copies.
+        if (this.bound && focused()?.pane !== this.bound.pane) continue;
         if (c === "terminal") this.toTerminal();
-        if (c === "focus") this.input.focus();
+        if (c === "focus" && this.isShown()) this.input.focus();
         if (c === "chat") this.toChat();
         if (c === "toggle") { if (this.isShown()) this.toTerminal(); else this.toChat(); }
         this.redraw(cx);
@@ -220,20 +237,31 @@ export default class Chat extends View {
     if (w) w();
   }
 
-  // Connects (starting the sidecar when needed), then follows what render asks for:
+  close() {
+    this.epoch++;
+    this.closed = true;
+    this.chatd.close();
+    this.acx = this.threadCx = null;
+  }
+
+  // Connects (starting the chat service when needed), then follows what render asks for:
   // which terminal to watch and whether the view is on screen.
   async run(cx) {
     this.acx = cx;
+    // A shell or a mod pane needs only the strip. Start networking on first use.
+    while (this.bound && !this.want) await new Promise((resolve) => { this.wake = resolve; });
     if (this.adoptFor) cx.spawn(async (cx) => this.adopt(cx));
-    for (;;) {
+    while (!this.closed) {
       try {
         this.conn = "starting";
         this.connAt = Date.now();
         this.redraw(cx);
         sleep(cx, QUIET_MS + 50).then(() => this.redraw(cx));
         await this.chatd.open(cx, (msg) => { this.onEvent(msg); this.redraw(cx); }, () => this.poke());
+        if (this.closed) return;
         this.conn = "ready";
         this.error = null;
+        this.epoch++;
         this.watching = undefined;
         this.shownSent = undefined;
         this.mmd.clear();
@@ -245,6 +273,7 @@ export default class Chat extends View {
           }
         }
       } catch (e) {
+        if (this.closed) return;
         this.conn = "error";
         this.error = String(e?.message ?? e);
         this.redraw(cx);
@@ -263,6 +292,7 @@ export default class Chat extends View {
 
   // Asks for the terminal's session again (the sidecar binds it anew).
   refresh() {
+    this.epoch++;
     this.watching = undefined;
     this.watchAt = Date.now();
     this.poke();
@@ -270,18 +300,22 @@ export default class Chat extends View {
 
   async sync(cx) {
     if (this.want !== this.watching) {
-      const t = this.want ?? null;
-      this.watching = this.want;
+      const t = this.want;
+      const epoch = this.epoch;
       sleep(cx, QUIET_MS + 50).then(() => this.redraw(cx));
       // What Herdr says it runs: where herdr-core can't tell the foreground (Windows), it names the agent.
       const program = t ? panes().find((p) => p.terminal === t)?.program?.key : undefined;
       const r = await this.chatd.call("watch", { terminal: t ?? "", program });
-      if (this.want !== this.watching) return;
+      if (epoch !== this.epoch || !this.chatd.alive) return;
+      // A cached thread is display-only until this socket acknowledges its target.
+      if (t && r.state?.terminal !== t) throw new Error(r.error || "The chat service returned a different terminal.");
+      this.watching = t;
       this.apply(r.state ?? null);
       this.redraw(cx);
       if (t) {
         const c = await this.chatd.call("commands");
-        if (this.watching === t) this.cmds = c.items ?? [];
+        if (epoch !== this.epoch) return;
+        this.cmds = c.items ?? [];
       }
     }
     if (this.shown !== this.shownSent) {
@@ -289,7 +323,10 @@ export default class Chat extends View {
       await this.chatd.call("visible", { on: Boolean(this.shown) });
       // shown is what the last render saw, and a chat put away isn't drawn: it can still say
       // true. Only a chat on screen takes the keyboard; a hidden one would take it from the terminal.
-      if (this.shown && this.isShown()) { this.follow = true; this.input.focus(); }
+      if (this.shown && this.isShown() && (!this.bound || this.pane()?.focused)) {
+        this.follow = true;
+        this.input.focus();
+      }
       this.redraw(cx);
     }
   }
@@ -297,11 +334,17 @@ export default class Chat extends View {
   // The chat moves to another terminal. Each terminal's thread is kept, measured: coming back
   // draws it in the same frame instead of loading and measuring it again.
   swap(next) {
+    this.epoch++;
+    this.modelNav = this.gesture = null;
+    this.watching = undefined;
+    this.notice = null;
+    this.menuSeq++;
+    this.selector = false;
     this.rev = null;
     // Called while drawn: the thread is told after this frame (the host's change that moved the
     // chat has drawn it in this one).
-    Promise.resolve().then(() => this.acx?.notify(this.threadView));
-    if (this.want) this.drafts.set(this.want, this.input.value());
+    Promise.resolve().then(() => this.threadCx?.notify());
+    if (this.want && this.inputFor === this.want) this.drafts.set(this.want, this.input.value());
     if (this.want && this.state) {
       this.cache.delete(this.want);
       this.cache.set(this.want, { state: this.state, entries: this.entries, first: this.first, heights: this.heights, open: this.open });
@@ -317,9 +360,11 @@ export default class Chat extends View {
     this.held = null;
     this.watchAt = Date.now();
     // The composer shows that terminal's draft: set after this frame, not while it is drawn.
-    const draft = (next && this.drafts.get(next)) || "";
     Promise.resolve().then(() => {
-      if (this.want !== next || this.input.value() === draft) return;
+      if (this.closed || this.want !== next) return;
+      const draft = (next && this.drafts.get(next)) || "";
+      this.inputFor = next;
+      if (this.input.value() === draft) return;
       this.menuClosed = draft;
       this.input.set_value(draft);
       this.input.set_selected_range({ start: draft.length, end: draft.length });
@@ -342,6 +387,14 @@ export default class Chat extends View {
   }
 
   apply(s) {
+    this.modelNav = this.gesture = null;
+    if (this.menu?.kind === "skill" && (this.state?.session !== s?.session || s?.agent !== "codex")) this.menu = null;
+    if (this.state?.session && this.state.session !== s?.session) {
+      this.open.clear();
+      this.heights.clear();
+      this.answering = null;
+      this.anchor = null;
+    }
     this.state = s;
     if (AGENTS.has(s?.agent) && s.terminal) (this.had ??= new Set()).add(s.terminal);
     this.entries = s?.entries ?? [];
@@ -353,13 +406,14 @@ export default class Chat extends View {
   }
 
   onEvent(m) {
+    if (!this.want || this.watching !== this.want || (m.ev === "snapshot" && m.state?.terminal !== this.want)) return;
     if (!this.state && m.ev !== "snapshot") return;
     const bottom = this.atBottom();
     if (m.ev === "snapshot") this.apply(m.state);
     else if (m.ev === "entries") {
       const total = this.state.total ?? 0;
       for (const e of m.entries ?? []) this.upsert(e);
-      for (const k of ["total", "working", "blocked", "model", "usage", "agent"]) if (k in m) this.state[k] = m[k];
+      for (const k of ["total", "working", "blocked", "model", "effort", "usage", "screen", "agent"]) if (k in m) this.state[k] = m[k];
       this.settlePending();
       if (!bottom && (m.total ?? 0) > total) this.unseen = true;
       this.typeOut((m.entries ?? []).filter((e) => e.i >= total), bottom);
@@ -367,6 +421,13 @@ export default class Chat extends View {
       Object.assign(this.state, { working: m.working, blocked: m.blocked });
     } else if (m.ev === "live") {
       for (const k of ["prompt", "panel", "screen", "working", "blocked"]) if (k in m) this.state[k] = m[k];
+      const p = this.state.prompt, nav = this.modelNav;
+      if (p?.selector !== "model") this.modelNav = this.gesture = null;
+      else if (nav && JSON.stringify(p) !== JSON.stringify(nav.prompt)) {
+        this.modelNav = null;
+        if (nav.pending && p.q === nav.prompt.q && Date.now() - nav.at < 1000) this.moveModel(p, nav.pending);
+      }
+      if (!p || (this.answering && this.answering.q !== JSON.stringify([p.q, p.options]))) this.answering = null;
       // The panel that held a message back has closed: the message can go now.
       if (!this.state.panel && this.notice === this.panelNotice()) this.notice = null;
     }
@@ -387,7 +448,7 @@ export default class Chat extends View {
       if (added.some((e) => e.k === "assistant")) this.burstUntil = now + BURST_MS;
     } else {
       const last = added.at(-1);
-      if (bottom && this.isShown() && last.k === "assistant" && last.t && !last.t.includes("mermaid") && bytes(last.t) <= PIECE) this.reveal("e" + last.i);
+      if (bottom && this.isShown() && last.k === "assistant" && !last.images?.length && last.t && !last.t.includes("mermaid") && bytes(last.t) <= PIECE) this.reveal("e" + last.i);
     }
   }
 
@@ -401,7 +462,7 @@ export default class Chat extends View {
         await sleep(cx, TICK);
         if (this.rev !== r) break;
         if (!this.isShown()) this.rev = null;
-        cx.notify(this.threadView);
+        this.threadCx?.notify();
       }
     });
   }
@@ -416,12 +477,21 @@ export default class Chat extends View {
   // A message sent here shows at once (pending) until the agent's session has it. That entry
   // takes the pending row's measured height, so the message doesn't blink while it is measured.
   settlePending() {
+    if (!this.pending.length) return;
     const recent = this.entries.slice(-12).filter((e) => e.k === "user");
     const now = Date.now();
     this.pending = this.pending.filter((p) => {
-      // What the agent's input held ([Image #1]) goes in ahead of the text sent.
-      const e = recent.find((x) => (x.t ?? "").trim() === p.text.trim() || (p.after && (x.t ?? "").trim().endsWith(p.text.trim())));
-      if (!e) return now - p.at < 30000;
+      // A repeated message needs a new echo. agy prepends /plan in plan mode.
+      const at = recent.findIndex((x) => {
+        if (x.i < p.first && p.session === this.state?.session) return false;
+        const echo = (x.t ?? "").trim(), sent = p.text.trim();
+        return echo === sent || (p.after && echo.endsWith(sent)) ||
+          (this.state?.agent === "agy" && echo === "/plan " + sent);
+      });
+      if (at < 0) return now - p.at < 30000;
+      const [e] = recent.splice(at, 1);
+      if (p.previews?.length && !e.images?.length) e.previews = p.previews;
+      if (e.t !== p.text || e.images?.length || e.previews?.length) return false;
       const m = this.heights.get("p" + p.at);
       const row = this.entryRow(e, theme());
       if (m && !this.heights.has(row.key)) this.heights.set(row.key, { ...m, sig: row.sig, row });
@@ -452,6 +522,7 @@ export default class Chat extends View {
   // ---- what to show ----
 
   target() {
+    if (this.bound) return this.pane()?.terminal ?? null;
     const f = focused();
     const here = panes().filter((p) => chattable(p) && (!f || p.tab === f.tab));
     const chosen = shared("yuzora-chat.terminal");
@@ -464,10 +535,23 @@ export default class Chat extends View {
   }
 
   isShown() {
+    if (this.bound) {
+      const p = this.pane(), f = focused();
+      return Boolean(p?.terminal && p.tab === f?.tab && !(p.focused && f.shown) &&
+        chatFaces().includes(p.terminal) && !panes().some((x) => x.tab === p.tab && x.zoomed && x.pane !== p.pane));
+    }
     return chatShown();
   }
 
+  setShown(on) {
+    if (this.shown === on) return;
+    if (!on) this.modelNav = this.gesture = null;
+    this.shown = on;
+    this.poke();
+  }
+
   pane() {
+    if (this.bound) return panes().find((x) => x.pane === this.bound.pane && x.terminal === this.bound.terminal) ?? null;
     return panes().find((x) => x.terminal === this.want) ?? null;
   }
 
@@ -480,16 +564,23 @@ export default class Chat extends View {
     const p = this.pane();
     if (p?.terminal) this.giveBack(p.terminal);
     if (p?.terminal) setChatFace(p.terminal, false);
-    run("layout.select", { stack: "view", child: "main" });
+    this.setShown(false);
+    if (!this.bound) run("layout.select", { stack: "view", child: "main" });
     if (p) run("pane.focus", { pane: p.pane });
   }
 
   // From a key bound to "yuzora-chat.chat": the focused agent's chat.
   toChat() {
     const f = focused();
-    const p = panes().find((x) => x.pane === f?.pane) ?? null;
+    const p = this.bound ? this.pane() : panes().find((x) => x.pane === f?.pane);
     if (!p || !chattable(p)) return;
     setChatFace(p.terminal, true);
+    if (this.bound) {
+      this.hovered = false;
+      this.takeDraft = true;
+      run("pane.focus", { pane: p.pane });
+      return;
+    }
     setShared("yuzora-chat.terminal", p.terminal);
     setShared("yuzora-chat.take", { terminal: p.terminal, at: Date.now() });
     run("layout.select", { stack: "view", child: "chat" });
@@ -507,7 +598,7 @@ export default class Chat extends View {
     const text = this.input.value().replace(/\r\n?/g, "\n");
     if (!text.trim()) return;
     // A panel (/config) or a menu has the screen: a paste would go into it. The text stays here.
-    if (this.state?.panel || this.state?.prompt) return;
+    if (!this.canSend() || this.state?.panel || this.state?.prompt || this.files().length || this.staging || this.taking) return;
     const parts = this.acx ? pasteParts(text) : [text];
     try {
       run("terminal.send_text", { text: parts[0], terminal: t });
@@ -550,7 +641,7 @@ export default class Chat extends View {
   // What didn't go back to the terminal: into the composer while it is empty, and kept as t's draft.
   putBack(t, text) {
     if (!text) return;
-    if (this.want === t && !this.input.value().trim()) {
+    if (this.want === t && this.inputFor === t && !this.input.value().trim()) {
       this.input.set_value(text);
       this.input.set_selected_range({ start: text.length, end: text.length });
     }
@@ -578,8 +669,16 @@ export default class Chat extends View {
       // pasted all of it there.
       await sleep(cx, 0);
       for (let i = 0; this.giving === t && i < 100; i++) await sleep(cx, 50);
+      for (let i = 0; this.want === t && !this.canSend() && i < 60; i++) await sleep(cx, 50);
+      if (this.want !== t || !this.canSend() || this.state.prompt || this.state.panel) return;
+      const editor = await this.chatd.call("attachments", { terminal: t });
+      if (editor.error || this.want !== t || !this.canSend()) return;
+      for (const file of this.files()) if (file.placed > editor.count) delete file.placed;
       const d = await readDraft(t, cx);
-      if (this.want !== t || !this.isShown()) return;
+      if (this.want !== t || !this.canSend() || this.state.prompt || this.state.panel) return;
+      if (editor.count > 0 && !hasAttachment(d?.text)) {
+        return this.holdImages(t, editor.count, d?.text);
+      }
       // Part of it out of sight (a box taller than it shows), or the cursor short of its end (the
       // keys that empty the box clear what is before the cursor): it stays there too, not cut in two.
       if (!d?.text || d.partial || !d.atEnd || hasAttachment(d.text)) return this.setHeld(t, d?.text ?? "");
@@ -615,6 +714,12 @@ export default class Chat extends View {
     this.held = text ? { terminal: t, text } : null;
   }
 
+  // agy shows a count above the editor instead of a token in the text.
+  holdImages(t, count, text) {
+    const labels = Array.from({ length: count }, (_, i) => "[Image #" + (i + 1) + "]");
+    this.setHeld(t, [...labels, text].filter(Boolean).join(" "));
+  }
+
   heldText() {
     return this.held?.terminal === this.want ? this.held.text : "";
   }
@@ -622,6 +727,7 @@ export default class Chat extends View {
   // Keys to the terminal's input box, as the person's (by address: whichever terminal the
   // sidecar watches right now). Keys in keys.json's names.
   typeInto(t, keys) {
+    if (t !== this.want || !this.canSend() || this.state.prompt || this.state.panel) return;
     for (const k of keys) {
       try { run("terminal.send_key", { keys: k, terminal: t }); } catch { return; }
     }
@@ -633,6 +739,10 @@ export default class Chat extends View {
   pasteImage() {
     const t = this.want;
     if (!t || !this.canSend()) { this.notice = NOT_READY; return; }
+    if (this.staging || this.pasting || this.state.prompt || this.state.panel) {
+      this.notice = "Finish the current input before pasting an image.";
+      return;
+    }
     if (t.includes("/")) {
       this.notice = this.agentName() + " runs on another machine and reads its clipboard there: paste the image in its terminal.";
       return;
@@ -642,7 +752,18 @@ export default class Chat extends View {
     this.acx?.spawn(async (cx) => {
       // What the input held before (an image pasted earlier): the new one adds to it.
       const before = (await readDraft(t, cx))?.text;
-      const had = attachments(before);
+      if (this.want !== t || !this.canSend() || this.state.prompt || this.state.panel) {
+        this.pasting = 0;
+        cx.notify();
+        return;
+      }
+      const agy = this.state.agent === "agy";
+      const had = agy ? (await this.chatd.call("attachments", { terminal: t })).count : attachments(before);
+      if (this.want !== t || !this.canSend() || !Number.isInteger(had)) {
+        this.pasting = 0;
+        cx.notify();
+        return;
+      }
       this.typeInto(t, [this.imageKey()]);
       let waited = 0;
       let got = false;
@@ -652,6 +773,12 @@ export default class Chat extends View {
         waited = at;
         if (this.want !== t) break;
         const d = await readDraft(t, cx);
+        if (agy) {
+          const { count } = await this.chatd.call("attachments", { terminal: t });
+          if (this.want !== t || !this.canSend()) break;
+          if (count > had) { this.holdImages(t, count, d?.text); got = true; break; }
+          continue;
+        }
         // pi types the image's path: text, which comes here when that is all its box holds.
         const typed = d && piImages(d.text) > piImages(before);
         if (typed && before === "") path = d.text;
@@ -706,7 +833,11 @@ export default class Chat extends View {
   dropHeld() {
     const t = this.want;
     const text = this.heldText();
-    if (!t || !text) return;
+    if (!t || !text || this.staging) return;
+    if (this.state?.agent === "agy" && /\[Image #\d+\]/i.test(text)) {
+      this.toTerminal();
+      return;
+    }
     this.typeInto(t, clearKeys(text));
     this.setHeld(t, "");
     this.acx?.spawn(async (cx) => {
@@ -727,11 +858,31 @@ export default class Chat extends View {
   // ---- composer ----
 
   updateMenu() {
+    if (this.state?.prompt?.selector) return;
     const v = this.input.value();
     if (this.menuClosed !== null && this.menuClosed === v) return;
     this.menuClosed = null;
     const cur = this.input.selected_range().start;
     const pre = v.slice(0, cur);
+    const skill = this.state?.agent === "codex" && this.canSend() && skillAt(v, cur);
+    if (skill) {
+      const prior = this.menu;
+      if (prior?.kind === "skill" && prior.start === skill.start) {
+        Object.assign(prior, skill, { sel: 0 });
+        if (prior.skills) prior.items = skillChoices(prior.skills, skill.query);
+        return;
+      }
+      const menu = { kind: "skill", ...skill, items: [], sel: 0 };
+      const epoch = this.epoch;
+      this.menu = menu;
+      this.chatd.call("skills", { terminal: this.want }).then((r) => {
+        if (this.menu !== menu || this.epoch !== epoch || this.state?.agent !== "codex") return;
+        menu.skills = r.items ?? [];
+        menu.items = skillChoices(menu.skills, menu.query);
+        this.acx?.notify();
+      });
+      return;
+    }
     const slash = /^\/([^\s]*)$/.exec(pre);
     if (slash && this.cmds) {
       const q = slash[1].toLowerCase();
@@ -742,7 +893,7 @@ export default class Chat extends View {
       return;
     }
     const at = /(^|\s)@([^\s@]*)$/.exec(pre);
-    if (at && this.state?.terminal) {
+    if (at && this.canSend()) {
       const q = at[2];
       const seq = ++this.menuSeq;
       const keep = this.menu?.kind === "at" ? this.menu.items : [];
@@ -766,9 +917,10 @@ export default class Chat extends View {
 
   pick(item) {
     const m = this.menu;
-    if (!m || !item) return;
+    if (!m || !item || !m.items.includes(item)) return;
     const v = this.input.value();
-    this.input.set_value(v.slice(0, m.start) + item.insert + v.slice(m.end));
+    const end = m.end + (m.kind === "skill" && v[m.end] === " " ? 1 : 0);
+    this.input.set_value(v.slice(0, m.start) + item.insert + v.slice(end));
     const pos = m.start + item.insert.length;
     this.input.set_selected_range({ start: pos, end: pos });
     this.menu = null;
@@ -814,54 +966,193 @@ export default class Chat extends View {
       this.input.set_selected_range({ start: nl, end: nl });
       return cx.notify();
     }
-    const text = without.replace(/\r\n?/g, "\n").trim();
-    if (text && !this.canSend()) {
-      // Nothing to send it to yet: it stays, without Enter's line break.
-      this.input.set_value(without);
-      this.input.set_selected_range({ start: at, end: at });
-      this.notice = NOT_READY;
-      return cx.notify();
+    this.input.set_value(without);
+    if (this.state?.prompt?.selector === "model" || (!without.trim() && this.state?.prompt?.selector)) {
+      this.answer(this.state.prompt.sel, this.state.prompt);
+    } else if (!without.trim() && !this.files().length && this.state?.panel) {
+      if (!this.state.panel.auth) this.keys(["enter"]);
+    } else {
+      this.sendTyped();
     }
-    // Nothing typed: Enter is the panel's (/config), or sends what the agent's input holds (an image).
-    if (!text && this.state?.panel) {
-      this.input.set_value("");
-      this.keys(["enter"]);
-      return cx.notify();
-    }
-    if (!text && this.heldText() && this.canSend()) {
-      this.input.set_value("");
-      this.keys(["enter"]);
-      this.setHeld(this.want, "");
-      this.sentAt = Date.now();
-      this.follow = true;
-      return this.redraw(cx);
-    }
-    this.input.set_value("");
-    this.menu = null;
-    if (text) this.send(text);
+    if (this.input.value() === without) this.input.set_selected_range({ start: at, end: at });
     this.redraw(cx);
   }
 
-  // The Send button: what is typed, as Enter sends it.
-  sendTyped() {
-    const text = this.input.value().replace(/\r\n?/g, "\n").trim();
-    if (!text && this.heldText() && this.canSend()) {
-      // Only what the agent's input holds (an image): Enter there sends it.
-      this.keys(["enter"]);
-      this.setHeld(this.want, "");
-      this.sentAt = Date.now();
-      this.follow = true;
+  files() { return this.uploads.get(this.want) ?? []; }
+
+  attach(paths, cx) {
+    const terminal = this.want;
+    if (!terminal || this.staging) return;
+    cx.spawn(async (cx) => {
+      try {
+        const picked = paths ?? await pickFiles({ prompt: "Attach", multiple: true });
+        if (terminal !== this.want || !picked?.length) return;
+        this.uploads.set(terminal, addFiles(this.files(), picked));
+        this.notice = null;
+      } catch (e) {
+        if (terminal === this.want) this.notice = String(e?.message ?? e);
+      }
+      cx.notify();
+    });
+  }
+
+  removeFile(file) {
+    if (this.staging) return;
+    if (file.placed) {
+      this.notice = "The agent already has this attachment. Check its input in Terminal.";
+      this.toTerminal();
       return;
     }
-    if (!text) return;
+    this.uploads.set(this.want, this.files().filter((f) => f !== file));
+  }
+
+  toggleContent(file, cx) {
+    if (this.staging) return;
+    if (file.text !== undefined) { delete file.text; cx.notify(); return; }
+    cx.spawn(async (cx) => {
+      try {
+        const content = await readTextFile(file.path);
+        if (!this.files().includes(file)) return;
+        file.text = fileContent(content);
+        this.notice = null;
+      } catch (e) {
+        if (this.files().includes(file)) this.notice = String(e?.message ?? e);
+      }
+      cx.notify();
+    });
+  }
+
+  // The CLI treats a path pasted on its own as an image. A path in the
+  // middle of a prompt would be ordinary text. Confirm each paste and
+  // recheck the original draft before submitting anything.
+  async stageImages(files, images, text, draft, cx) {
+    const terminal = this.want, epoch = this.epoch;
+    const current = () => this.epoch === epoch && this.canSend() && !this.state.panel && !this.state.prompt &&
+      (files.length ? this.files() === files : !this.files().length) && this.input.value().replace(/\r\n?/g, "\n").trim() === draft;
+    const count = async () => {
+      const result = await this.chatd.call("attachments", { terminal });
+      if (result.error || !Number.isInteger(result.count)) throw Error(result.error || NOT_READY);
+      return result.count;
+    };
+    try {
+      let n = await count();
+      for (const file of images) {
+        if (file.placed && file.placed <= n) continue;
+        if (!current()) return;
+        run("terminal.send_text", { terminal, text: file.path });
+        let observed = n;
+        for (const delay of [120, 180, 300, 500, 900]) {
+          await sleep(cx, delay);
+          if (epoch !== this.epoch) return;
+          observed = await count();
+          if (observed !== n) break;
+        }
+        if (observed !== n + 1) throw Error("Image not confirmed. Check the agent’s input in Terminal before retrying.");
+        file.placed = ++n;
+      }
+      if (!current()) return;
+      if (!n) throw Error("The image is no longer attached. Check the agent’s input in Terminal.");
+      // hc treats a path pasted by the window as an unfinished human draft.
+      // Put the text beside the image and verify its echo before asking the
+      // service to submit this editor, instead of queueing a second paste.
+      if (text) {
+        const before = (await readDraft(terminal, cx))?.text ?? "";
+        if (!current()) return;
+        const normalize = (s) => s.replace(/\s+/g, "");
+        if (!normalize(before).endsWith(normalize(text))) {
+          run("terminal.send_text", { terminal, text });
+          let echoed = false;
+          for (const delay of [150, 240, 420, 700]) {
+            await sleep(cx, delay);
+            if (!current()) return;
+            const after = (await readDraft(terminal, cx))?.text ?? "";
+            if (normalize(after).endsWith(normalize(text)) || attachments(after) > attachments(before)) {
+              echoed = true;
+              break;
+            }
+          }
+          if (!echoed) throw Error("Check the pasted message in Terminal. Nothing was submitted.");
+        }
+      }
+      if (current()) this.submitDraft(text, draft, files, n);
+    } catch (e) {
+      if (epoch === this.epoch) this.notice = String(e?.message ?? e);
+    } finally {
+      this.staging = false;
+      this.redraw(cx);
+    }
+  }
+
+  // Model commands use their own request, leaving the composer's draft untouched.
+  configure(text) {
+    const terminal = this.want;
+    if (!this.canSend() || this.state.panel || this.state.prompt || this.heldText() || this.waiting()) {
+      this.notice = "Finish the current terminal input before changing the model.";
+      return;
+    }
+    this.selector = false;
+    this.notice = null;
+    const epoch = this.epoch;
+    this.chatd.call("send", { terminal, text }).then((r) => {
+      if (this.epoch !== epoch) return;
+      if (r.error) this.notice = r.error;
+      this.acx?.notify();
+    });
+  }
+
+  sendTyped() {
+    if (this.staging || this.pasting) return;
+    const draft = this.input.value().replace(/\r\n?/g, "\n").trim();
+    const files = this.files();
     if (!this.canSend()) { this.notice = NOT_READY; return; }
+    if (this.state.panel || this.state.prompt) {
+      this.notice = this.state.panel ? this.panelNotice() : "Answer the question before sending a message.";
+      return;
+    }
+    const remote = this.want.includes("/");
+    const attached = !remote && /\[Image #\d+\]/i.test(this.heldText());
+    if (!draft && !files.length && !attached) {
+      if (this.heldText()) {
+        this.keys(["enter"]);
+        this.setHeld(this.want, "");
+        this.sentAt = Date.now();
+        this.follow = true;
+      }
+      return;
+    }
+    const agent = this.state.agent;
+    const images = remote ? [] : files.filter((f) => pastedImage(f, agent));
+    let text = draft;
+    try {
+      if (files.length) text = messageWithFiles(draft, files.filter((f) => !images.includes(f)), remote, agent);
+    } catch (e) {
+      this.notice = e.message;
+      return;
+    }
+    if (images.length || attached) {
+      if (this.waiting()) { this.notice = "Wait for the current turn to finish before attaching images."; return; }
+      this.staging = true;
+      this.acx.spawn(async (cx) => this.stageImages(files, images, text, draft, cx));
+      return;
+    }
+    this.submitDraft(text, draft, files, 0);
+  }
+
+  submitDraft(text, draft, files, images) {
     this.input.set_value("");
+    this.uploads.delete(this.want);
     this.menu = null;
-    this.send(text);
+    this.selector = false;
+    this.send(text, draft, files, images);
   }
 
   canSend() {
-    return this.conn === "ready" && this.chatd.alive && AGENTS.has(this.state?.agent) && Boolean(this.state?.terminal);
+    const program = this.pane()?.program?.key;
+    return !this.closed && this.conn === "ready" && this.chatd.alive && Boolean(this.want) &&
+      this.inputFor === this.want && this.watching === this.want &&
+      this.state?.terminal === this.want && AGENTS.has(this.state.agent) &&
+      (program === "antigravity" ? "agy" : program) === this.state.agent &&
+      (!this.bound || (this.bound.terminal === this.want && this.isShown()));
   }
 
   // Up and Down in an empty composer, or while walking: the messages sent to this terminal,
@@ -894,14 +1185,16 @@ export default class Chat extends View {
   // turn in progress.
   escape() {
     const s = this.state;
+    if (this.selector) { this.selector = false; return; }
     if (this.menu) return this.closeMenu();
     // The agent's question or panel takes it, unless something is being typed in the box.
-    if ((!this.inputFocused || !this.input.value()) && (s?.prompt || s?.panel)) return this.keys(["esc"]);
+    if (s?.prompt?.selector === "model" || ((!this.inputFocused || !this.input.value()) && (s?.prompt || s?.panel))) return this.keys(["esc"]);
     if (s?.working || this.waiting()) this.stop();
   }
 
   // Stop: Esc in the agent. The thread stops waiting at once; the agent's own state follows.
   stop() {
+    if (!this.canSend()) return;
     this.keys(["esc"]);
     this.sentAt = 0;
     this.pending = [];
@@ -927,9 +1220,13 @@ export default class Chat extends View {
   // Right-click on a row: its text to the clipboard.
   copyRow(key, cx) {
     const pending = this.pending.find((p) => "p" + p.at === key);
-    const e = this.entries.find((x) => "e" + x.i === key);
+    const [entry, index] = key.split("-tool-");
+    const e = this.entries.find((x) => "e" + x.i === entry);
     let text = pending?.text ?? "";
-    if (e?.k === "tools") text = (e.tools ?? []).map((x) => [x.ti, x.d, x.o].filter(Boolean).join("\n")).join("\n\n");
+    if (e?.k === "tools") {
+      const items = index === undefined ? e.tools : [e.tools[index]];
+      text = items.filter(Boolean).map((x) => [x.ti, x.d, x.o].filter(Boolean).join("\n")).join("\n\n");
+    }
     else if (e) text = e.t ?? "";
     if (!text) return;
     cx.write_to_clipboard(text);
@@ -937,7 +1234,21 @@ export default class Chat extends View {
     this.acx?.notify();
   }
 
-  send(text) {
+  reusePrompt(reply) {
+    if (!this.canSend() || this.entries.at(-1) !== reply) return;
+    if (this.input.value() || this.files().length || this.heldText()) return this.flash("Finish your draft first");
+    const user = this.entries.findLast((e) => e.k === "user");
+    const text = user?.t?.replace(/^(?:\[Image #\d+\]\s*)+/i, "");
+    if (!text) return this.flash(user ? "Attach the images again" : "Load earlier messages first");
+    this.menuClosed = text;
+    this.input.set_value(text);
+    this.input.set_selected_range({ start: text.length, end: text.length });
+    this.input.focus();
+    if (user.images?.length || user.previews?.length) this.flash("Attach the images again before sending");
+    this.acx?.notify();
+  }
+
+  send(text, draft, files, images) {
     // A reply still being typed out is all there before what is sent goes under it.
     this.rev = null;
     if (!this.canSend()) {
@@ -960,57 +1271,114 @@ export default class Chat extends View {
     this.remember(text);
     const held = this.heldText();
     // A slash command opens a panel or runs in the agent; it isn't a message in the thread.
-    if (!text.startsWith("/") || held) this.pending.push({ text, at: Date.now(), after: Boolean(held), held });
+    const previews = files.filter(isPicture).map(({ path }) => ({ path }));
+    const pending = { text, previews, at: Date.now(), after: Boolean(held || images), held, first: this.state.total ?? 0, session: this.state.session };
+    if (!text.startsWith("/") || held || files.length) this.pending.push(pending);
     this.sentAt = Date.now();
     this.follow = true;
     const t = this.want;
-    this.chatd.call("send", { text }).then((r) => {
+    this.chatd.call("send", { terminal: t, text: images ? "" : text, images }).then((r) => {
       if (r.error) {
-        this.notice = /shows a panel/.test(r.error) ? this.panelNotice() : r.error;
-        this.pending = this.pending.filter((p) => p.text !== text);
-        if (!this.input.value()) this.input.set_value(text);
+        if (t === this.want) {
+          this.notice = /shows a panel/.test(r.error) ? this.panelNotice() : r.error;
+          this.pending = this.pending.filter((p) => p !== pending);
+        }
+        if (files.length && !this.uploads.get(t)?.length) this.uploads.set(t, files);
+        this.putBack(t, draft);
       } else if (this.held?.terminal === t) this.setHeld(t, "");
       if (this.acx) this.redraw(this.acx);
     });
   }
 
-  keys(keys) {
-    this.chatd.call("keys", { keys }).then((r) => {
+  modelWheel(p, e) {
+    if (e.delta_lines) {
+      this.gesture = null;
+      return this.moveModel(p, -Math.sign(e.delta_lines.y));
+    }
+    const dy = -e.delta.y, now = Date.now();
+    if (e.touch_phase === "cancelled") { this.gesture = null; return; }
+    if (!dy) return;
+    const g = this.gesture;
+    const pixels = dy + (g && now - g.at < 250 && e.touch_phase !== "started" && dy * g.pixels > 0 ? g.pixels : 0);
+    this.gesture = { pixels: pixels % 32, at: now };
+    this.moveModel(p, Math.trunc(pixels / 32));
+  }
+
+  // Wait for the CLI to repaint before consuming another batch of wheel
+  // events. A changed prompt must never receive the previous list's keys.
+  moveModel(p, delta) {
+    if (!delta || p?.selector !== "model" || !this.canSend() || p !== this.state.prompt) return;
+    if (this.answering && Date.now() - this.answering.at < 3000) return;
+    const nav = this.modelNav;
+    if (nav && Date.now() - nav.at < 1000) {
+      if (delta !== "scope" && nav.step !== "scope") {
+        nav.pending = Math.max(-16, Math.min(16, delta + (nav.pending * delta > 0 ? nav.pending : 0)));
+      }
+      return;
+    }
+    const step = delta === "scope" ? (p.scope && delta) : modelStep(p, delta);
+    if (!step) return;
+    const pending = step === "scope" ? 0 : Math.max(-16, Math.min(16, delta - step));
+    const sent = this.modelNav = { prompt: p, step, pending, at: Date.now() };
+    this.chatd.call("navigate", { terminal: this.want, prompt: p, step }).then((r) => {
+      if (sent !== this.modelNav || (!r.error && !r.stale)) return;
+      this.modelNav = null;
       if (r.error) { this.notice = r.error; this.acx?.notify(); }
     });
   }
 
-  answer(j) {
-    const p = this.state?.prompt;
-    if (!p || j < 0 || j >= (p.options?.length ?? 0)) return;
+  keys(keys) {
+    if (!this.canSend() || this.state.panel?.auth) return;
+    if (keys[0] === "esc") this.modelNav = this.gesture = null;
+    const epoch = this.epoch;
+    this.chatd.call("keys", { terminal: this.want, keys }).then((r) => {
+      if (r.error && epoch === this.epoch) { this.notice = r.error; this.acx?.notify(); }
+    });
+  }
+
+  answer(j, p = this.state?.prompt) {
+    if (!this.canSend() || !p || p !== this.state.prompt || j < 0 || j >= (p.options?.length ?? 0)) return;
     // One answer per question: a second press before it goes would answer what comes after it.
     const q = JSON.stringify([p.q, p.options]);
     if (this.answering?.q === q && Date.now() - this.answering.at < 3000) return;
+    this.modelNav = this.gesture = null;
     this.answering = { q, at: Date.now() };
-    const d = j - (p.sel ?? 0);
-    this.keys([...Array(Math.abs(d)).fill(d > 0 ? "down" : "up"), "enter"]);
+    const epoch = this.epoch;
+    this.chatd.call("answer", { terminal: this.want, answer: j, prompt: p }).then((r) => {
+      if (this.epoch !== epoch || !r.error) return;
+      this.notice = r.error;
+      this.answering = null;
+      this.acx?.notify();
+    });
   }
 
   async earlier(cx) {
-    if (this.loadingEarlier || this.first <= 0) return;
+    if (this.loadingEarlier || this.first <= 0 || !this.canSend()) return;
+    const state = this.state;
     this.loadingEarlier = true;
     cx.notify();
     const r = await this.chatd.call("page", { before: this.first, count: PAGE });
     const older = r.entries ?? [];
     this.loadingEarlier = false;
-    if (!older.length) return cx.notify();
+    if (!older.length || state !== this.state) return cx.notify();
+    // Groups can occupy several rows. Anchor to the message, not a row count.
+    this.anchor = "e" + this.first;
     this.entries = [...older, ...this.entries];
     this.first = older[0].i;
-    // Keep the message that was at the top where it was.
-    this.anchor = older.length + (this.first > 0 ? 1 : 0);
     this.follow = false;
     cx.notify();
   }
 
-  clickRow(key, cx) {
+  clickRow(key, cx, row) {
     if (key === "earlier") { cx.spawn(async (cx) => this.earlier(cx)); return; }
+    if (row?.kind === "tools" || row?.kind === "tool") {
+      this.open.delete(row.expanded ? key : "!" + key);
+      this.open.add(row.expanded ? "!" + key : key);
+      cx.notify();
+      return;
+    }
     const e = this.entries.find((x) => "e" + x.i === key);
-    if (!e || !["thinking", "tools", "checkpoint"].includes(e.k)) return;
+    if (!e || !["thinking", "checkpoint"].includes(e.k)) return;
     if (this.open.has(key)) this.open.delete(key);
     else this.open.add(key);
     cx.notify();
@@ -1020,9 +1388,10 @@ export default class Chat extends View {
   // something: its card shows then).
   waiting() {
     const s = this.state;
-    if (!s || s.prompt || s.blocked || this.stoppingNow()) return false;
+    if (!s || s.prompt || s.panel || s.blocked || this.stoppingNow()) return false;
     if (this.pending.length || s.working) return true;
-    return this.entries.at(-1)?.k === "user" && Date.now() - this.sentAt < 120000;
+    const last = this.entries.at(-1);
+    return last?.k === "user" && !last.t?.startsWith("/") && Date.now() - this.sentAt < 120000;
   }
 
   // ---- mermaid ----
@@ -1036,7 +1405,7 @@ export default class Chat extends View {
       this.mmd.set(key, d);
       this.chatd.call("mermaid", { src, colors }).then((r) => {
         Object.assign(d, r.error ? { state: "err", error: r.error } : { state: "ok", file: r.file, w: r.w, h: r.h });
-        this.acx?.notify(this.threadView);
+        this.threadCx?.notify();
       });
     }
     return d ?? { state: "wait" };
@@ -1048,10 +1417,36 @@ export default class Chat extends View {
     const out = [];
     const w = this.width;
     if (this.first > 0) out.push({ key: "earlier", kind: "earlier", sig: "earlier:" + this.first + (this.loadingEarlier ? "…" : "") + "|" + w });
-    for (const e of this.entries) out.push(this.entryRow(e, t));
+    // A placeholder or thinking entry can precede the first visible token.
+    // Fold automatically opened groups only when the reply actually begins.
+    const boundary = this.entries.findLast((e) => e.k === "user" ||
+      (e.k === "assistant" && (e.t?.trim() || e.images?.length || e.previews?.length)))?.i ?? -1;
+    const latest = this.entries.findLast((e) => e.k === "tools");
+    const running = this.entries.some((e) => e.k === "tools" && e.tools.some((x) => x.s === "run"));
+    for (const e of this.entries) {
+      if (e.k === "tools") this.toolRows(out, e, e.i > boundary, e === latest, running);
+      else out.push(this.entryRow(e, t));
+    }
     for (const p of this.pending) out.push({ key: "p" + p.at, kind: "pending", p, sig: "p" + p.text.length + "|" + w });
     if (!out.length) out.push({ key: "hello", kind: "hello", sig: "hello:" + this.agentName() + "|" + w });
     return out;
+  }
+
+  // The virtual list dispatches clicks per row. Keep explicit choices even
+  // when a new immutable copy of this group arrives with more results.
+  toolRows(out, e, current, latest, running) {
+    const key = "e" + e.i;
+    const visible = (id, auto) => this.open.has(id) || (auto && !this.open.has("!" + id));
+    const expanded = visible(key, current || e.tools.some((x) => x.s === "run"));
+    out.push({ key, kind: "tools", e, expanded, sig: "tools|" + this.width });
+    if (!expanded) return;
+    e.tools.forEach((tool, i) => {
+      const id = key + "-tool-" + i;
+      const auto = running ? tool.s === "run" : (latest || !current) && i === e.tools.length - 1;
+      const show = visible(id, auto);
+      const sig = show ? [tool.s, tool.d?.length, tool.o?.length, tool.images?.length].join(":") : "closed";
+      out.push({ key: id, kind: "tool", tool, expanded: show, sig: sig + "|" + this.width });
+    });
   }
 
   // An entry's row. An entry never changes in place (a change arrives as a new object),
@@ -1063,7 +1458,7 @@ export default class Chat extends View {
     let m = this.memo.get(e);
     if (!m) {
       m = { key: "e" + e.i, head: e.k + ":" + (e.t?.length ?? 0) + ":", tail: "", split: null, row: null };
-      if (e.tools) m.tail = ":" + e.tools.map((x) => x.s + (x.o?.length ?? 0)).join(",");
+      if (e.images?.length || e.previews?.length) m.tail += ":images:" + (e.images?.length || e.previews.length);
       if (e.k === "assistant" && e.t && e.t.includes("mermaid")) m.split = parts(e.t);
       // Markdown left in one piece longer than a TextView parses at once: measured again (thread).
       m.big = (e.t?.length ?? 0) > PIECE / 3 && bytes(e.t) > PIECE;
@@ -1153,7 +1548,11 @@ export default class Chat extends View {
     }
     show.length = count;
     sizes.length = count;
-    if (settled && this.anchor !== null) { this.scroll.scroll_to_item(Math.min(this.anchor, count - 1), "top"); this.anchor = null; }
+    if (settled && this.anchor !== null) {
+      const at = show.findIndex((r) => r.key === this.anchor);
+      if (at >= 0) this.scroll.scroll_to_item(at, "top");
+      this.anchor = null;
+    }
     else if (settled && this.follow) {
       // A reply being typed out that is taller than the thread: from its top, which it fills
       // downwards, rather than at its end, which is still empty.
@@ -1170,11 +1569,13 @@ export default class Chat extends View {
     if (bottom) this.unseen = false;
     this.wasBottom = bottom;
     const pill = this.revealed && !this.follow && (!bottom || this.unseen);
+    const reply = this.entries.at(-1);
+    const actions = settled && reply?.k === "assistant" && reply.t && !this.rev && !this.waiting() ? this.replyBar : null;
     const list = v_virtual_list("yzc-thread", count, count ? sizes : 1, (i) => show[i].key,
-      (range) => show.slice(range.start, range.end).map((r) => this.row(r, t, "")))
+      (range) => show.slice(range.start, range.end).map((r) => chatRow(this, r, t, "", actions)))
       .size_full().track_scroll(this.scroll)
       .when(!this.revealed, (el) => el.opacity(0))
-      .on_item_click((key, cx) => this.clickRow(key, cx))
+      .on_item_click((key, cx) => this.clickRow(key, cx, show.find((r) => r.key === key)))
       .on_item_secondary_click((key, _e, cx) => this.copyRow(key, cx));
     const meter = div().absolute().top(0).left(0).right(0).h(0).overflow_hidden()
       .child(v_flex().w_full().children([...todo, ...again].map((r) => div().id("yzc-m-" + r.key + "-" + hash(r.sig)).w_full()
@@ -1186,7 +1587,7 @@ export default class Chat extends View {
           this.heights.set(r.key, { h: s.height / zoom, sig: r.sig, row: r, at: Date.now() });
           cx.notify();
         })
-        .child(this.row(r, t, "m")))));
+        .child(chatRow(this, r, t, "m")))));
     return v_flex().id("yzc-body").relative().size_full()
       .on_size_change((s, cx) => {
         const w = Math.round(s.width / zoom), h = Math.round(s.height / zoom);
@@ -1208,59 +1609,6 @@ export default class Chat extends View {
           .text_size(12).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { this.scroll.scroll_to_bottom(); this.unseen = false; this.follow = true; cx.notify(); })
           .child(svg(ICON("chevron-down")).size(12)).child(this.unseen ? "New messages" : "Scroll to bottom"))));
-  }
-
-  // One row of the thread. Built inside the list's layout: no handlers here (clicks go
-  // through the list's on_item_click by row key) and ids differ between the list ("")
-  // and the meter ("m"), which can draw the same row in one frame.
-  row(r, t, tag) {
-    const inner = this.content(r, t, tag);
-    return div().w_full().flex().justify_center().px(20).pt(r.key === "earlier" ? 14 : 7).pb(7)
-      .when(Boolean(r.full && r.h), (el) => el.h(r.h).overflow_hidden())
-      .child(div().w_full().max_w(COLUMN).child(inner));
-  }
-
-  content(r, t, tag) {
-    const id = (s) => "yzc" + tag + "-" + s + "-" + (this.state?.session ?? "") + r.key;
-    switch (r.kind) {
-      case "earlier":
-        return h_flex().w_full().justify_center().child(div().id(id("earlier")).px(12).h(26).flex().items_center().rounded(13)
-          .bg(t.surface).border_1().border_color(t.border).text_size(11.5).text_color(t.muted).cursor_pointer()
-          .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .child(this.loadingEarlier ? "Loading…" : "Show " + this.first + " earlier"));
-      case "hello":
-        return v_flex().w_full().items_center().gap(6).pt(80)
-          .child(div().text_size(18).font_semibold().text_color(t.foreground).child("What should " + this.agentName() + " do?"))
-          .child(div().text_size(12.5).text_color(t.muted).child("Type below. @ adds a file, / runs a command or skill."));
-      case "pending": return this.user(r.p.held ? r.p.held + " " + r.p.text : r.p.text, t, true, id("u"));
-      case "foot": return this.waiting() ? this.typing(t) : div().w_full().h(22);
-      case "user": return this.user(r.e.t ?? "", t, false, id("u"));
-      case "assistant": return this.assistant(r, t, id);
-      case "thinking": return this.thinking(r, t, id);
-      case "tools": return this.tools(r, t, id);
-      case "checkpoint": return this.checkpoint(r, t, id);
-      case "error": return this.errorCard(r.e, t, id("err"));
-      default: return div();
-    }
-  }
-
-  // Selectable (and right-click copies the row: thread()).
-  user(text, t, pending, id) {
-    // What the agent's input held ahead of the text ([Image #1]): chips over it, as the composer showed them.
-    const ps = draftPieces(text);
-    const lead = ps.findIndex((p) => !p.attachment && p.text.trim());
-    const chips = ps.slice(0, lead < 0 ? ps.length : lead).filter((p) => p.attachment);
-    const rest = chips.length ? ps.slice(lead < 0 ? ps.length : lead).map((p) => p.text ?? "[" + p.attachment + "]").join("").trim() : text;
-    return h_flex().w_full().justify_end().child(v_flex().max_w(Math.round(COLUMN * 0.82)).px(14).py(9).gap(7).rounded(18)
-      .bg(t.raised).text_size(13.5).text_color(t.foreground).when(pending, (el) => el.opacity(0.6))
-      .when(chips.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(chips.map((p) => this.chip(p.attachment, t, t.background)))))
-      .when(Boolean(rest), (el) => el.child(this.plain(id, rest))));
-  }
-
-  // Something pasted in the agent's input: an image, or text it shortened.
-  chip(name, t, bg) {
-    return h_flex().flex_none().h(24).px(8).gap(5).items_center().rounded(7).bg(bg).text_size(11.5).text_color(t.foreground)
-      .child(svg(ICON(/^image/i.test(name) ? "image" : "chat")).size(12).text_color(t.muted)).child(name);
   }
 
   plain(id, text) {
@@ -1295,99 +1643,18 @@ export default class Chat extends View {
       .child(div().text_color(t.muted).frames([word, word + ".", word + "..", word + "..."], 360));
   }
 
-  assistant(r, t, id) {
-    const body = v_flex().w_full().gap(10);
-    // Typed out so far: drawn as md() draws the whole, with the same ids, so the last step
-    // and the reply it becomes are one element, whose TextView keeps fading in what is added.
-    if (r.shown) body.child(r.whole === 1 ? this.markdown(id("md"), r.shown[0]).stream_fade(WORD_FADE_MS)
-      : v_flex().w_full().gap(12).children(r.shown.map((p, k) => this.markdown(id("md") + "-" + k, p).stream_fade(WORD_FADE_MS))));
-    else if (!r.ps) body.child(this.md(id("md"), r.e.t ?? ""));
-    else r.ps.forEach((p, j) => body.child(p.mermaid === undefined ? this.md(id("md" + j), p.md) : this.mermaid(p, t, id("mm" + j))));
-    return v_flex().w_full().gap(6)
-      .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
-        .child(svg(ICON("sparkle")).size(13).text_color(t.accent)).child(this.agentName()))
-      .child(body);
-  }
-
   mermaid(p, t, id) {
     const d = p.d;
-    const card = v_flex().w_full().rounded(12).border_1().border_color(t.border).bg(t.surface).overflow_hidden();
-    if (d.state === "ok" && d.w > 0 && d.h > 0) {
-      const room = Math.max(120, Math.min(COLUMN, (this.width || COLUMN) - 40) - 26);
-      const k = Math.min(1, room / d.w);
-      return card.p(12).items_center().child(image("yuzora-chat/" + d.file).w(Math.floor(d.w * k)).h(Math.floor(d.h * k)));
+    if (d.state === "ok" && d.w > 0 && d.h > 0 && /^mmd\/[a-f0-9]{16}\.png$/.test(d.file)) {
+      return pictureFrame(this, id, { path: appHome() + "/yuzora-chat/" + d.file }, t);
     }
+    const card = v_flex().w_full().rounded(12).border_1().border_color(t.border).bg(t.surface).overflow_hidden();
     const failed = d.state !== "wait";
     const note = d.state === "err" ? "Couldn't draw this diagram: " + d.error : failed ? "The diagram came out empty" : "Drawing the diagram…";
     return card
       .child(h_flex().px(12).h(30).gap(6).items_center().border_b_1().border_color(t.border).text_size(11.5).text_color(failed ? t.blocked : t.dim)
         .child(failed ? svg(ICON("alert")).size(12) : svg(ICON("spinner")).size(12).spin(900)).child(note))
       .child(div().p(12).child(this.markdown(id, fenceFor(p.mermaid) + "mermaid\n" + p.mermaid + "\n" + fenceFor(p.mermaid))));
-  }
-
-  thinking(r, t, id) {
-    const open = this.open.has(r.key);
-    const first = (r.e.t ?? "").replace(/\*\*/g, "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
-    return v_flex().w_full().gap(6)
-      .child(h_flex().id(id("th-head")).gap(6).items_center().cursor_pointer().text_size(12).text_color(t.muted)
-        .hover((s) => s.text_color(t.foreground))
-        .child(svg(ICON("brain")).size(13))
-        .child(div().flex_none().font_medium().child("Reasoning"))
-        .when(!open, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(first)))
-        .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12)))
-      .when(open, (el) => el.child(div().ml(6).pl(12).border_l_1().border_color(t.border).text_size(12.5).text_color(t.muted)
-        .child(this.md(id("th"), r.e.t ?? ""))));
-  }
-
-  // Open: each call's whole command, wrapped, and up to 40 lines of what it printed. A click
-  // opens and closes the card; right-click copies it (thread()).
-  tools(r, t, id) {
-    const items = r.e.tools ?? [];
-    const running = items.filter((x) => x.s === "run").length;
-    const failed = items.filter((x) => x.s === "err").length;
-    const open = this.open.has(r.key);
-    const fold = items.length > 4 && !open;
-    const show = fold ? items.slice(-3) : items;
-    const mono = settings().font_family;
-    return v_flex().w_full().rounded(12).border_1().border_color(t.border).bg(t.surface).overflow_hidden().cursor_pointer()
-      .child(h_flex().id(id("tools-head")).px(12).h(34).gap(8).items_center().hover((s) => s.bg(t.hover))
-        .child(svg(ICON("tool")).size(13).text_color(t.muted))
-        .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(items.length === 1 ? "1 tool call" : items.length + " tool calls"))
-        .child(div().flex_1())
-        .when(running > 0, (el) => el.child(svg(ICON("spinner")).size(12).text_color(t.working).spin(900)))
-        .when(failed > 0, (el) => el.child(div().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "22")
-          .text_size(10.5).font_medium().text_color(t.blocked).child(failed + " failed")))
-        .when(!running && !failed, (el) => el.child(svg(ICON("check")).size(13).text_color(t.done)))
-        .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12).text_color(t.dim)))
-      .when(fold, (el) => el.child(div().px(12).py(5).border_t_1().border_color(t.border).text_size(11.5).text_color(t.dim)
-        .child("… " + (items.length - 3) + " earlier")))
-      .children(show.map((x) => {
-        const mark = x.s === "run" ? svg(ICON("spinner")).size(12).text_color(t.working).spin(900)
-          : x.s === "err" ? svg(ICON("x")).size(12).text_color(t.blocked) : svg(ICON("check")).size(12).text_color(t.done);
-        return v_flex().w_full().border_t_1().border_color(t.border)
-          .child(h_flex().px(12).py(7).gap(8).items_center()
-            .child(div().flex_none().child(mark))
-            .child(div().flex_none().max_w(320).truncate().text_size(12.5).text_color(t.foreground).child(x.ti))
-            .when(!open, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim)
-              .when(Boolean(mono), (d) => d.font_family(mono)).child(x.d ?? ""))))
-          .when(open && Boolean(x.d), (el) => el.child(div().mx(12).mb(Boolean(x.o) ? 6 : 10).px(10).py(6).rounded(8).bg(t.background)
-            .text_size(11.5).text_color(t.foreground).when(Boolean(mono), (d) => d.font_family(mono)).child(x.d)))
-          .when(open && Boolean(x.o), (el) => el.child(div().mx(12).mb(10).p(10).rounded(8).bg(t.background)
-            .text_size(11.5).text_color(t.muted).when(Boolean(mono), (d) => d.font_family(mono)).child(clip(x.o, 40))));
-      }));
-  }
-
-  checkpoint(r, t, id) {
-    const open = this.open.has(r.key);
-    return v_flex().w_full().gap(8)
-      .child(h_flex().w_full().gap(10).items_center()
-        .child(div().flex_1().h(1).bg(t.border))
-        .child(h_flex().id(id("cp-pill")).flex_none().gap(6).px(10).h(24).items_center().rounded(12).border_1().border_color(t.border)
-          .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .child(svg(ICON("flag")).size(12)).child("Checkpoint · context compacted"))
-        .child(div().flex_1().h(1).bg(t.border)))
-      .when(open && Boolean(r.e.t), (el) => el.child(div().p(12).rounded(10).bg(t.surface).border_1().border_color(t.border)
-        .text_size(12.5).text_color(t.muted).child(this.md(id("cp"), r.e.t))));
   }
 
   errorCard(e, t, id) {
@@ -1398,34 +1665,18 @@ export default class Chat extends View {
 
   // ---- above the composer: what the agent asks or shows right now ----
 
-  // With nothing typed, 1–9 answer and Esc cancels (composer()).
-  promptCard(p, t) {
-    const mono = settings().font_family;
-    return v_flex().w_full().gap(10).p(14).rounded(14).bg(t.surface).border_1().border_color(t.blocked + "88")
-      .child(h_flex().gap(8).items_center()
-        .child(svg(ICON("alert")).size(14).text_color(t.blocked))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(this.agentName() + " needs you"))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child("1–9 answer · Esc cancel"))
-        .child(div().id("yzc-prompt-cancel").flex_none().px(8).h(22).flex().items_center().rounded(6).bg(t.raised)
-          .text_size(11.5).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Cancel (Esc in the agent)")
-          .on_click((_e, cx) => { this.keys(["esc"]); cx.notify(); }).child("Cancel")))
-      .when(Boolean(p.q), (el) => el.child(div().id("yzc-prompt-q").max_h(140).overflow_y_scrollbar().text_size(12.5).text_color(t.muted)
-        .when(Boolean(mono), (d) => d.font_family(mono)).child(p.q)))
-      .child(v_flex().w_full().gap(6).children((p.options ?? []).map((o, j) => h_flex().id("yzc-opt-" + j).px(12).h(32).gap(10)
-        .items_center().rounded(9).cursor_pointer()
-        .bg(j === p.sel ? t.solid : t.raised).text_color(j === p.sel ? t.solid_foreground : t.foreground)
-        .hover((s) => s.opacity(0.88))
-        .on_click((_e, cx) => { this.answer(j); cx.notify(); })
-        .child(div().flex_none().w(14).text_size(11).opacity(0.65).child(String(j + 1)))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(o)))));
-  }
-
   // A panel the agent opened (/usage, /status, …): its screen text, with the keys it names.
   panelCard(p, t) {
     const mono = settings().font_family;
     const key = (id, label, keys, click) => div().id("yzc-pk-" + id).px(8).h(24).flex().items_center().rounded(6).bg(t.raised)
       .text_size(11.5).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { if (click) click(); else this.keys(keys); cx.notify(); }).child(label);
+    if (p.auth || p.remaining != null) {
+      return h_flex().w_full().items_center().gap(8).px(12).py(8).bg(t.surface).rounded(12)
+        .border_1().border_color(t.border).text_size(13).text_color(t.muted)
+        .child(div().flex_1().min_w(0).child(p.auth ? "Continue signing in from Terminal." : p.remaining + "% context remaining"))
+        .child(p.auth ? key("auth", "Terminal", [], () => this.toTerminal()) : key("close", "Close", ["esc"]));
+    }
     const lines = p.lines ?? [];
     // A list with a selected row (/config, a picker): its rows, the selected one marked and in
     // view. Else its text as a code block: monospace, as the screen shows it, and selectable.
@@ -1452,7 +1703,7 @@ export default class Chat extends View {
     }
     return v_flex().w_full().rounded(14).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
       .child(body)
-      .child(h_flex().px(10).py(8).gap(6).items_center().border_t_1().border_color(t.border)
+      .child(h_flex().flex_wrap().px(10).py(8).gap(6).items_center().border_t_1().border_color(t.border)
         .child(key("up", "↑", ["up"])).child(key("down", "↓", ["down"]))
         .child(key("left", "←", ["left"])).child(key("right", "→", ["right"]))
         .child(key("pgup", "PgUp", ["pageup"])).child(key("pgdn", "PgDn", ["pagedown"]))
@@ -1492,7 +1743,7 @@ export default class Chat extends View {
     return h_flex().id("yzc-held").w_full().px(12).pt(10).gap(6).items_center()
       .tooltip("In " + this.agentName() + "'s own input, in the terminal: it goes with your next message")
       .children(parts.map((p, k) => p.attachment
-        ? this.chip(p.attachment, t, t.raised)
+        ? chip(p.attachment, t, t.raised)
         : div().min_w(0).flex_shrink_1().truncate().text_size(12).text_color(t.muted).child(p.text.trim())))
       .when(this.pasting > 0, (el) => el.child(h_flex().flex_none().gap(5).items_center().text_size(11.5).text_color(t.muted)
         .child(svg(ICON("spinner")).size(12).spin(900)).child("Pasting the image…")))
@@ -1507,122 +1758,23 @@ export default class Chat extends View {
     const from = Math.max(0, Math.min(m.sel - Math.floor(MENU_ROWS / 2), n - MENU_ROWS));
     const rows = m.items.slice(from, from + MENU_ROWS);
     const mono = settings().font_family;
+    const heading = m.kind === "at" ? "Files" : m.kind === "skill"
+      ? !m.skills ? "Loading skills…" : n ? "Skills · " + n : "No matching skills" : "Commands and skills";
     return v_flex().w_full().p(6).gap(2).rounded(14).bg(t.popover).border_1().border_color(t.border)
-      .child(div().px(8).pt(2).pb(4).text_size(11).text_color(t.dim).child(m.kind === "at" ? "Files" : "Commands and skills"))
+      .child(div().px(8).pt(2).pb(4).text_size(11).text_color(t.dim).child(heading))
       .children(rows.map((it, j) => {
         const sel = from + j === m.sel;
         return h_flex().id("yzc-menu-" + (from + j)).px(8).h(30).gap(10).items_center().rounded(8).cursor_pointer()
           .when(sel, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { this.pick(it); this.input.focus(); cx.notify(); })
-          .child(div().flex_none().max_w(360).truncate().text_size(12.5).text_color(t.foreground)
+          .child(div().flex_none().max_w(Math.min(360, Math.max(90, (this.paneWidth || 480) - 115))).truncate().text_size(12.5).text_color(t.foreground)
             .when(m.kind === "at" && Boolean(mono), (d) => d.font_family(mono)).child(it.label))
           .when(Boolean(it.hint), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(it.hint)))
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(it.desc ?? ""))
           .when(it.kind === "skill", (el) => el.child(div().flex_none().px(6).h(16).flex().items_center().rounded(4).bg(t.raised)
             .text_size(10).text_color(t.dim).child("skill")));
       }));
-  }
-
-  // How full the context window is: tokens from the session, the window from it or from
-  // the agent's own footer (pi and codex print a percentage there).
-  context() {
-    const u = this.state?.usage ?? {};
-    const sc = this.state?.screen ?? {};
-    const win = u.win ?? sc.win ?? null;
-    if (u.ctx && win) return { share: u.ctx / win, tip: tokens(u.ctx) + " of " + tokens(win) + " tokens" };
-    if (sc.ctxPct !== undefined) return { share: sc.ctxPct / 100, tip: win ? Math.round(sc.ctxPct) + "% of " + tokens(win) + " tokens" : "" };
-    if (u.ctx) return { share: null, tip: tokens(u.ctx) + " tokens; the window's size isn't known" , text: tokens(u.ctx) };
-    return null;
-  }
-
-  // KokonutUI's context meter: a ring and the share, amber near the limit and red at it.
-  meter(t) {
-    const c = this.context();
-    if (!c) return null;
-    const color = c.share === null ? t.muted : c.share >= 0.9 ? RED(t) : c.share >= 0.7 ? t.blocked : t.foreground;
-    const step = !c.share ? 0 : Math.min(100, Math.max(5, Math.round(c.share * 20) * 5));
-    const ring = div().relative().size(16).flex_none()
-      .child(svg(ICON("ring/100")).absolute().top(0).left(0).size(16).text_color(t.border))
-      .when(step > 0, (el) => el.child(svg(ICON("ring/" + String(step).padStart(3, "0"))).absolute().top(0).left(0).size(16).text_color(color)));
-    return h_flex().id("yzc-context").flex_none().h(28).px(10).gap(6).items_center().rounded(14)
-      .hover((st) => st.bg(t.hover)).when(Boolean(c.tip), (el) => el.tooltip("Context · " + c.tip))
-      .child(ring)
-      .child(div().text_size(12).font_medium().text_color(color).child(c.share === null ? c.text : Math.round(c.share * 100) + "%"));
-  }
-
-  composer(t, ready) {
-    const m = this.menu;
-    const s = this.state;
-    const working = Boolean(s?.working) || this.waiting();
-    const typed = this.input.value();
-    const stopping = this.stoppingNow();
-    // What Up, Down, Esc and the digits do: the menu's; the agent's question's (1–9) or
-    // panel's (arrows, Space) while nothing is typed; the history's while nothing is typed or
-    // it is being walked; else only Esc (stop).
-    const keys = m ? "YzcMenu" : s?.prompt && !typed ? "YzcPrompt" : s?.panel && !typed ? "YzcPanel"
-      : !typed || this.step ? "YzcHist" : "YzcComposer";
-    const held = this.heldText();
-    const chip = (id, label, tip, onClick) => div().id(id).flex_none().size(28).flex().items_center().justify_center().rounded(14)
-      .text_size(13).font_medium().text_color(t.muted).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
-      .tooltip(tip).on_click((_e, cx) => { onClick(); cx.notify(); }).child(label);
-    const stop = div().id("yzc-stop").flex_none().size(30).flex().items_center().justify_center().rounded(15).bg(t.raised).cursor_pointer()
-      .hover((st) => st.opacity(0.85)).tooltip(stopping ? "Stopping…" : "Stop (Esc)").when(stopping, (el) => el.opacity(0.5))
-      .on_click((_e, cx) => { this.stop(); this.redraw(cx); })
-      .child(svg(ICON("stop")).size(13).text_color(t.foreground));
-    const send = div().id("yzc-send").flex_none().size(30).flex().items_center().justify_center().rounded(15).bg(t.solid).cursor_pointer()
-      .hover((st) => st.opacity(0.85)).tooltip("Send (Enter)")
-      .on_click((_e, cx) => { this.sendTyped(); this.redraw(cx); })
-      .child(svg(ICON("send")).size(14).text_color(t.solid_foreground));
-    const meter = this.meter(t);
-    // The model the agent answers with, where KokonutUI's prompt puts its model picker.
-    const model = s?.model ? h_flex().id("yzc-model").flex_none().min_w(0).max_w(240).h(28).px(8).gap(6).items_center()
-      .tooltip("Model · " + s.model)
-      .child(svg(ICON("sparkle")).flex_none().size(12).text_color(t.muted))
-      .child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(s.model)) : null;
-    return v_flex().w_full().max_w(COLUMN).gap(8)
-      .when(Boolean(s?.panel), (el) => el.child(this.panelCard(s.panel, t)))
-      .when(Boolean(s?.prompt), (el) => el.child(this.promptCard(s.prompt, t)))
-      .when(Boolean(m) && m.items.length > 0, (el) => el.child(this.menuView(m, t)))
-      .when(Boolean(this.notice), (el) => el.child(h_flex().px(12).py(6).gap(8).items_center().rounded(10).bg(t.blocked + "14")
-        .text_size(12).text_color(t.blocked).child(div().flex_1().min_w(0).child(this.notice))
-        .child(div().id("yzc-notice-x").flex_none().size(18).flex().items_center().justify_center().rounded(5).cursor_pointer()
-          .hover((st) => st.bg(t.blocked + "22")).tooltip("Dismiss")
-          .on_click((_e, cx) => { this.notice = null; cx.notify(); })
-          .child(svg(ICON("x")).size(11).text_color(t.blocked)))))
-      .when(Boolean(this.toast), (el) => el.child(h_flex().px(12).py(6).rounded(10).bg(t.raised)
-        .text_size(12).text_color(t.muted).child(this.toast?.text ?? "")))
-      .child([1, 2, 3, 4, 5, 6, 7, 8, 9].reduce((el, n) => el.on_action("yzc_answer_" + n, (_e, cx) => { this.answer(n - 1); cx.notify(); }),
-        v_flex().id("yzc-composer").w_full().rounded(18).border_1()
-        .border_color(this.inputFocused ? t.accent + "99" : t.border).bg(t.surface)
-        .key_context(keys)
-        .on_action("yzc_menu_up", (_e, cx) => { this.menuMove(-1); cx.notify(); })
-        .on_action("yzc_menu_down", (_e, cx) => { this.menuMove(1); cx.notify(); })
-        .on_action("yzc_menu_pick", (_e, cx) => { this.pick(this.menu?.items[this.menu.sel]); cx.notify(); })
-        .on_action("yzc_menu_close", (_e, cx) => { this.closeMenu(); cx.notify(); })
-        .on_action("yzc_hist_prev", (_e, cx) => { this.recall(-1); cx.notify(); })
-        .on_action("yzc_hist_next", (_e, cx) => { this.recall(1); cx.notify(); }))
-        .on_action("yzc_panel_up", (_e, cx) => { this.keys(["up"]); cx.notify(); })
-        .on_action("yzc_panel_down", (_e, cx) => { this.keys(["down"]); cx.notify(); })
-        .on_action("yzc_panel_left", (_e, cx) => { this.keys(["left"]); cx.notify(); })
-        .on_action("yzc_panel_right", (_e, cx) => { this.keys(["right"]); cx.notify(); })
-        .on_action("yzc_panel_space", (_e, cx) => { this.keys(["space"]); cx.notify(); })
-        .on_action("yzc_panel_pageup", (_e, cx) => { this.keys(["pageup"]); cx.notify(); })
-        .on_action("yzc_panel_pagedown", (_e, cx) => { this.keys(["pagedown"]); cx.notify(); })
-        .when(!ready, (el) => el.opacity(0.6))
-        .when(Boolean(held) || this.pasting > 0, (el) => el.child(this.heldView(held, t)))
-        .child(Textarea.new(this.input).w_full().px(16).pt(13).pb(4).border_0().bg("#00000000").text_size(13.5).text_color(t.foreground))
-        .child(h_flex().px(10).pb(10).gap(4).items_center()
-          .child(chip("yzc-at", "@", "Add a file", () => this.insert("@")))
-          .child(chip("yzc-slash", "/", "Commands and skills", () => this.slash()))
-          .when(Boolean(model), (el) => el.child(model))
-          .child(div().flex_1())
-          .when(Boolean(meter), (el) => el.child(meter))
-          .child(div().flex_none().w(4))
-          // Working with something typed: stop it, or send that too (the agent takes it next).
-          .when(working, (el) => el.child(stop))
-          .when(working && Boolean(typed.trim()), (el) => el.child(div().flex_none().w(4)))
-          .when(!working || Boolean(typed.trim()), (el) => el.child(send))));
   }
 
   // The "/" chip: starts a command in an empty composer, opens the menu again for one being
@@ -1649,10 +1801,11 @@ export default class Chat extends View {
   // leave the thread as it is (a keystroke draws the composer alone).
   redraw(cx) {
     cx.notify();
-    cx.notify(this.threadView);
+    this.threadCx?.notify();
   }
 
-  render(cx) {
+  // Compatibility with a personal copy of the original two-block layout.
+  legacyView() {
     // Another tab is focused than the one whose terminal opened the chat: put the chat away, so that
     // tab shows its terminals. The face stays on, and that terminal's header brings it back.
     const owner = panes().find((x) => x.terminal === shared("yuzora-chat.terminal"));
@@ -1678,7 +1831,8 @@ export default class Chat extends View {
         this.hovered = false;
         Promise.resolve().then(() => { this.leaving = false; run("layout.select", { stack: "view", child: "main" }); });
       }
-      return div().size_full().bg(theme().background);
+      this.setShown(false);
+      return false;
     }
     const want = this.target();
     const shown = this.isShown();
@@ -1690,32 +1844,70 @@ export default class Chat extends View {
       if (Date.now() - take.at < TAKE_MS && shown && take.terminal === want) this.adoptSoon(want);
     } else if (shown && want && (want !== this.want || !this.shown)) this.adoptSoon(want);
     if (want !== this.want) { this.swap(want); this.poke(); }
-    if (shown !== this.shown) { this.shown = shown; this.poke(); }
-    const t = theme();
+    this.setShown(shown);
+    return true;
+  }
+
+  render(cx) {
+    if (this.bound) {
+      const p = this.pane();
+      if (!p) return div();
+      const shown = this.isShown();
+      this.setShown(shown);
+      if (!shown) return paneHeader(p, {
+        face: "terminal", chat: chattable(p), hovered: this.hovered, width: this.paneWidth,
+        on: {
+          hover: (hovered, cx) => { this.hovered = hovered; cx.notify(); },
+          focus: () => run("pane.focus", { pane: p.pane }),
+          face: () => this.toChat(),
+          split: (direction) => run("pane.split", { direction, pane: p.pane }),
+          zoom: () => run("pane.zoom", { pane: p.pane }),
+          close: () => run("pane.close", { pane: p.pane }),
+        },
+      }).on_size_change((size, cx) => {
+        const w = Math.round(size.width / (Number(settings().zoom) || 1));
+        if (this.paneWidth !== w) { this.paneWidth = w; cx.notify(); }
+      });
+      if (this.want !== p.terminal) { this.swap(p.terminal); this.takeDraft = true; this.poke(); }
+      if (this.takeDraft) { this.takeDraft = false; this.adoptSoon(p.terminal); }
+    } else if (!this.legacyView()) return div().size_full().bg(theme().background);
+    const t = palette(theme());
     const p = this.pane();
     const ready = this.conn === "ready" && this.state && AGENTS.has(this.state.agent);
     return v_flex().id("yzc-root").key_context("YzcRoot").size_full().min_h(0).bg(t.background)
+      .on_size_change((size, cx) => {
+        const zoom = Number(settings().zoom) || 1;
+        const w = Math.round(size.width / zoom), h = Math.round(size.height / zoom);
+        if (this.paneWidth === w && this.paneHeight === h) return;
+        this.paneWidth = w;
+        this.paneHeight = h;
+        cx.notify();
+      })
+      .on_drop((event, cx) => this.attach(event.paths, cx))
       .on_action("yzc_terminal", () => this.toTerminal())
       // Esc anywhere in the view: the composer's contexts bind it too, over the text box's own.
       .on_action("yzc_escape", (_e, cx) => { this.escape(); this.redraw(cx); })
       .child(div().h(32).flex_none().w_full().border_b_1().border_color(t.border).child(p ? paneHeader(p, {
-        face: "chat",
+        face: "chat", width: this.paneWidth,
         hovered: this.hovered,
         chat: true,
         on: {
           hover: (hovered, cx) => { this.hovered = hovered; cx.notify(); },
           focus: () => this.input.focus(),
           face: (face) => { if (face === "terminal") this.toTerminal(); },
-          split: (direction) => { this.toTerminal(); run("pane.split", { direction, pane: p.pane }); },
-          zoom: () => { this.toTerminal(); run("pane.zoom", { pane: p.pane }); },
-          close: () => { run("pane.close", { pane: p.pane }); setShared("yuzora-chat.terminal", null); this.toTerminal(); },
+          split: (direction) => { if (!this.bound) this.toTerminal(); run("pane.split", { direction, pane: p.pane }); },
+          zoom: () => { if (!this.bound) this.toTerminal(); run("pane.zoom", { pane: p.pane }); },
+          close: () => {
+            run("pane.close", { pane: p.pane });
+            if (!this.bound) { setShared("yuzora-chat.terminal", null); this.toTerminal(); }
+          },
         },
       }) : h_flex().size_full().px(14).items_center().justify_between().text_size(12.5).text_color(t.muted)
         .child("Chat")
         .child(div().id("yzc-back").px(8).h(22).flex().items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { this.toTerminal(); this.redraw(cx); }).child("Back to the terminal"))))
       .child(ready ? div().flex_1().min_h(0).w_full().child(this.threadView.cached()) : this.empty(t))
-      .child(h_flex().w_full().flex_none().justify_center().px(20).pb(16).pt(6).child(this.composer(t, Boolean(ready))));
+      .child(h_flex().w_full().flex_none().justify_center().px(inset(this.paneWidth)).pb(14).pt(6).child(composer(this, t, Boolean(ready))));
   }
 
   // A button of the empty view: act on click.

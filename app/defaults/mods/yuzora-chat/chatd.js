@@ -1,10 +1,6 @@
-// The connection to yuzora-chatd. Starts it under herdr-core when it isn't running (a child
-// of this Yuzora executable, crates/yuzora-chat; on Windows, inside the app, which says where
-// it listens), then keeps one socket: requests answer by id, everything else is an event.
+// One connection per pane. serveHere serializes startup across independent JS
+// contexts, so opening several restored chats never restarts another's server.
 import net from "net";
-import * as fs from "fs/promises";
-import { appHome, hc, window } from "herdr";
-import { programs, version } from "yuzora:core";
 import { serveHere } from "yuzora:chat";
 
 const PROTOCOL = "yzc/1";
@@ -46,12 +42,6 @@ export class Chatd {
     this.next = 0;
     this.waiting = new Map();
     this.alive = false;
-  }
-
-  dir() { return appHome() + "/yuzora-chat"; }
-
-  async info() {
-    try { return JSON.parse(await fs.readFile(this.dir() + "/chatd.json", "utf8")); } catch { return null; }
   }
 
   // The next line the sidecar sent, as JSON; null when it closed. buf is what is left of
@@ -100,56 +90,35 @@ export class Chatd {
     if (!hello || hello.hello !== PROTOCOL) { sock.close(); this.sock = null; throw new Error("the chat service refused the connection"); }
   }
 
-  async start() {
-    const { app, hc: core } = programs();
-    if (!app) throw new Error("couldn't find the Yuzora executable");
-    // One sidecar per app home: Herdr and Yuzora on the same core each start their own.
-    const name = "yuzora-chatd-" + hash(appHome()).toString(16);
-    await fs.mkdir(this.dir(), { recursive: true });
-    await hc(["kill", name]).catch(() => {});
-    await hc(["rm", name]).catch(() => {});
-    // Without a core of its own to name, the sidecar looks for hc as the app does.
-    const r = await hc(["run", "--bg", "--json", "--no-parent", "--name", name, "--label", "app=yuzora-chat",
-      "--cwd", appHome(), "--", app, "--yuzora-chatd", ...(core ? ["--hc", core] : []), "--state", this.dir(),
-      "--idle-exit", "600"]);
-    if (r.code !== 0) {
-      const why = (r.stderr || r.stdout || "").trim();
-      throw new Error("couldn't start the chat service" + (why ? ": " + why : ` (hc run exited ${r.code})`));
-    }
+  close() {
+    this.closed = true;
+    this.alive = false;
+    try { this.sock?.close(); } catch {}
+    this.sock = null;
+    this.waiting.clear();
   }
 
-  // Connects, starting the sidecar if needed; then reads until it closes, handing events to onEvent.
   async open(cx, onEvent, onClose) {
-    if (window()?.platform === "windows") {
-      // It runs inside the app (a child would open a console window, and herdr-core may run
-      // in WSL, out of a Windows program's reach), which says where: chatd.json may be another run's.
-      await this.connect(serveHere());
-    } else {
-      let info = await this.info();
-      let ok = false;
-      // One from another version of Yuzora (before an update) is replaced.
-      if (info && info.version === version()) { try { await this.connect(info); ok = true; } catch {} }
-      if (!ok) {
-        const before = info?.token;
-        await this.start();
-        let why = "";
-        for (let i = 0; i < 50 && !ok; i++) {
-          await sleep(cx, 100);
-          info = await this.info();
-          if (!info || info.token === before) continue;
-          try { await this.connect(info); ok = true; } catch (e) { why = e?.message ?? String(e); }
-        }
-        if (!ok) throw new Error("the chat service didn't answer" + (why ? ": " + why : ""));
-      }
-    }
+    await this.connect(serveHere());
+    if (this.closed) return this.close();
     this.alive = true;
     cx.spawn(async () => {
       for (;;) {
         const msg = await this.line().catch(() => null);
         if (!msg) break;
         const w = msg.id != null ? this.waiting.get(msg.id) : null;
-        if (w) { this.waiting.delete(msg.id); w(msg); } else onEvent(msg);
+        if (w) { this.waiting.delete(msg.id); w(msg); }
+        else {
+          try { onEvent(msg); }
+          catch (e) {
+            // A socket may resolve while another pane drains pending jobs
+            // after a reload. Retire this connection with the old view.
+            if (!String(e?.message ?? e).includes("was reloaded or closed")) throw e;
+            return this.close();
+          }
+        }
       }
+      if (this.closed) return;
       this.alive = false;
       try { this.sock?.close(); } catch {}
       this.sock = null;
