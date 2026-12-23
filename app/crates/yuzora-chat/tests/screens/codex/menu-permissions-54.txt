@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Update Model Permissions
+
+
+› 1. Ask for approval (current)
+  2. Approve for me
+  3. Full Access
+  4. Read Only
+
+  enter select · esc back

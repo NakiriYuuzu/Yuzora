@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+■ Managed worktrees require a local Git repository.
+
+/mcp
+
+🔌  MCP Tools
+
+  • example-aaaaaaaaaaa: connected (17 tools)
+  • example-b: connected (13 tools)
+  • ex-ccccc: connected (2 tools)
+  • example-d: connected (4 tools)
+  • example-eeeeeeeeeee: connected (5 tools)
+
+  Use /mcp verbose for tools and resources.
+
+• No recent auto-review denials in this thread. Denials are recorded after auto-review rejects an
+action.
+                Delete this session?
+■ Subagents se  Also deletes subagents and saved side chats. Cannot be undone.
+
+
+              › 1. No, keep this session                     Return to the current
+                                                             session
+                2. Yes, delete and return to command center  Permanently delete this
+                                                             session now
+
+                enter select · esc back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Luna low fast · 451K window · Context 100% left · weekly 50% left

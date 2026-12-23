@@ -1,0 +1,14 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/yzs/way/clwork
+
+
+❯ /feedback
+
+──────────────────────────────────────────────────────
+  Submit feedback / bug report
+
+  Describe the issue
+  >
+
+  enter to continue · esc to cancel

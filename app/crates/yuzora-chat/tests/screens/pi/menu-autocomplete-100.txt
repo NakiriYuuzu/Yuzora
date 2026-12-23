@@ -1,0 +1,50 @@
+
+ ┌───────────────┬────────────────────────────────────────────────────────────────────────────────┐
+ │ Key           │ Action                                                                         │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Option+V      │ Expand collapsed pasted text in the editor                                     │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Ctrl+Shift+S  │ Review search results                                                          │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Ctrl+Shift+W  │ Toggle web search activity                                                     │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Shift+Down    │ Open focused background task footer dock                                       │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Ctrl+Option+C │ Clear finished background task footer notices (terminal-dependent fallback for │
+ │               │ /bg-clear)                                                                     │
+ └───────────────┴────────────────────────────────────────────────────────────────────────────────┘
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Session Info
+
+ File: /tmp/yzk/pi/sessions/2026-12-22T16-25-35-275Z_01a29e92-912a-739b-90bb-9badf5bc2cfe.jsonl
+ ID: 01a29e92-912a-739b-90bb-9badf5bc2cfe
+
+ Messages
+ Total: 51
+ User: 13
+ Assistant: 25
+ Tools: 12 calls, 12 results
+
+ Tokens
+ Input: 30,000
+ Output: 750
+ Total: 30,750
+
+ Cache Warming
+ Mode: idle
+ Status: Inactive (cache lifetime unavailable)
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ /mo
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ → model                           <provider/model> — Select model (opens selector UI)
+   scoped-models                   Enable/disable models for Ctrl+P cycling
+   fusion-models                   [x:xxx:xx-xxxxxxxxxx-xxxxx] xxxx xxx xxxx-xxxx xxxxxx xxxxxx x
+   skill:xxxxxxxxxxxxxxx           [x] xxxxx xxx xxxxxxx x xxxxxxx'x xxxxxx xxxxx. xxx xxxx xxxxx
+   skill:xxxxxxxxxxx               [x:xxx:xxxxxx.xxx/xxxxxxx-xxxxxx/xxxxxx-xxxxxx] xxxxxx'x xxxxx
+   (1/31)
+/private/tmp/yzk/pi/work                       Prompts 13 · Session 6m 23s · Current 5s · TPS 5177.1
+↑30k ↓750 0.3%/400k (auto)                                                       mock-astra • medium

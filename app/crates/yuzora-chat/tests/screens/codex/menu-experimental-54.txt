@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Experimental features
+  Checked features are configured on. Some
+  experimental features take effect only in new
+  tasks or after restarting the Codex server.
+
+
+› [ ] Analytics plan history
+  [ ] Bundled tools in login shells
+  [x] Network proxy
+  [ ] System proxy
+  [x] Prevent sleep while running
+
+
+  space toggle · enter save · esc cancel

@@ -1,0 +1,50 @@
+› Do not think, read files or run anything. Immediately call the BLOCKING tool tools.message_user_…
+    which behaviour should the client use by default when it reconnects?
+    answer: Ask every time
+
+• ok
+
+  Worked for 24s • 12:30 AM
+
+
+› Do not think, read files or run anything. Immediately call the BLOCKING tool
+  tools.message_user__request_user_input through exec (never request_user_input_async) with exactly
+  these arguments, verbatim, including newlines: {"questions": [{"id": "color", "header": "Color",
+  "question": "Which color should the button use?", "options": [{"label": "Blue (Recommended)",
+  "description": "Matches the brand."}, {"label": "Green", "description": "Signals success."},
+  {"label": "Red", "description": "Signals danger."}]}, {"id": "size", "header": "Size",
+  "question": "How large should it be?", "options": [{"label": "Small", "description": "Fits dense
+  toolbars."}, {"label": "Large", "description": "Easier to tap."}]}, {"id": "icon", "header":
+  "Icon", "question": "Should it have an icon?", "options": [{"label": "Yes", "description": "Adds
+  a leading icon."}, {"label": "No", "description": "Text only."}]}]} After the answer, reply only:
+  ok.
+
+
+• Questions 3/3 answered
+  • Which color should the button use?
+    answer: Green
+  • How large should it be?
+    answer: Large
+  • Should it have an icon?
+    answer: Yes
+
+• ok
+
+  Worked for 39s • 12:31 AM
+
+
+› Do not think, read files or run anything. Immediately call the BLOCKING tool
+  tools.message_user__request_user_input through exec (never request_user_input_async) with exactly
+  these arguments, verbatim, including newlines: {"questions": [{"id": "color", "header": "Color",
+  "question": "Which color should the button use?", "options": [{"label": "Blue (Recommended)",
+  "description": "Matches the brand."}, {"label": "Green", "description": "Signals success."},
+  {"label": "Red", "description": "Signals danger."}]}]} After the answer, reply only: ok.
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› Ask Codex to do anything
+
+  GPT-6-Luna low fast · 428K window · Context 98% left · weekly 50% left
+  ← for agents · ? for shortcuts              Plan mode (⇧tab to cycle) · ⚠ 2 warnings · f2 to view

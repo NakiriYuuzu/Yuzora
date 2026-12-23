@@ -1,0 +1,37 @@
+     /private/tmp/yzs/cdag/cxwork
+
+
+  Keymap
+  All configurable shortcuts.
+  181 actions, 0 customized, 7 unbound.
+
+   All   Common   Customized (0)   Unbound (7)   App   Composer   Editor   Vim   Navigation   Agents        ›
+
+  dar
+
+no matches
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  left/right group · enter edit shortcut · * custom · - unbound · esc close

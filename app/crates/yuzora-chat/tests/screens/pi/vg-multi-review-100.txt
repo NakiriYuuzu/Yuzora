@@ -1,0 +1,50 @@
+ I need one decision.
+
+
+ questionnaire 3 questions (Color, Size, Extras)
+ ✓ color: 1. Red
+ ✓ size: 1. Small
+ ✓ extras: 1. Gift wrap
+
+
+ Understood.
+
+
+ case vg-single
+
+
+ I need one decision.
+
+● Question answered — Pick a colour · ctrl+o to expand
+  ● Color: Blue
+
+ Understood.
+
+
+ case vg-long
+
+
+ I need one decision.
+
+● Question cancelled — Migration
+
+ Understood.
+
+
+ case vg-multi
+
+
+ I need one decision.
+
+┏ Pizza ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                                                                                  ┃
+┃   Toppings    Confirm                                                                            ┃
+┃                                                                                                  ┃
+┃  Review answers, then press enter to submit.                                                     ┃
+┃                                                                                                  ┃
+┃    ● Toppings: Cheese, Olives                                                                    ┃
+┃                                                                                                  ┃
+┃  ⇆ tab  enter submit  esc dismiss                                                                ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+/private/tmp/yzk/pi/work                       Prompts 12 · Session 6m 16s · Current 6s · TPS 3782.0
+↑26k ↓660 0.3%/400k (auto)                                                       mock-astra • medium

@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+■ Managed worktrees require a local Git repository.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Warnings · 1 of 3 · Warning
+
+  Ignored invalid status line item: "tokens-per-
+  second".
+
+
+
+
+
+
+
+  k keep & next · esc dismiss & close · ⌃o copy

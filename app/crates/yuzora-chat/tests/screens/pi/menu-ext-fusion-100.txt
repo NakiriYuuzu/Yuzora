@@ -1,0 +1,50 @@
+ │ !!                    │ Run bash command (excluded from context)             │
+ └───────────────────────┴──────────────────────────────────────────────────────┘
+
+ Extensions
+
+ ┌───────────────┬────────────────────────────────────────────────────────────────────────────────┐
+ │ Key           │ Action                                                                         │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Option+V      │ Expand collapsed pasted text in the editor                                     │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Ctrl+Shift+S  │ Review search results                                                          │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Ctrl+Shift+W  │ Toggle web search activity                                                     │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Shift+Down    │ Open focused background task footer dock                                       │
+ ├───────────────┼────────────────────────────────────────────────────────────────────────────────┤
+ │ Ctrl+Option+C │ Clear finished background task footer notices (terminal-dependent fallback for │
+ │               │ /bg-clear)                                                                     │
+ └───────────────┴────────────────────────────────────────────────────────────────────────────────┘
+
+─────────Fusion models                                                                     ─────────
+         Select five slots. Duplicate models are allowed.
+ Session
+         › Candidate 1  $current — currently yzmock/mock-astra
+ File: /t  Candidate 2  $current — currently yzmock/mock-astra                             sonl
+ ID: 01a2  Candidate 3  $current — currently yzmock/mock-astra
+           Evaluator    $current — currently yzmock/mock-astra
+ Messages  Merger       $current — currently yzmock/mock-astra
+ Total: 5
+ User: 13↑↓ slot • enter choose • r reset • s save • esc cancel
+ Assistant: 25
+ Tools: 12 calls, 12 results
+
+ Tokens
+ Input: 30,000
+ Output: 750
+ Total: 30,750
+
+ Cache Warming
+ Mode: idle
+ Status: Inactive (cache lifetime unavailable)
+
+
+ Error: Not a git repository
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                       Prompts 13 · Session 6m 23s · Current 5s · TPS 5177.1
+↑30k ↓750 0.3%/400k (auto)                                                       mock-astra • medium

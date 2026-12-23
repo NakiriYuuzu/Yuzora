@@ -1,0 +1,40 @@
+     - xxx xxxxxxx: xxxxx xxxx xxxxxxxxxx xxxxxxxxxxxxx xxxx xxx
+     - xxxxx xxxxxxx: xxxxxxx xxxxx xxxxxxx xxxxx xxxxxx xxxxxxx
+     - xxxx xxxxxxxxxx: xxxxxxxxxx xxxx xxxx xxxxxxxxxxxx xxx xxxxx xxxxx
+
+     Usage: /output-style <style>
+
+❯ /agents
+  ⎿  The /agents wizard has been removed.
+
+     Ask Claude to create or update subagents for you (e.g. "create a code-reviewer subagent that
+     ..."),
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+❯ /plugin
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /skills
+  ⎿  No changes
+
+❯ /export
+  ⎿  Export cancelled
+
+❯ /add-dir
+  ⎿  Did not add a working directory.
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  ↯ Fast mode
+  High-speed mode for Opus 5.5. Draws from usage credits at a higher rate. Separate rate limits
+  apply.
+
+  ℹ Fast mode requires usage credits · /usage-credits to turn them on
+
+  Learn more: https://code.claude.com/docs/en/fast-mode
+
+  esc to cancel

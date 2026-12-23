@@ -103,7 +103,7 @@ pub fn search(paths: &[String], query: &str, n: usize) -> Vec<String> {
 
 type Cmd = (&'static str, &'static str, &'static str);
 
-/// agy's own slash commands: name, what it does, what it takes.
+/// agy's own slash commands (1.6.2): name, what it does, what it takes.
 // Names and descriptions adapted from AIPIXZ/herdr-chat-plus (MIT).
 const AGY: &[Cmd] = &[
     ("model", "Choose the model and reasoning effort", "[model]"),
@@ -126,21 +126,27 @@ const AGY: &[Cmd] = &[
     ("rename", "Rename this conversation", "[name]"),
     ("btw", "Ask a side question without interrupting", "[question]"),
     ("diff", "Uncommitted changes and per-turn diffs", ""),
-    ("status", "Model, mode, folder, session and context use", ""),
     ("usage", "Token use this session", ""),
     ("config", "Antigravity settings", ""),
     ("skills", "Skills Antigravity can use", ""),
     ("mcp", "MCP servers", ""),
     ("hooks", "Lifecycle hooks", ""),
-    ("plugins", "Installed plugins", ""),
-    ("memory", "What Antigravity remembers (GEMINI.md / AGENTS.md)", ""),
+    ("plugin", "Installed plugins", ""),
+    ("agents", "Agents Antigravity can use", ""),
+    ("artifact", "Files this conversation made", ""),
+    ("tasks", "Background tasks", ""),
+    ("projects", "Projects and their folders", ""),
+    ("changelog", "What each version changed", ""),
+    ("theme", "Color theme", ""),
+    ("add-dir", "Add a working folder", "<path>"),
+    ("remote-control", "Control this session from elsewhere (off to disable)", "[off]"),
     ("copy", "Copy the last response", ""),
     ("help", "Every command", ""),
     ("logout", "Sign out", ""),
     ("exit", "Exit Antigravity", ""),
 ];
 
-/// Claude Code's built-in commands (2.1.339).
+/// Claude Code's built-in commands (2.1.356).
 const CLAUDE: &[Cmd] = &[
     ("help", "Help and every command", ""),
     ("clear", "Start a new conversation with empty context", ""),
@@ -165,6 +171,20 @@ const CLAUDE: &[Cmd] = &[
     ("plugin", "Plugins and marketplaces", ""),
     ("reload-plugins", "Reload plugins", ""),
     ("reload-skills", "Reload skills", ""),
+    ("skills", "Skills Claude can use", ""),
+    ("tasks", "Background tasks", ""),
+    ("theme", "Color theme", ""),
+    ("output-style", "How Claude writes", "[style]"),
+    ("fast", "Faster answers", "[on|off]"),
+    ("advisor", "A second model to ask for advice", ""),
+    ("sandbox", "Run commands in a sandbox", ""),
+    ("diff", "Uncommitted changes and per-turn diffs", ""),
+    ("copy", "Copy the last response", ""),
+    ("rename", "Rename this session", "[name]"),
+    ("color", "Color of this session", "[color]"),
+    ("ide", "IDE integrations", ""),
+    ("privacy-settings", "Privacy settings", ""),
+    ("release-notes", "What each version changed", ""),
     ("add-dir", "Add a working folder", "<path>"),
     ("export", "Export the conversation", "[file]"),
     ("login", "Sign in or switch accounts", ""),
@@ -172,7 +192,7 @@ const CLAUDE: &[Cmd] = &[
     ("exit", "Exit Claude Code", ""),
 ];
 
-/// Codex's built-in commands (codex-cli 0.174.0).
+/// Codex's built-in commands (codex-cli 0.179.0).
 const CODEX: &[Cmd] = &[
     ("model", "Choose the model and reasoning effort", ""),
     ("permissions", "Choose what Codex is allowed to do", ""),
@@ -197,8 +217,22 @@ const CODEX: &[Cmd] = &[
     ("hooks", "Lifecycle hooks", ""),
     ("plugins", "Browse plugins", ""),
     ("ps", "Background terminals", ""),
+    ("config", "Codex preferences", ""),
+    ("approve", "Approve what was just denied, once", ""),
+    ("fast", "1.5x speed", ""),
+    ("memories", "What Codex remembers", ""),
+    ("subagents", "Agents Codex can start", ""),
+    ("presets", "Saved models and permissions", ""),
+    ("experimental", "Features still being tried out", ""),
+    ("worktree", "Work in a Git worktree", ""),
+    ("delete", "Delete this chat", ""),
+    ("warnings", "Warnings since the start", ""),
+    ("keymap", "Keyboard shortcuts", ""),
     ("theme", "Syntax highlighting theme", ""),
+    ("title", "What the terminal title shows", ""),
     ("statusline", "What the status line shows", ""),
+    ("tui", "How the terminal view is drawn", ""),
+    ("pets", "A pet beside the input line", ""),
     ("feedback", "Send logs to the maintainers", ""),
     ("logout", "Log out of Codex", ""),
     ("quit", "Exit Codex", ""),

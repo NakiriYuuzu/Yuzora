@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+› Call the MCP tool ask_multi of server yzk once
+  through exec, with no arguments. Then reply only:
+  ok.
+
+
+▸ Worked for 6s • 12:33 AM
+
+• ok
+
+
+› Call the MCP tool ask_single of server yzk once
+  through exec, with no arguments. Then reply only:
+  ok.
+
+
+▸ Worked for 21s • 12:34 AM
+
+• ok
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  GPT-6-Luna low fast · 428K window · Context 99% left
+  · weekly 50% left
+  ← for agents              ⚠ 3 warnings · f2 to view

@@ -1,0 +1,12 @@
+ Understood.
+ not shared publicly. It includes your pi version,
+ operating system, the current model and provider
+ configuration (without API keys), loaded extensions,
+ settings, and provider error diagnostics from this
+ session.
+
+ What went wrong? (optional)
+
+────────────────────────────────────────────────────────────
+it-broke
+/tmp/work

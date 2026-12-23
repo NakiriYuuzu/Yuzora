@@ -5,3 +5,8 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 27e193e637bbbd37c45fc431d83930ce89d03a0be701b16519127bfcb7daa83b # shrinks to (f, (line, _)) = (Agy, ("⠋ Editing (esc to interrupt)", "Editing")), above = [], blank = 0
+cc 79b21b9936eb79229a3aa7e075b9d9df15b6e248f8f49129bc1fd1e2a06bb746 # shrinks to s = " ❯ 1. \n\nesc to interrupt"
+cc 4aa4b632186462155e8c383bf26d08b0809f4c6ac7e2995c0b91b8f21cb9eed1 # shrinks to (f, (line, _)) = (Codex, ("• Editing (esc to interrupt)", "Editing")), above = [], blank = 0
+cc 7e3ed22440120d8e83783ee770e51097bed6680283b0f552c96c4c9ab03cda99 # shrinks to f = Codex, question = ["the"], (options, sel) = (["the", "the"], 0), before = ["  the the"]
+cc 05155631bc689a002a80589c35c3291b30604787707c3b531ba769ae48ebfe8c # shrinks to (f, head, hint) = (Codex, "  >_ OpenAI Codex\n\n\n\n\n", "  ←/→ tabs · esc close"), base = 0, rows = [Some((1, "the")), None, None, Some((0, "the"))]
+cc 1e27125208ad9fd535213f341a2887ed27b51a0569105b10b26393d8f0eb6f4c # shrinks to s = "──────────────\n❯ "

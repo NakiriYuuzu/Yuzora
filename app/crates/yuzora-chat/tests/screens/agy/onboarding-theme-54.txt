@@ -1,0 +1,25 @@
+
+    ▄▀▀▄
+   ▀▀▀▀▀▀
+  ▀▀▀▀▀▀▀▀
+ ▄▀▀    ▀▀▄
+▄▀▀      ▀▀▄
+
+Welcome to Antigravity CLI!
+
+Choose your color scheme:
+
+  > terminal
+    light
+    solarized light
+    colorblind-friendly light
+    dark
+    solarized dark
+    colorblind-friendly dark
+    tokyo night
+  (widen the terminal to see a preview)
+
+    [Next]
+
+  ↑/↓ Navigate · enter Confirm
+                          auto · Gemini Hydrogen · low

@@ -1,6 +1,10 @@
 //! Transcript and menu primitives shared verbatim with the standalone Kani proofs.
 
 pub fn clip(s: &str, n: usize) -> String {
+    // No more characters than bytes: most text is short enough without counting them.
+    if s.len() <= n {
+        return s.to_string();
+    }
     match s.char_indices().nth(n) {
         Some((i, _)) => format!("{}…", &s[..i]),
         None => s.to_string(),

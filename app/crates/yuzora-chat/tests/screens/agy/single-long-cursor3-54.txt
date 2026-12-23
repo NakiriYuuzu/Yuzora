@@ -1,0 +1,45 @@
+one of the edits and nobody notices until much later
+in the day.
+
+Things to weigh before you choose:
+1. Latency on slow disks
+2. How easy recovery is
+- Whether old clients still work
+
+The second paragraph is here so that the question
+wraps across several terminal rows at every width we
+test, including the very narrow one. Which strategy
+should the storage layer use for conflicting writes?
+
+Question
+──────────────────────────────────────────────────────
+
+Question 1/1: We need to decide how the storage layer
+should behave when two writers touch the same record
+at once, because the current behaviour silently drops
+one of the edits and nobody notices until much later
+in the day.
+
+Things to weigh before you choose:
+1. Latency on slow disks
+2. How easy recovery is
+- Whether old clients still work
+
+The second paragraph is here so that the question
+wraps across several terminal rows at every width we
+test, including the very narrow one. Which strategy
+should the storage layer use for conflicting writes?
+
+  1. Optimistic locking (Recommended) - keep a version
+number on every record, reject the second writer
+with a clear error, and let the client re-read,
+merge and retry; cheap when conflicts are rare
+  2. Pessimistic locking - take an exclusive lock
+before reading so that a second writer waits its
+turn; simple to reason about but slower, and a
+crashed client can hold the lock until it times out
+> 3. Last write wins
+  4. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel             ⚑ 1 needs you · alt+[ agents

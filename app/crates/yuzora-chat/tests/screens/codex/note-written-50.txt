@@ -1,0 +1,35 @@
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzs/cdag/cxwork
+
+• Model changed to gpt-6-luna medium for Plan
+mode.
+
+
+› case cx-tabs
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Question 1/3 (3 unanswered)
+  Which color do you want?
+
+  › 1. Red                Warm
+    2. Green              Calm
+    3. Blue               Cool
+    4. None of the above  Optionally, add
+                          details in notes (tab)
+
+  › but small
+
+  tab or esc to clear notes
+  enter to submit answer
+  ←/→ to navigate questions

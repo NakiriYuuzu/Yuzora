@@ -1,0 +1,50 @@
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+[Skills]
+  xxx, xxx-xxxx, xxxxxxxxxxxx, xxxxx-xxx-xxx-xxxxx-xxxxxxxx, xxxxx-xxxxx, xxxxx-xx-xxxxx,
+xxxxxx-xxxxxx, xxxxxx-xxxxxxx, xxxx-xxxxxx, xxxxxxxx-xxxxxx, xxxxxxx-xxxx, xxx-xxxxxx,
+xxxx-xxxxxxxx, xxxxxx-xxxxx-xxxxxxxx, xxxxxxx-xxx-xxxx, xxxxxxxxxx-xxxx, xxx, xxxxxx-xxxxxxxx,
+xxx-xxxxxxx, xxxxxxxx, xxxx-xxxxxx, xxx-xxxxxx, xxx-xxxxxxxxxx-xxxxxx-xxxx, xxx-xxxxx-xxxxxx,
+xxxxx-xx, xxxxx-xxxx-xxxx, xxxxxxxx, xxxxxxx, xxxxxxx-xxx, xx, xxxxx, xxxxxxxxx, xxxxxxxxx-xxxx,
+xxxxxxx-xxxxxxxx-xxxxxxxxxxxx, xxxx, xxxxxxx-xxxxxx, xxxx-xx, xxxxxxx-xx-xxxxxxxx, xxx,
+xx-xxxx-xxxxxx, xx-xxxxxx, xx-xxxxxx, xx-xxxxxxxxx, xxxxxx, xxxxxxxxxx, xxxxxxx-xxx-xxxxxxx, xx,
+xxxxxxxxx, xxxxx-xxxx-xxxx, xxxxxxxx-xxxx-xxxxxxxxx, xxxxxxxx, xxxxx, xxxxxxxx-xxxxxxxxx,
+xxxxxxxxxx, xxxxxx-xxxxxxx, xxxxxxxx-xxxxx, xxxxxxxx-xxxx-xxxxxxxxx, xxxxxxxxx-xx-xxxxxxx-xxxxxxx,
+xxxxx-xxxx-xxxxxx-xxxxxx, xxxxx-xxx-xxxxxx, xxxxx-xx-xxxx-xxxxxxx, xxxxxx, xxxxxxx, xxxxx-xxxxxxx,
+xxxxx, xxxxxx, xxxxxxxxxxx, xx-xxxxxxxxxxxxx, xx-xxxx, xx-xxxxxxx, xxxxxx, xxxxxxxx-xx,
+xx-xx-xxx-xxx, xxxxxxx-xxxxxxxx-xxx-xxx-xxxxxx, xxxxxx-xxxxx-xxxx-xxxxxxxxx,
+xxxxxx-xxxxx-xxxxxx-xxxxxx, xxxxxx-xxxxx-xxxx-xxxxxxxxxxx, xxx-xxxx-xxxxxxxxx, xxxxxx-xxxxxxxxx,
+xxxx-xxxx, xxxxxxxxx, xxx-xxxxxx-xxxxxxxxxx, xxxxxx, xxxxxxx-xxxxx, xxxxxxx-xxxxx,
+xxxxxxx-xxx-xxxxxx, xxxxxxx-xxxxxxxxx, xxxxxxx-xxxxx
+
+[Prompts]
+  /xxxxxxx, /xxxxx-xxxxxx, /xxxxxx-xxxxxxx-xxx-xxxxxxx, /xxxxxxxx-xxxxxxx, /xxxxxxxx-xxxxxxxx,
+/xxxxxxxx-xxxxxx, /xxxxxx-xxxx, /xxx-xxxx, /xxxxx-xxxxx, /xxxx-xxxxx
+
+[Extensions]
+  xxxxxxxx-xxxxx/xx-xxxxxx-xxxx:xxx, xxxxxxxx-xxxxx/xx-xxxxxx:xxxxxx.xx, xxxxx-xxxxx-xxxxx.xx,
+xxxx-xxxxx-xxxxxx.xx, xxxx-xxxxxxx.xx, xxxx-xxxxxxxx-xxxxxxx.xx, xxxxx-xxxxxx,
+xx-xxxxxxxxxx-xxxxx:xxxx/xxxxxxxxxx/xxxxxxxxx-xxxxxxxxxxx.xx,
+xx-xxxxxxxxxx-xxxxx:xxxx/xxxxxxxxxx/xxxxxxxxxx-xxxxx.xx, xx-xxxxxxxxx:xxxxxx, xx-xxx-xxxxxx:xxxx,
+xxxx-xxx-xxxx-xxxxxxxx, xxxxxxx-xxxxxxx, xxxxx-xxxxxxxx
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  Color
+
+ Which colour do you want?
+
+❯ 1. Red
+     Warm colour
+  2. Green
+     Calm colour
+  3. Blue
+     Cool colour
+  4. Type something.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  5. Chat about this
+
+ Enter to select · ↑/↓ to navigate · Esc to cancel · Ctrl+] to collapse

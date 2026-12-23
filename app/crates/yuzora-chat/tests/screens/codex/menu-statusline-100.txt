@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Configure Status Line
+  Select which items to display in the status line.
+
+  Type to search
+
+› Choose a status line provider
+  Create a custom status line
+  ───────────────────────
+  [x] Use theme colors           Apply colors from the active /theme
+  ───────────────────────
+  [x] model-with-reasoning       Current model name with reasoning level
+  [x] git-branch                 Current Git branch (omitted when unavailable)
+  [x] context-window-size        Total context window size in tokens (omitted when unknown)
+↓
+  GPT-6-Luna low fast · feat/awesome-feature · 451K window · Context 100% left · weekly 50% left
+  enter select · esc back

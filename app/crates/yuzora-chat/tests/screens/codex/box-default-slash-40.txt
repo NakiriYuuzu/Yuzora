@@ -1,0 +1,39 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/f2/cw
+
+
+
+
+
+
+
+
+
+
+
+
+
+› /model         GPT-6-Luna · choose
+                 model and reasoning
+                 effort
+  /fast          1.5x speed
+  /presets       run or save reusable
+                 prompts and slash
+                 commands
+  /ide           include current
+                 selection, open files,
+                 and other context from
+                 your IDE
+  /permissions   choose what Codex is
+                 allowed to do
+  /keymap        remap TUI shortcuts
+  /vim           toggle Vim mode for the
+                 composer
+  /experimental  toggle experimental
+                 features
+
+› /
+
+  GPT-6-Luna low · /private/tmp/yzk/f2/
+  cw

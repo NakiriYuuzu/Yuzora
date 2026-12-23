@@ -1,0 +1,45 @@
+> Call your ask_question tool once, right now, with exactly this JSON as its questions argument,
+  copied character for character, then after the answer reply only "ok":
+  [{"is_multi_select":false,"options":["Postgres","SQLite"],"question":"Which
+  database?"},{"is_multi_select":false,"options":["Now","Later"],"question":"When do we ship?"}]
+
+? Which database?
+(skipped)
+? When do we ship?
+(skipped)
+
+  ok
+
+────────────────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with exactly this JSON as its questions argument,
+  copied character for character, then after the answer reply only "ok":
+  [{"is_multi_select":false,"options":["Alpha\nfirst letter of the alphabet","**Beta** with
+  `code`","Gamma","Delta","Epsilon","Zeta","Eta","Theta","Iota","Kappa","Lambda","Mu"],"question":"
+  Pick
+  a letter"},{"is_multi_select":false,"options":["Now","Later"],"question":"When?"}]
+
+? Pick a letter
+? When?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/2: Pick a letter
+
+> 1. Alpha
+first letter of the alphabet
+  2. **Beta** with `code`
+  3. Gamma
+  4. Delta
+  5. Epsilon
+  6. Zeta
+  7. Eta
+  8. Theta
+  9. Iota
+  10. Kappa
+  11. Lambda
+  12. Mu
+  13. Write-in...
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+esc to cancel                            auto · Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents

@@ -1,0 +1,37 @@
+ Understood.
+──────────────────────────────────────────────────
+
+Select subagent
+
+>
+
+→ claude-code [builtin] — Read-only Claude Code
+CLI analysis; requires local authentication and
+trusted user settings/hooks
+  claude-code-writer [builtin] — Explicit
+file-writing Claude Code CLI mode; requires local
+authentication and trusted user settings/hooks
+  codex-exec [builtin] — Read-only one-shot
+analysis through the installed Codex CLI
+  codex-exec-writer [builtin] — Explicit
+workspace-writing one-shot execution through the
+installed Codex CLI
+  cursor-agent [builtin] — Read-only one-shot
+analysis through the installed Cursor CLI
+  cursor-agent-writer [builtin] — Explicit
+workspace-writing one-shot execution through the
+installed Cursor CLI
+  delegate [builtin] — Lightweight subagent that
+inherits the parent model with no default reads
+  evidence-auditor [builtin] — Independent
+evidence reviewer for checking whether important
+research claims are supported by their sources
+  oracle [builtin] — High-context
+decision-consistency oracle that protects
+inherited state and prevents drift
+  researcher [builtin] — Autonomous web researcher
+— searches, evaluates, and synthesizes a focused
+research brief
+  (1/13)
+
+/tmp/work

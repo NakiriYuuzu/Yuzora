@@ -1,0 +1,50 @@
+  xxxxxxxx-xxxxx/xx-xxxxxx-xxxx:xxx,
+xxxxxxxx-xxxxx/xx-xxxxxx:xxxxxx.xx,
+xxxxx-xxxxx-xxxxx.xx,
+xxxxxxx-xxxxxx/xxxxxx-xxxxxx:xxxxxxx/xxxxxx/xx,
+xxxx-xxxxx-xxxxxx.xx, xxxx-xxxxxxx.xx,
+xxxx-xxxxxxxx-xxxxxxx.xx, xxxxx-xxxxxx,
+xxxxxxxxxx-xxxx.xx,
+xx-xxxxxxxxxx-xxxxx:xxxx/xxxxxxxxxx/xxxxxxxxx-xxxxxxxx
+xxx.xx,
+xx-xxxxxxxxxx-xxxxx:xxxx/xxxxxxxxxx/xxxxxxxxxx-xxxxx.x
+x, xx-xxxxxxxxx:xxxxxx, xx-xxx-xxxxxx:xxxx,
+xxxxxxxxxxxxx.xx, xxxxxxxxx.xx, xxxxxxx-xxxxxxx,
+xxxxx-xxxxxxxx, xx.xx
+
+
+ Warning: fd not found. Offline mode enabled,
+ skipping download.
+ Warning: ripgrep not found. Offline mode enabled,
+ skipping download.
+
+
+ case ps-single
+
+
+ Understood.
+
+
+ case ps-single
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"Which
+ colour do you
+ want?","header":"Color","options":[{"label":"Red","d
+ e...
+
+
+──────────────────────────────────────────────────────
+
+ Color: Which colour do you want?
+
+> dark purple please
+
+ enter submit  escape/ctrl+c cancel
+
+──────────────────────────────────────────────────────
+/p  Prompts 2 · Session 23s · Current 23s · TPS 2275.0
+↑2.4k ↓60 0.3%/400k (auto)         mock-astra • medium

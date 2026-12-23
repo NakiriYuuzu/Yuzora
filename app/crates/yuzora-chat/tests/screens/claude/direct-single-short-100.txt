@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Haiku 5.5 with low effort · Claude Tests
+ ▝▝   ▝▝   /private/tmp/yzk/claude/work
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Call the AskUserQuestion tool once with exactly this JSON input, changing nothing:
+  {"questions":[{"question":"Which color do you
+  want?","header":"Color","multiSelect":false,"options":[{"label":"Red","description":"Warm"},{"lab
+  el":"Green","description":"Calm"},{"label":"Blue","description":"Cool"}]}]}
+  After my answer reply with only: ok
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Color
+
+  Which color do you want?
+  ❯ 1. Red
+       Warm
+    2. Green
+       Calm
+    3. Blue
+       Cool
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

@@ -1,0 +1,45 @@
+       "subagent.jump_to_waiting": ["alt+j"],
+       "swarm.board": ["alt+s"],
+       "swarm.dismiss": ["alt+x"],
+       "view.review_artifact": ["ctrl+r"],
+       "view.toggle_trajectory": ["ctrl+o"],
+       "vim.insert.insert_newline": ["alt+enter",
+     "ctrl+j", "enter", "shift+enter"],
+       "vim.insert.submit": ["ctrl+enter", "ctrl+s"],
+       "vim.normal.submit": ["ctrl+enter", "ctrl+s"],
+       "voice.start_dictation": ["f5"]
+     } (ctrl+o to expand)
+
+> /tasks
+  ⎿  Exited /tasks command
+
+> /diff
+  ⎿  Exited /diff command
+
+> /artifact
+  ⎿  Exited /artifact command
+
+> /open
+  ⎿  Usage: /open <file_path>
+
+> /rename
+  ⎿  Error: Please provide a new name for the
+     conversation.
+
+> /add-dir
+  ⎿  error: no directory specified
+
+> /config
+  ⎿  Exited /config command
+
+──────────────────────────────────────────────────────
+> /mo
+──────────────────────────────────────────────────────
+> /model               Set a model, or run a single...
+  /remote-control      Turn on remote control for t...
+  /teamwork            Invoke a team of agents to a...
+  /permissions         Manage tool permissions
+  /agy-customizations  Comprehensive guide and refe...
+
+  ↑/↓ Navigate · enter Select · tab Complete
+esc to cancel     accept-edits · Gemini Hydrogen · low

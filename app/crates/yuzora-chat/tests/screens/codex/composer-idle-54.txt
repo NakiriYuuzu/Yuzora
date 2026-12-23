@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Local  ⌃x b cycle
+
+
+› Ask Codex to do anything
+
+  GPT-6-Luna medium fast · 451K window · Context 100%
+  left · weekly 50% left
+  ← for agents              ⚠ 3 warnings · f2 to view

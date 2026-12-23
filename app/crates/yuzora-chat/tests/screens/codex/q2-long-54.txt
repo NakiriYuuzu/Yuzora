@@ -1,0 +1,49 @@
+
+  Question 1/1 (1 unanswered)
+  We need to decide how the export job should behave
+  when the network drops half way through a large
+  upload, because the current code silently restarts
+  from zero and users have reported losing more than
+  an hour of work on slow connections.
+
+  There are a few constraints to keep in mind before
+  choosing:
+  1. The server keeps partial uploads for only 24
+  hours
+  2. Older clients cannot resume at all
+  - mobile clients also pause uploads in the
+  background
+
+  Given all of that, and assuming we ship this in
+  the next release without a server migration, which
+  behaviour should the client use by default when
+  it reconnects?
+
+  › 1. Resume from last chunk        Continue from
+       (Recommended)                 the last
+                                     acknowledged
+                                     chunk; this
+                                     needs a
+                                     checksum for
+                                     every chunk and
+                                     roughly two
+                                     days of extra
+                                     work, but no
+                                     user ever loses
+                                     progress on a
+                                     slow
+                                     connection.
+    2. Restart with a warning        Tell the user
+                                     that the upload
+                                     starts over and
+                                     let them cancel
+                                     first; the
+                                     simplest option
+                                     to build,
+                                     although long
+                                     uploads on poor
+                                     networks may
+                                     still never
+
+  option 1/4 | tab to add notes
+  enter to submit answer | esc to interrupt

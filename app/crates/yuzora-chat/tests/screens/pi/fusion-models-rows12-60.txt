@@ -1,0 +1,12 @@
+
+Fusion models
+Select five slots. Duplicate models are allowed.
+
+› Candidate 1  $current — currently mock/mock-a
+  Candidate 2  $current — currently mock/mock-a
+  Candidate 3  $current — currently mock/mock-a
+  Evaluator    $current — currently mock/mock-a
+  Merger       $current — currently mock/mock-a
+
+/tmp/work
+↑3.6k ↓90 1.2%/100k (auto)                      mock-a • low

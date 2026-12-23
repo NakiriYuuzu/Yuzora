@@ -1,0 +1,40 @@
+
+  ⎿  No changes
+
+❯ /export
+  ⎿  Export cancelled
+
+❯ /add-dir
+  ⎿  Did not add a working directory.
+
+❯ /fast
+  ⎿  Fast mode OFF
+
+❯ /diff
+  ⎿  The diff panel shows git changes — the current
+     directory isn't in a git repository
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Advisor
+  deprecated
+
+  When Claude needs stronger judgment (a complex
+  decision, an ambiguous failure, a problem it's
+  circling without progress), it escalates to the
+  advisor model for guidance, then resumes. The
+  advisor runs server-side and uses additional
+  tokens.
+
+  ⚠ Advisor is deprecated and turns off on January
+    5. Claude Code has been optimized to run without
+    Advisor, so we recommend choosing a single
+    strong model with /model instead.
+
+    1. Fable 5.2
+    2. Opus 5.6
+    3. Sonnet 5.6
+  ❯ 4. No advisor ✔
+
+  Learn more:
+  https://claude.com/blog/the-advisor-strategy
+
+  ↑/↓ to navigate · enter to select · esc to cancel

@@ -1,0 +1,50 @@
+ xxx_xxxx_xxxxxxxx xxxxxxxxx=[{"xxxxxxxx":"xxxxx xxxxxx xx xxx
+ xxxx?","xxxxxx":"xxxxx","xxxxxxx":[{"xxxxx":"xxx","xx...
+ xxxx xxx xxxxxxxx xxxx xxxxxxxxx: "xxxxx xxxxxx xx xxx xxxx?"="xxx", "xxxxx xxxx xx xxx
+ xxxx?"="xxxxx", "xxxxx xxxxxx xx xxx xxxx?"="xxxx xxxx". xxx xxx xxx xxxxxxxx xxxx xxx xxxx'x
+ xxxxxxx xx xxxx.
+
+
+ Understood.
+
+
+ case gate
+
+
+ I need one decision.
+
+
+ $ rm -rf ./yz-nothing-here && echo done
+
+ Blocked by user
+
+ Took 23.6s
+
+
+ Understood.
+
+
+ case qn-single
+
+
+ I need one decision.
+
+
+ questionnaire 1 question (Color)
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Which colour do you want?
+
+> 1. Red
+     Warm colour
+  2. Green
+     Calm colour
+  3. Blue
+     Cool colour
+  4. Type something.
+
+ ↑↓ navigate • Enter select • Esc cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                        Prompts 7 · Session 2m 52s · Current 6s · TPS 4656.8
+↑14k ↓360 0.3%/400k (auto)                                                       mock-astra • medium

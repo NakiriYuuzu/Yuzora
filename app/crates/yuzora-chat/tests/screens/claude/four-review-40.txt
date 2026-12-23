@@ -1,0 +1,38 @@
+           Claude Code v2.1.357
+ ▐▛███▛█   Haiku 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /…/tmp/yzs/way/clwork
+
+
+❯ case cl-four
+
+⏺ I need one decision.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────
+  Ask  Auth method   Data storage
+   Deploy where   Log keeping
+   Submit
+
+  Auth method:   Not answered
+  Data storage:  Not answered
+  Deploy where:  Not answered
+  Log keeping:   Not answered
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  enter to select · esc to cancel

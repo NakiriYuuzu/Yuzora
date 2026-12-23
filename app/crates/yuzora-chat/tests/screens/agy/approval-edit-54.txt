@@ -1,0 +1,31 @@
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someone@example.com
+    ▀▀▀▀▀▀▀▀      Gemini Helium (Low)
+   ▄▀▀    ▀▀▄     /private/tmp/yzs/cdag/aw
+  ▄▀▀      ▀▀▄
+
+───────────────────────────────────────────────────
+> use your file edit tool to replace the word three
+  by four in notes.txt. do nothing else.
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now
+     required, so some requests may fail. Run /logout
+     to sign in again.
+
+● Edit(/private/tm...w/notes.txt) (ctrl+o to expand)
+
+Pending edit
+──────────────────────────────────────────────────────
+
+/private/tmp/yzs/cdag/aw/notes.txt  +1 -1
+  1  -  three
+  1  +  four
+
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+
+  ↑/↓ Navigate · f full diff
+esc to cancel             ⚑ 1 needs you · alt+[ agents

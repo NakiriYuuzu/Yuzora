@@ -1,0 +1,12 @@
+                                                                         │ Diff       ×                  +  ›
+  >_ OpenAI Codex (v0.179.0)                                             │ `/diff` — _not inside a git
+     /private/tmp/yzs/cdag/cxwork                                        │ repository_
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+›                                                                        │
+                                                                         │
+  GPT-6-Luna low · /private/tmp/yzs/cdag/cxwork                          │
+                                                                         │ esc close · ↑/↓ read · f3 find …

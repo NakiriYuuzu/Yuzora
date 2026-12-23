@@ -1,0 +1,14 @@
+──────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────
+ Hooks
+   5 hook types
+
+ > PreToolUse      Before tool execution
+   PostToolUse     After tool execution
+   PreInvocation   Before each LLM invocation
+   PostInvocation  After each LLM invocation
+   Stop            When agent tries to exit
+
+   ↑/↓ Navigate · enter Select
+                          auto · Gemini Hydrogen · low

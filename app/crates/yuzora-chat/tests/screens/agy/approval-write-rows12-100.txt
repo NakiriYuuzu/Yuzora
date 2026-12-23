@@ -1,0 +1,12 @@
+   2  +  2. line two
+   3  +  3. line three
+   4  +  4. line four
+   5  +  5. line five
+  … 25 more lines (f for full diff)
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                   Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents

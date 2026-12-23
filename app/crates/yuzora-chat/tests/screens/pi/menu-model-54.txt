@@ -1,0 +1,50 @@
+● xxxxxxxx xxxxxxxx — xxxxx · xxxx+x xx xxxxxx
+  ● xxxxxxxx: xxxxxx, xxxxxx
+
+ Understood.
+
+
+ case vg-tabs
+
+
+ I need one decision.
+
+● Question answered — Order · ctrl+o to expand
+  ● Color: Red
+  ● Size: Small
+  ● Extras: Gift wrap
+
+ Understood.
+
+ result: undefined
+
+──────────────────────────────────────────────────────
+
+Only showing models from configured providers. Use
+/login to add providers.
+
+>
+
+→ ✓ mock-astra [yzmock] · default
+    mock-astra-fast [yzmock]
+    mock-opus-5-5 [yzmock]
+    mock-gemini-flash-high [yzmock]
+    mock-luna [yzmock]
+
+mock-sol-with-a-very-long-model-identifier-for-wrappin
+g (Mock Sol Long Name) [yzmock]
+    mock-extra-a [yzmock]
+    mock-extra-b [yzmock]
+    mock-extra-c [yzmock]
+    mock-extra-d [yzmock]
+  (1/13)
+
+  Model Name: Mock Astra
+
+  Model catalogs refreshed.
+
+  Enter to select · Ctrl+S to set as default ·
+Escape/Ctrl+C to cancel
+──────────────────────────────────────────────────────
+ Prompts 13 · Session 6m 20s · Current 5s · TPS 1970.2
+↑30k ↓750 0.3%/400k (auto)         mock-astra • medium

@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/f2/cw
+
+
+› say hi please
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (2s • esc to interrupt)
+
+
+› draft while working
+
+  tab to queue       100% context left

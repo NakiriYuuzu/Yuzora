@@ -1,0 +1,37 @@
+  someone@example.com
+  Gemini Helium (Low)
+  /private/tmp/yzs/cdag/aw
+
+> /model
+  ⎿  Exited /model command
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions
+     that are now required, so some
+     requests may fail. Run /logout to
+     sign in again.
+
+──────────────────────────────────────────
+>
+──────────────────────────────────────────
+Skills
+8 skills
+
+Create new skills
+  Workspace: /private/tmp/yzs/cdag/aw/.age
+  Global:    ~/.gemini/antigravity-cli/ski
+  Shared:    ~/.gemini/skills/{skill_name}
+
+/tmp/yzs/cdag/ah/.gemini/antigravity-cli/b
+› agy-customizations: Compr... · built-in
+  antigravity-guide: Guide ... · built-in
+  schedule automation: Inte... · built-in
+  document_deliverables: Pr... · built-in
+  migrate-agent-settings: M... · built-in
+  migrate-workflows: Automa... · built-in
+  run-workflow: How to writ... · built-in
+  hub swarm: (Preview & Quo... · built-in
+
+Keyboard: ↑/↓ Navigate  enter View  esc Ca
+
+                auto · Gemini Helium · low

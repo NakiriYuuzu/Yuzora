@@ -1,0 +1,12 @@
+
+────────────────────────────────────────────────────────────
+
+ ⚠️ Dangerous command:
+
+   echo one
+ echo two
+ echo three
+ rm -rf ./yz-nothing-here
+ echo GATE-RAN
+
+/tmp/work

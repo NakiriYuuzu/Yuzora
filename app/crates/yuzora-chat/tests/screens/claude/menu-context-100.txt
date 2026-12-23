@@ -1,0 +1,40 @@
+
+
+✻ Worked for 14s · done 12:45 AM
+
+❯ /model
+  ⎿  Set model to Sonnet 5.6 for this session only with high effort
+
+❯ /effort
+  ⎿  Set effort level to low (this session only): Quick, straightforward implementation with minimal
+     overhead
+
+❯ /resume
+  ⎿  Resume cancelled
+
+❯ /context
+  ⎿  Context usage
+     ⛁ ⛁ ⛁ ⛀ ⛀ ⛁ ⛁ ⛀ ⛁ ⛁   Sonnet 5.6
+     ⛁ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   claude-sonnet-5-6
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   39.8k/428k tokens (9%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   Estimated tokens by category
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ System prompt: 3.6k (0.8%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ System tools: 9.4k (2%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ MCP server instructions: 39 (<0.1%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ Custom agents: 670 (0.2%)
+     ⛶ ⛶ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝   ⛁ Memory files: 4.3k (1%)
+                           ⛁ Skills: 7.1k (2%)
+                           ⛁ Messages: 14.6k (3%)
+                           ⛶ Free space: 355.2k (83%)
+                           ⛝ Autocompact buffer: 33k (8%)
+
+     Auto-compact window:  428k tokens
+
+     1 MCP tool · 5 agents · 2 memory files · 10 skills
+     /context all to expand
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents · hold space to speak

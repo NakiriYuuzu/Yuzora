@@ -53,7 +53,7 @@ test("its first second and more at KokonutUI's pace, a long reply within MAX_MS"
 });
 
 test("a stop for a time, across pieces", () => {
-  const { ps, stops } = revealStops("one two three");
+  const ps = ["one two three"], stops = revealStops(ps);
   expect(shownAt(ps, stops[stopAt(stops, 0)])).toEqual(["one"]);
   expect(shownAt(ps, stops[stopAt(stops, 2)])).toEqual(["one two"]);
   expect(shownAt(ps, stops[stopAt(stops, 99)])).toEqual(["one two three"]);

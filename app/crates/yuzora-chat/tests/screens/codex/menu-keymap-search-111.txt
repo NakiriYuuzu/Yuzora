@@ -1,0 +1,11 @@
+  Keymap
+  All configurable shortcuts.
+  181 actions, 0 customized, 7 unbound.
+   All   Common   Customized (0)   Unbound (7)   App   Composer   Editor   Vim   Navigation   Agents        ›
+  d
+
+› Global         Focus Main Composer        leader c (ctrl-x c)
+  Global         Focus Sidebar Tabs         leader t (ctrl-x t)
+  Global         Focus Sidebar Content      leader s (ctrl-x s)
+↓
+  left/right group · enter edit shortcut · * custom · - unbound · esc close

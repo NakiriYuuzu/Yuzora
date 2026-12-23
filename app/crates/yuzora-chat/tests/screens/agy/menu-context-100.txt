@@ -1,0 +1,45 @@
+
+> /model
+  ⎿  Model set to Gemini Helium (High)
+
+> /model
+  ⎿  Model set to Gemini Hydrogen (Low)
+
+> /config
+  ⎿  Exited /config command
+
+> /theme
+  ⎿  Exited /theme command
+
+> /thinking
+  ⎿  Thinking shown in full: streamed in the transcript while the model thinks, kept expanded when
+     done.
+
+> /hooks
+  ⎿  Exited /hooks command
+
+> /agents
+  ⎿  Exited /agents command
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+└ Context Usage
+◉ ◉ ◉ ◉ ◉ ◉ ◉ ◉ ◉ □ □ □ □ □ □ □ □ □ □ □     Gemini Hydrogen (Low) · 17.2k/512.0k tokens (3.4%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     Auto-compact at 512.0k tokens (server default)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     To override, set AGY_CLI_AUTO_COMPACT_OVERRIDE
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     (e.g. 800000, 800K, 80%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     Token usage by category
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ◉ User messages: 191 tokens (0.0%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ◉ Agent responses: 0 tokens (0.0%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ◉ Tool calls: 0 tokens (0.0%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ⛁ System prompt: 4.4k tokens (0.9%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ⛁ System tools: 10.9k tokens (2.1%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ⛁ Skills: 1.1k tokens (0.2%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     ⛁ Subagents: 606 tokens (0.1%)
+□ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □     □ Free space: 494.8k (96.6%)
+
+
+Related: /artifact · /skill · /rewind
+  ↑/↓ Scroll · pgup/pgdown Page · ctrl+end Bottom · ctrl+home Top · esc Close
+                                                                accept-edits · Gemini Hydrogen · low

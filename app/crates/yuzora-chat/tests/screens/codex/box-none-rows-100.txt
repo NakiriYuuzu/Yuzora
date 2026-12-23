@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/f2/cw
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› row 1
+  row 2
+  row 3
+  row 4
+  row 5
+  row 6
+  row 7
+  row 8
+  row 9
+  row 10
+  row 11
+
+                                                       100% context left · ⚠ 1 warning · f2 to view

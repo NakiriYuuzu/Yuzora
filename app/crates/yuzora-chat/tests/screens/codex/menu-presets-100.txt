@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+■ Managed worktrees require a local Git repository.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                ─ Presets ────────────────────────────────────────
+
+                                                  No presets saved. Press n to create one.
+› Ask Codex to do anything
+                                                  n · new   s · from settings   e · edit
+  GPT-6-Luna low fast · 451K window · Context 10  d · delete   esc · close
+  ← for agents · ? for shortcuts                                          ⚠ 3 warnings · f2 to view

@@ -1,0 +1,50 @@
+
+ questionnaire 3 questions (Color, Size, Extras)
+ ✓ color: 1. Red
+ ✓ size: 1. Small
+ ✓ extras: 1. Gift wrap
+
+
+ Understood.
+
+
+ case vg-single
+
+
+ I need one decision.
+
+● Question answered — Pick a colour · ctrl+o to expand
+  ● Color: Blue
+
+ Understood.
+
+
+ case vg-long
+
+
+ I need one decision.
+
+┏ Migration ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   Strategy                                                                                       ┃
+┃                                                                                                  ┃
+┃  We are about to migrate the settings store from the legacy JSON file to the new SQLite          ┃
+┃  database, and there are several ways to do it that differ in risk, in how long the application  ┃
+┃  is unavailable, and in how easy it is to go back. Please consider the following constraints     ┃
+┃  before you answer: 1. The migration must not lose any key that a user edited by hand. 2. Older  ┃
+┃                                                                                                  ┃
+┃  1. Copy on first start (Recommended)                                                            ┃
+┃     Read the JSON file once when the new build starts for the first time, write every key to     ┃
+┃     SQLite, and keep the JSON file untouched so that an older build still starts with the old    ┃
+┃     values.                                                                                      ┃
+┃  2. Dual write                                                                                   ┃
+┃     Write each change to both stores for one release. Slower and more code to remove later, but  ┃
+┃     a downgrade keeps every change that was made in the meantime by the user.                    ┃
+┃  3. Big bang                                                                                     ┃
+┃     Convert and delete the JSON file.                                                            ┃
+┃  4. Something else                                                                               ┃
+┃     Type your answer, then press enter.                                                          ┃
+┃                                                                                                  ┃
+┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss                                                    ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+/private/tmp/yzk/pi/work                        Prompts 11 · Session 6m 9s · Current 1s · TPS 3458.4
+↑24k ↓600 0.3%/400k (auto)                                                       mock-astra • medium

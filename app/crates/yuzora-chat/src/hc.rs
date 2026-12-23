@@ -4,8 +4,19 @@
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::time::Duration;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+/// How long herdr-core may take to answer.
+const ANSWERS: Duration = Duration::from_secs(15);
+/// What the error of a call that ran out of time starts with. It may have been carried out.
+pub const LATE: &str = "hc connect didn't answer";
+
+/// Whether a call failed because herdr-core has no such terminal (any more).
+pub fn gone(error: &str) -> bool {
+    error.starts_with("no terminal ")
+}
 
 /// How hc is started: from a path, or, inside the app, with the app's own
 /// command, which runs the core in WSL or natively and opens no console window.
@@ -28,7 +39,7 @@ impl Bin {
         self.path.display()
     }
 
-    fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         match self.app {
             Some(app) => app(),
             None => Command::new(&self.path),
@@ -63,7 +74,7 @@ pub fn find() -> PathBuf {
 pub struct Conn {
     child: Child,
     input: ChildStdin,
-    output: BufReader<ChildStdout>,
+    output: Receiver<String>,
     next: u64,
 }
 
@@ -78,7 +89,16 @@ impl Conn {
             .spawn()
             .map_err(|e| format!("can't start {}: {e}", bin.display()))?;
         let input = child.stdin.take().ok_or("no stdin")?;
-        let output = BufReader::new(child.stdout.take().ok_or("no stdout")?);
+        let stdout = BufReader::new(child.stdout.take().ok_or("no stdout")?);
+        // A pipe can't be read with a time limit: a thread reads it, until the child closes it.
+        let (lines, output) = channel();
+        std::thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                if lines.send(line).is_err() {
+                    return;
+                }
+            }
+        });
         Ok(Conn { child, input, output, next: 0 })
     }
 
@@ -90,19 +110,32 @@ impl Conn {
     }
 
     pub fn read(&mut self) -> Result<Value, String> {
-        let mut line = String::new();
-        let n = self.output.read_line(&mut line).map_err(|e| format!("hc connect: {e}"))?;
-        if n == 0 {
-            return Err("hc connect closed".into());
-        }
-        serde_json::from_str(&line).map_err(|e| format!("hc connect sent {e}"))
+        parse(&self.output.recv().map_err(|_| "hc connect closed")?)
     }
 
     /// One request and its answer; notifications in between are dropped.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let limit = match method {
+            "machine.exec" => ANSWERS + Duration::from_secs(params["timeout"].as_u64().unwrap_or(60)),
+            _ => ANSWERS,
+        };
+        self.call_within(method, params, limit)
+    }
+
+    fn call_within(&mut self, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
+        let end = Instant::now() + limit;
         let id = self.write(method, params)?;
         loop {
-            let v = self.read()?;
+            let line = match self.output.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Disconnected) => return Err("hc connect closed".into()),
+                Err(RecvTimeoutError::Timeout) => {
+                    // What answers after all isn't taken for the next call's.
+                    let _ = self.child.kill();
+                    return Err(format!("{LATE} ({method}). Check the terminal."));
+                }
+            };
+            let v = parse(&line)?;
             if v["id"] != id {
                 continue;
             }
@@ -112,6 +145,10 @@ impl Conn {
             return Ok(v["result"].clone());
         }
     }
+}
+
+fn parse(line: &str) -> Result<Value, String> {
+    serde_json::from_str(line).map_err(|e| format!("hc connect sent {e}"))
 }
 
 impl Drop for Conn {
@@ -146,3 +183,24 @@ pub fn follow(bin: Bin, on_snapshot: impl Fn(&[Value]), on_event: impl Fn(&str, 
         std::thread::sleep(Duration::from_secs(1));
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// Bug: a call herdr-core never answered held its caller, and that terminal's chat, for good.
+    #[test]
+    fn a_call_that_is_never_answered_ends() {
+        let dir = std::env::temp_dir().join(format!("yzc-hc-late-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("hc");
+        std::fs::write(&bin, "#!/bin/sh\nwhile read -r line; do :; done\n").unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let mut conn = Conn::open(&Bin::at(bin)).unwrap();
+        let t = Instant::now();
+        let e = conn.call_within("terminal.get", json!({}), Duration::from_millis(200)).unwrap_err();
+        assert!(e.starts_with(LATE), "{e}");
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert!(conn.call("terminal.get", json!({})).unwrap_err().starts_with("hc connect"), "it is closed");
+        let _ = std::fs::remove_dir_all(dir);
+    }}

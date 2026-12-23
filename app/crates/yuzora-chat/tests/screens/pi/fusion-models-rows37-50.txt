@@ -1,0 +1,37 @@
+
+ Warning: fd not found. Offline mode enabled,
+ skipping download.
+ Warning: ripgrep not found. Offline mode
+ enabled, skipping download.
+
+
+ say one
+
+
+ Understood.
+
+
+Fusion models
+Select five slots. Duplicate models are allowed.
+
+› Candidate 1  $current — currently mock/mock-a
+  Candidate 2  $current — currently mock/mock-a
+  Candidate 3  $current — currently mock/mock-a
+  Evaluator    $current — currently mock/mock-a
+  Merger       $current — currently mock/mock-a
+
+↑↓ slot • enter choose • r reset • s save • esc...
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────
+
+──────────────────────────────────────────────────
+/tmp/work
+↑3.6k ↓90 1.2%/100k (auto)            mock-a • low

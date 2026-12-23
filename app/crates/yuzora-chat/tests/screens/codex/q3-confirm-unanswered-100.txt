@@ -1,0 +1,49 @@
+  migration, which behaviour should the client use by default when it reconnects?", "options":
+  [{"label": "Resume from last chunk (Recommended)", "description": "Continue from the last
+  acknowledged chunk; this needs a checksum for every chunk and roughly two days of extra work, but
+  no user ever loses progress on a slow connection."}, {"label": "Restart with a warning",
+  "description": "Tell the user that the upload starts over and let them cancel first; the simplest
+  option to build, although long uploads on poor networks may still never finish."}, {"label": "Ask
+  every time", "description": "Show a dialog on every reconnect so the user picks; flexible, but it
+  blocks unattended uploads until somebody comes back to the machine and answers it."}]}]} After
+  the answer, reply only: ok.
+
+
+• Questions 1/1 answered
+  • We need to decide how the export job should behave when the network drops half way through a
+    large upload, because the current code silently restarts from zero and users have reported
+    losing more than an hour of work on slow connections.
+    There are a few constraints to keep in mind before choosing:
+    1. The server keeps partial uploads for only 24 hours
+    2. Older clients cannot resume at all
+    - mobile clients also pause uploads in the background
+    Given all of that, and assuming we ship this in the next release without a server migration,
+    which behaviour should the client use by default when it reconnects?
+    answer: Ask every time
+
+• ok
+
+  Worked for 24s • 12:30 AM
+
+
+› Do not think, read files or run anything. Immediately call the BLOCKING tool
+  tools.message_user__request_user_input through exec (never request_user_input_async) with exactly
+  these arguments, verbatim, including newlines: {"questions": [{"id": "color", "header": "Color",
+  "question": "Which color should the button use?", "options": [{"label": "Blue (Recommended)",
+  "description": "Matches the brand."}, {"label": "Green", "description": "Signals success."},
+  {"label": "Red", "description": "Signals danger."}]}, {"id": "size", "header": "Size",
+  "question": "How large should it be?", "options": [{"label": "Small", "description": "Fits dense
+  toolbars."}, {"label": "Large", "description": "Easier to tap."}]}, {"id": "icon", "header":
+  "Icon", "question": "Should it have an icon?", "options": [{"label": "Yes", "description": "Adds
+  a leading icon."}, {"label": "No", "description": "Text only."}]}]} After the answer, reply only:
+  ok.
+
+
+
+  Submit with unanswered questions?
+  1 unanswered question
+
+  › 1. Proceed  Submit with 1 unanswered question
+    2. Go back  Return to the first unanswered question
+
+  Press enter to confirm or esc to go back

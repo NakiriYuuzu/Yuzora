@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/f2/cw
+
+
+› say hi please
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (3s • esc to interrupt)
+
+• Queued follow-up inputs
+  ↳ draft while working
+    ⇧← edit last queued message
+
+
+› Ask Codex to do anything
+
+  GPT-6-Luna low fast · /private/tmp/
+  yzk/f2/cw · say hi please
+  ← for agents ⚠ 1 warning · f2 to view

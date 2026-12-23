@@ -1,0 +1,38 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/yzs/way/clwork
+
+
+❯ case cl-four
+
+⏺ I need one decision.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────
+  Ask  Auth method ✔   Data storage   Deploy where
+   Log keeping   Submit
+
+  Where is the data kept?
+  ❯ 1. Postgres
+       A server
+    2. SQLite
+       A file
+    3. Type something else
+
+  ←/→ to switch · enter to select · esc to cancel

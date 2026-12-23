@@ -1,5 +1,6 @@
 // One connection per pane. serveHere serializes startup across independent JS
 // contexts, so opening several restored chats never restarts another's server.
+import { Buffer } from "buffer";
 import net from "net";
 import { serveHere } from "yuzora:chat";
 
@@ -26,9 +27,14 @@ function join(parts) {
   return out;
 }
 
-// A line's UTF-8 as a string. Not Buffer: on Windows it reads no bytes from a Uint8Array
-// (quickjs-jit's Windows bindings declare size_t as 32 bits), so every line came out empty.
+// A line's UTF-8 as a string, decoded by the host: in the script a long thread took longer than a
+// frame. Where the host reads no bytes from a Uint8Array (quickjs-jit's own Windows bindings: ours
+// are patched), every line came out empty and the chat never started, so that is done here.
 export function utf8(bytes) {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString() || decode(bytes);
+}
+
+export function decode(bytes) {
   let latin1 = "";
   for (let i = 0; i < bytes.length; i += 8192) latin1 += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
   return decodeURIComponent(escape(latin1));
@@ -129,7 +135,7 @@ export class Chatd {
   }
 
   call(op, params = {}) {
-    if (!this.alive) return Promise.resolve({ error: "not connected" });
+    if (!this.alive) return Promise.resolve({ error: "The chat isn't connected. Try again in a moment.", unsent: true });
     const id = ++this.next;
     return new Promise((resolve) => {
       this.waiting.set(id, resolve);

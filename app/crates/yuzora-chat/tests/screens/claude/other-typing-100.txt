@@ -1,0 +1,40 @@
+  the importer?","header":"Importer","multiSelect":false,"options":[{"label":"Stream in fixed-size
+  chunks","description":"Reads the file in blocks of 8 MB, parses each block and writes it before
+  reading the next one. Memory stays flat, but a record that spans two blocks needs a small
+  carry-over buffer, and error messages lose the exact line number."},{"label":"Memory-map the
+  file","description":"Lets the operating system page the file in and out. Little code changes, but
+  it behaves differently on Windows and on network drives, and a truncated file can crash the
+  process."},{"label":"Keep it and document the limit","description":"No code change this week. The
+  README says that files over four gigabytes are not supported and suggests splitting them
+  first."}]}]}
+  After my answer reply with only: ok
+
+⏺ Working · 1m 25s…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Importer
+
+  │ The importer currently reads every record into memory before it writes anything, which is
+  │ simple but fails on files larger than the machine's memory, and three customers have reported
+  │ crashes with exports over four gigabytes in the last month.
+  │
+  │ There are a few constraints to weigh before we pick a direction:
+  │ 1. The public API must stay the same
+  │ 2. Existing checkpoints must stay readable
+  │ - a plain bullet line that is not an option
+  │
+  │ Given all of that, and that the release is planned for next week, which approach should I
+  │ implement for the importer?
+    1. Stream in fixed-size chunks
+       Reads the file in blocks of 8 MB, parses each block and writes it before reading the next
+       one. Memory stays flat, but a record that spans two blocks needs a small carry-over buffer,
+       and error messages lose the exact line number.
+    2. Memory-map the file
+       Lets the operating system page the file in and out. Little code changes, but it behaves
+       differently on Windows and on network drives, and a truncated file can crash the process.
+    3. Keep it and document the limit
+       No code change this week. The README says that files over four gigabytes are not supported
+       and suggests splitting them first.
+  ❯ 4. teal 3x
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

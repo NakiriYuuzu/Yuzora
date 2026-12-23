@@ -1,0 +1,40 @@
+  top","preview":"+-------------+\n| nav
+  |\n+-------------+\n| body
+  |\n+-------------+"}]}]}
+  After my answer reply with only: ok
+  ⎿  Invalid tool parameters
+
+⏺ The AskUserQuestion tool rejected this call. It
+  doesn't accept the preview field on options, and the
+  error says only label and description are shown. I
+  haven't re-sent the question without the preview,
+  because that would change the JSON you asked me to
+  send unchanged.
+
+  Do you want me to send it with the preview fields
+  removed, or would you rather change the call another
+  way?
+
+✻ Sautéed for 3s · done 12:39 AM
+
+❯ Use the REPL tool to run the shell command: sleep
+  12   Then reply only: ok
+
+  Ran 1 shell command
+
+⏺ ok
+
+✻ Worked for 14s · done 12:45 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Switch model?
+  Your next response will be slower and use more
+  tokens
+
+  This conversation is cached for the current model.
+  Switching to Sonnet 5.6 means the full history
+  gets re-read.
+
+  ❯ 1. Yes, switch to Sonnet 5.6
+    2. No, go back
+
+  enter to confirm · esc to cancel

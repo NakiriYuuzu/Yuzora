@@ -1,0 +1,12 @@
+ say three
+
+
+ Understood.
+ ╭────────────────────────────────────────────────────────╮
+ │ bg tasks focused                                       │
+ │ No active shells                                       │
+─│                                                        │─
+ │  No background tasks in this session.                  │
+─│                                                        │─
+/│ ↑/↓ select · Enter logs · k stop · a stop all · h sh...│
+↑3.6k ↓90 1.2%/100k (auto)                      mock-a • low

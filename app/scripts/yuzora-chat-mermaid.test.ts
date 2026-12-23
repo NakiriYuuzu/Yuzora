@@ -1,7 +1,7 @@
 // Property tests for defaults/mods/yuzora-chat/mermaid.js: each guards a bug the reply
 // splitter once had. Inputs come from a seeded generator; a failure names its seed.
 import { test } from "bun:test";
-import { bytes, parts, pieces } from "../defaults/mods/yuzora-chat/mermaid.js";
+import { PIECE, bytes, htmlPieces, markdownPieces, parts, pieces } from "../defaults/mods/yuzora-chat/mermaid.js";
 
 const RUNS = 400;
 
@@ -44,10 +44,10 @@ const source = (r, fence) => times(r, 0, 5, () => line(r, (l) => !closes(fence, 
 const indent = (r) => " ".repeat(int(r, 0, 3));
 const open = (r, fence, info) => indent(r) + fence + pick(r, ["", " ", "\t", "  "]) + info + pick(r, ["", " ", "\t "]) + "\n";
 
-function check(name, property) {
+function check(name, property, runs = RUNS) {
   test(name, () => {
-    for (let seed = 1; seed <= RUNS; seed++) {
-      const { got, want, doc } = property(rng(seed));
+    for (let seed = 1; seed <= runs; seed++) {
+      const { got, want, doc } = property(rng(seed), seed);
       if (!Bun.deepEquals(got, want)) {
         throw new Error("seed " + seed + "\n" + JSON.stringify(doc) + "\ngot  " + JSON.stringify(got) + "\nwant " + JSON.stringify(want));
       }
@@ -112,8 +112,11 @@ test("fences read as CommonMark reads them", () => {
 const WORDS = ["word", "longer", "你好", "é", "😀", "`code`", "**b**", "x", "a-b", "[l](u)"];
 const text = (r, lo, hi) => {
   let s = pick(r, ["A", "The", "So"]);
-  const want = int(r, lo, hi);
-  while (bytes(s) < want) s += " " + pick(r, WORDS);
+  for (let left = int(r, lo, hi) - bytes(s); left > 0; ) {
+    const word = pick(r, WORDS);
+    s += " " + word;
+    left -= 1 + bytes(word);
+  }
   return s;
 };
 function block(r) {
@@ -161,6 +164,62 @@ check("a reply that fits is one piece, as written", (r) => {
   const doc = times(r, 1, 6, () => block(r)).join("\n\n");
   const max = bytes(doc) + int(r, 0, 10);
   return { got: pieces(doc, max), want: [doc], doc };
+});
+
+// Bug: a message whose HTML was over 4 KiB was drawn in one text view, which parses that much only
+// after its first layout: the row kept one line's height and lay over those after it.
+const SYNC = 4096;
+// Texts of about n bytes: words, short lines, one word, wide characters, pairs, markup.
+const LONG = [
+  (r, n) => text(r, n, n),
+  (r, n) => Array.from({ length: Math.round(n / 4) }, () => pick(r, ["a", "b c", "", "你好"])).join("\n"),
+  (_r, n) => "x".repeat(n),
+  (_r, n) => "你好，世界。".repeat(Math.round(n / 18)),
+  (_r, n) => "😀".repeat(Math.round(n / 4)),
+  (r, n) => Array.from({ length: Math.round(n / 24) }, () => '<b class="x">' + pick(r, WORDS) + "</b> & \"q\"").join(pick(r, [" ", "\n", "  "])),
+];
+// Around a piece (3,500 bytes) and what is parsed at once, and several pieces long: each kind in each size.
+const SIZES = [PIECE - 8, PIECE, 4096, 4097, 9000];
+const long = (r) => pick(r, LONG)(r, pick(r, SIZES));
+const each = (r, seed) => LONG[seed % LONG.length](r, SIZES[seed % SIZES.length]);
+const words = (s) => s.replace(/\s+/g, "");
+
+check("plain text of any length comes in pieces a text view parses at once, as written", (r, seed) => {
+  const doc = [each(r, seed), ...times(r, 0, 2, () => pick(r, [long, block])(r))].join("\n\n");
+  const got = htmlPieces(doc);
+  const shown = got.map((p) => p.slice(3, -4).replace(/<br>/g, "\n").replace(/&nbsp;/g, " ").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
+  // A piece starts on a new line: where one line was cut in two, that is the only thing added.
+  return {
+    got: { over: got.filter((p) => bytes(p) > SYNC).length, empty: got.length > 1 && got.some((p) => /^<p><br>|<br><\/p>$|<p><\/p>/.test(p)), text: words(shown.join("")), fits: got.length > 1 || shown[0] },
+    want: { over: 0, empty: false, text: words(doc), fits: got.length > 1 || doc.replace(/\t/g, "    ") },
+    doc,
+  };
+}, LONG.length * SIZES.length);
+
+check("a reply of any length comes in pieces a text view parses at once, each whole Markdown", (r, seed) => {
+  const fence = pick(r, ["```", "~~~~"]);
+  const code = () => fence + "js\n" + long(r) + pick(r, ["", "\n" + fence]);
+  const doc = [each(r, seed), ...times(r, 0, 2, () => pick(r, [long, block])(r)), ...times(r, 0, 1, code)].join("\n\n");
+  const got = markdownPieces(doc);
+  const plain = (s) => words(s.split("\n").filter((l) => !anyFence.test(l)).join("\n"));
+  return {
+    got: { over: got.filter((p) => bytes(p) > SYNC).length, open: got.length > 1 && got.some((p) => !balanced(p)), text: plain(got.join("\n")) },
+    want: { over: 0, open: false, text: plain(doc) },
+    doc,
+  };
+}, LONG.length * SIZES.length);
+
+test("a long table is cut between rows, with its header again", () => {
+  const head = "| a | b |\n|---|---|", rows = Array.from({ length: 400 }, (_, i) => "| " + i + " | some words |");
+  const got = markdownPieces("Before:\n\n" + head + "\n" + rows.join("\n") + "\n\nAfter.");
+  const tables = got.map((p) => p.replace("Before:\n\n", "").replace("\n\nAfter.", ""));
+  if (got.length < 3 || !tables.every((p) => p.startsWith(head + "\n") && bytes(p) <= SYNC)) throw new Error(JSON.stringify(got));
+  if (tables.map((p) => p.slice(head.length + 1)).join("\n") !== rows.join("\n")) throw new Error("rows lost");
+});
+
+test("a long line is cut after a sentence, never inside code or emphasis", () => {
+  const got = markdownPieces("Look at `this one` and **that one** there. ".repeat(200).trim());
+  if (got.length < 2 || !got.every((p) => /^Look.*there\.$/.test(p))) throw new Error(JSON.stringify(got));
 });
 
 check("bytes counts UTF-8", (r) => {

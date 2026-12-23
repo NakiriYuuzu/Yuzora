@@ -1,0 +1,50 @@
+ I need one decision.
+
+● Question answered — Pizza · ctrl+o to expand
+  ● Toppings: Cheese, Olives
+
+ Understood.
+
+
+ case vg-tabs
+
+
+ I need one decision.
+
+● Question answered — Order · ctrl+o to expand
+  ● Color: Red
+  ● Size: Small
+  ● Extras: Gift wrap
+
+ Understood.
+
+ result: undefined
+
+──────────────────────────────────────────────────────
+
+Model Configuration
+Session-only. Ctrl+S to save to settings.
+
+>
+
+→ ✓ mock-astra [yzmock]
+  ✓ mock-astra-fast [yzmock]
+  ✓ mock-opus-5-5 [yzmock]
+  ✓ mock-gemini-flash-high [yzmock]
+  ✓ mock-luna [yzmock]
+  ✓
+mock-sol-with-a-very-long-model-identifier-for-wrappin
+g (Mock Sol Long Name) [yzmock]
+  ✓ mock-extra-a [yzmock]
+  ✓ mock-extra-b [yzmock]
+  (1/13)
+
+  Model Name: Mock Astra
+
+  Model catalogs refreshed.
+  Enter toggle · Ctrl+A all · Ctrl+X clear · Ctrl+P
+provider · Option+Up/Option+Down reorder · Ctrl+S save
+· all enabled
+──────────────────────────────────────────────────────
+ Prompts 13 · Session 6m 20s · Current 5s · TPS 1970.2
+↑30k ↓750 0.3%/400k (auto)         mock-astra • medium

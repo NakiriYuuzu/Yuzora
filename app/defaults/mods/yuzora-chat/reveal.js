@@ -6,7 +6,6 @@
 // open; inside a code fence at a line's end, with the fence closed after it; in a table a row
 // at a time, its header and first row together. A line's marker (#, -, 1., >) goes with its
 // first word. So what is shown is markdown already in its final shape, only shorter.
-import { pieces } from "./mermaid.js";
 
 export const TICK = 90;
 export const MAX_MS = 3500;
@@ -25,10 +24,12 @@ export function unitsAt(ms) {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const RULE = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+/** The line under a table's header. */
+export const RULE = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const MARK = /^(#{1,6}|[-*+]|\d+[.)]|>+)$/;
-const CJK = /[⺀-鿿가-힯豈-﫿＀-￯]/;
-const SPACE = /\s/;
+// By code, not by regex: asked for every character of a reply.
+const isCjk = (c) => c >= 0x2e80 && (c <= 0x9fff || (c >= 0xac00 && c <= 0xd7af) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xffef));
+const isSpace = (c) => c <= 32 || (c >= 0xa0 && (c === 0xa0 || c === 0x3000 || c === 0xfeff || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f));
 
 /** Where one piece of markdown may stop: [{o, u, close}], in order; the last is its end. */
 export function stopsOf(md) {
@@ -87,19 +88,20 @@ export function stopsOf(md) {
       else if (c === "[") square++;
       else if (c === "]") { if (square) square--; if (next === "(") url = true; }
       else if (c === ")" && url) url = false;
-      if (SPACE.test(c)) {
+      const code = line.charCodeAt(i), after = line.charCodeAt(i + 1);
+      if (isSpace(code)) {
         pair = 0;
         continue;
       }
       if (tokenAt < 0) tokenAt = i;
       let stop;
-      if (CJK.test(c)) {
+      if (isCjk(code)) {
         pair++;
-        stop = pair === 2 || next === undefined || !CJK.test(next);
+        stop = pair === 2 || next === undefined || !isCjk(after);
         if (stop) pair = 0;
       } else {
         pair = 0;
-        stop = next === undefined || SPACE.test(next) || CJK.test(next);
+        stop = next === undefined || isSpace(after) || isCjk(after);
       }
       if (!stop) continue;
       const token = line.slice(tokenAt, i + 1);
@@ -117,16 +119,15 @@ export function stopsOf(md) {
   return out;
 }
 
-/** A reply's pieces (as md() draws them) and where it may stop, its units counted throughout. */
-export function revealStops(text) {
-  const ps = pieces(text);
+/** Where a reply in these pieces may stop, its units counted throughout. */
+export function revealStops(ps) {
   const stops = [];
   let base = 0;
   ps.forEach((p, k) => {
     for (const s of stopsOf(p)) stops.push({ p: k, o: s.o, u: base + s.u, close: s.close });
     base = stops.at(-1).u;
   });
-  return { ps, stops };
+  return stops;
 }
 
 /** The last stop within u units, else the first. */

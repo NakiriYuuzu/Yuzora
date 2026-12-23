@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Hooks
+  Lifecycle hooks from config and enabled plugins.
+
+  Event               Active/Installed
+
+› PreToolUse          0/0
+  PermissionRequest   0/0
+  PostToolUse         0/0
+  PreCompact          0/0
+  PostCompact         0/0
+  SessionStart        0/0
+  SessionEnd          0/0
+  UserPromptSubmit    0/0
+↓
+
+  enter details · esc close

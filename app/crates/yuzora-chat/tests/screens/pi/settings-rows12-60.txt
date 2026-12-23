@@ -1,0 +1,12 @@
+ Bug report cancelled
+────────────────────────────────────────────────────────────
+>
+
+→ Auto-compact                      true
+  Auto-resize images                true
+  Block images                      false
+  Skill commands                    true
+  Show hardware cursor              false
+  Editor padding                    0
+  Output padding                    1
+/tmp/work

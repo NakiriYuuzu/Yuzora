@@ -1,0 +1,50 @@
+  ● Color: Blue
+
+ Understood.
+
+
+ case vg-long
+
+
+ I need one decision.
+
+● Question cancelled — Migration
+
+ Understood.
+
+
+ case vg-multi
+
+
+ I need one decision.
+
+● Question answered — Pizza · ctrl+o to expand
+  ● Toppings: Cheese, Olives
+
+ Understood.
+
+
+ case vg-tabs
+
+
+ I need one decision.
+
+┏ Order ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                                                                                  ┃
+┃   Color    Size    Extras    Confirm                                                             ┃
+┃                                                                                                  ┃
+┃  Which colour do you want?                                                                       ┃
+┃                                                                                                  ┃
+┃  1. Red                                                                                          ┃
+┃     Warm colour                                                                                  ┃
+┃  2. Green                                                                                        ┃
+┃     Calm colour                                                                                  ┃
+┃  3. Blue                                                                                         ┃
+┃     Cool colour                                                                                  ┃
+┃  4. Something else                                                                               ┃
+┃     Type your answer, then press enter.                                                          ┃
+┃                                                                                                  ┃
+┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss                                                    ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+/private/tmp/yzk/pi/work                       Prompts 13 · Session 6m 19s · Current 1s · TPS 4627.1
+↑29k ↓720 0.3%/400k (auto)                                                       mock-astra • medium

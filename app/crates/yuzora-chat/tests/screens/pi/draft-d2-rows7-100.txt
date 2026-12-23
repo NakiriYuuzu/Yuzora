@@ -1,0 +1,7 @@
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Look at this
+
+Enter submits it twice  (it should not)
+/tmp/work
+0.0%/100k (auto)                                                                        mock-a • low

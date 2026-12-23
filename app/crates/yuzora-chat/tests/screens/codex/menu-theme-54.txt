@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Select Syntax Theme
+  Move up/down to live preview themes
+
+  Type to filter themes...
+↑
+  gruvbox-light
+  inspired-github
+  monokai-extended
+  monokai-extended-bright
+  monokai-extended-light
+  monokai-extended-origin
+  nord
+› one-half-dark (current)
+↓
+
+  12  fn greet(name: &str) -> String {
+  13 -    format!("Hello, {}!", name)
+  13 +    format!("Hello, {name}!")
+  14  }
+  enter select · esc back

@@ -1,0 +1,50 @@
+
+
+ I need one decision.
+
+
+ questionnaire 1 question (Color)
+ ✓ color: (wrote) my c
+
+
+ Understood.
+
+
+ case qn-long
+
+
+ I need one decision.
+
+
+ questionnaire 1 question (Strategy)
+ Cancelled
+
+
+ Understood.
+
+
+ case qn-tabs
+
+
+ I need one decision.
+
+
+ questionnaire 3 questions (Color, Size, Extras)
+
+
+──────────────────────────────────────────────────────
+ ←  □ Color   □ Size   □ Extras   ✓ Submit  →
+
+ Which size do you want?
+
+> 1. Small
+     S
+  2. Large
+     L
+  3. Type something.
+
+ Tab/←→ navigate • ↑↓ select • Enter confirm • Esc
+ cancel
+──────────────────────────────────────────────────────
+ Prompts 9 · Session 4m 46s · Current 53s · TPS 3943.8
+↑19k ↓480 0.3%/400k (auto)         mock-astra • medium

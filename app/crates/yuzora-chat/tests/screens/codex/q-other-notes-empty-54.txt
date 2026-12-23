@@ -1,0 +1,49 @@
+
+
+› Run exactly this one command with
+  sandbox_permissions "require_escalated" and
+  justification "Check that example.com answers":
+  curl -sI https://example.com . Then reply only: ok.
+
+
+▸ Worked for 28s • 12:32 AM
+
+✔ You approved codex to run curl -sI https://
+  example.com this time
+
+• ok
+
+
+› Do not think, read files or run anything.
+  Immediately call the BLOCKING tool
+  tools.message_user__request_user_input through exec
+  (never request_user_input_async) with exactly these
+  arguments, verbatim, including newlines:
+  {"questions": [{"id": "name", "header": "Name",
+  "question": "What should the new package be called?
+  Pick one of the suggestions below or type your own
+  answer.", "options": [{"label": "yzk-tools",
+  "description": "Short."}, {"label": "yzk-kit",
+  "description": "Shorter."}]}, {"id": "color",
+  "header": "Color", "question": "Which color should
+  the button use?", "options": [{"label": "Blue
+  (Recommended)", "description": "Matches the
+  brand."}, {"label": "Green", "description":
+  "Signals success."}, {"label": "Red",
+  "description": "Signals danger."}]}]} After the
+  answer, reply only: ok.
+
+
+
+  Question 1/2 (2 unanswered)
+  What should the new package be called? Pick one of
+  the suggestions below or type your own answer.
+
+    1. yzk-tools          Short.
+    2. yzk-kit            Shorter.
+  › 3. None of the above  Optionally, add details in
+                          notes (tab)
+
+  › Add notes
+
+  tab or esc to clear notes | enter to submit answer

@@ -1,0 +1,8 @@
+2. A bad release costs a day
+
+What should happen with the release today?
+
+> 1. Ship now:
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+esc to cancel             ⚑ 1 needs you · alt+[ agents

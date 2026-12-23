@@ -1,0 +1,45 @@
+
+> /model
+  ⎿  Model set to Gemini Helium (High)
+
+> /model
+  ⎿  Model set to Gemini Hydrogen (Low)
+
+──────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────
+Settings
+
+  Search:
+          ────────────────────
+
+> Agent Mode                   auto
+  Agent View on Start          off
+  Animation Speed              medium
+  Artifact Review              asks for review
+  Color Scheme                 dark
+  Conversation Picker Grouping none
+  Copy on Select               on
+  Editor                       auto ($EDITOR)
+  Editor Mode                  default
+  Enable Telemetry             off
+  Non-Workspace Access         off
+  Notifications                off
+  Queued Messages              Queue
+  Rendering Mode               native terminal (inline
+  Sandbox Mode                 off
+  Seasonal Themes              off
+  Shared Server                off
+  Show Active Tasks            on
+
+  'request review': standard behavior. 'accept-edits':
+  auto-approve file edits, prompt for commands.
+  'auto': auto-approve edits and safe commands
+  (enforces terminal sandboxing), prompt on
+  irreversible actions. 'plan': research and plan
+  without making changes
+  [1-18 of 24 items]
+
+Keyboard: ↑/↓ Navigate  ←/→ Change  enter Select  esc
+
+                  accept-edits · Gemini Hydrogen · low

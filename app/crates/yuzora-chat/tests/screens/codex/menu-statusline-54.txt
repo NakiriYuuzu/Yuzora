@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Configure Status Line
+  Select which items to display in the status line.
+
+  Type to search
+
+› Choose a status line provider
+  Create a custom status line
+  ───────────────────────
+  [x] Use theme colors           Apply colors from th…
+  ───────────────────────
+  [x] model-with-reasoning       Current model name w…
+  [x] git-branch                 Current Git branch (…
+  [x] context-window-size        Total context window…
+↓
+  GPT-6-Luna low fast · feat/awesome-feature · 451K…
+  enter select · esc back

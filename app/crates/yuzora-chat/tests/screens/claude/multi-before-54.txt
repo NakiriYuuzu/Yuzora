@@ -1,0 +1,40 @@
+  this JSON input, changing nothing:
+  {"questions":[{"question":"Which color do you
+  want?","header":"Color","multiSelect":false,"option
+  s":[{"label":"Red","description":"Warm"},{"label":"
+  Green","description":"Calm"},{"label":"Blue","descr
+  iption":"Cool"}]}]}
+  After my answer reply with only: ok
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which color do you want? (Red / Green / Blue)
+
+❯ Call the AskUserQuestion tool once with exactly
+  this JSON input, changing nothing:
+  {"questions":[{"question":"Which checks should
+  run?","header":"Checks","multiSelect":true,"options
+  ":[{"label":"Lint","description":"Static
+  analysis"},{"label":"Tests","description":"Unit
+  tests"},{"label":"Build","description":"Release
+  build"},{"label":"Docs","description":"Doc
+  links"}]}]}
+  After my answer reply with only: ok
+
+  Working · 6s…
+
+──────────────────────────────────────────────────────
+  Ask · Checks
+
+  Which checks should run?
+  ❯ 1. [ ] Lint
+           Static analysis
+    2. [ ] Tests
+           Unit tests
+    3. [ ] Build
+           Release build
+    4. [ ] Docs
+           Doc links
+    5. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

@@ -1,0 +1,45 @@
+
+───────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with
+  exactly this JSON as its questions argument, copied
+  character for character, then after the answer
+  reply only "ok":
+  [{"is_multi_select":true,"options":["Lint","Unit
+  tests","Type check"],"question":"Which checks
+  should run?"}]
+
+? Which checks should run?
+> Lint, Unit tests, smoke test
+
+  ok
+
+───────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with
+  exactly this JSON as its questions argument, copied
+  character for character, then after the answer
+  reply only "ok":
+  [{"is_multi_select":false,"options":["Postgres","SQ
+  Lite"],"question":"Which
+  database?"},{"is_multi_select":true,"options":["Aut
+  h","Billing","Search"],"question":"Which
+  modules
+  first?"},{"is_multi_select":false,"options":["Now",
+  "Later"],"question":"When
+  do we ship?"}]
+
+? Which database?
+? Which modules first?
+? When do we ship?
+
+Question
+──────────────────────────────────────────────────────
+
+Question 2/3: Which modules first?
+
+> 1. [ ] Auth
+  2. [ ] Billing
+  3. [ ] Search
+  4. Write-in...
+
+  ↑/↓ Navigate · ← Back · → Next · space Toggle · ente
+esc to cancel             ⚑ 1 needs you · alt+[ agents

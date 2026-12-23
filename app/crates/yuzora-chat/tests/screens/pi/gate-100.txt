@@ -1,0 +1,50 @@
+ xxx_xxxx_xxxxxxxx xxxxxxxxx=[{"xxxxxxxx":"xxxxx xxxxxxxx xx xxx
+ xxxx?","xxxxxx":"xxxxxxxx","xxxxxxx":[{"xxxxx":"xxx...
+ xxxx xxx xxxxxxxx xxxx xxxxxxxxx: "xxxxx xxxxxxxx xx xxx xxxx?"="xxxxxx, xxxxxx". xxx xxx xxx
+ xxxxxxxx xxxx xxx xxxx'x xxxxxxx xx xxxx.
+
+
+ Understood.
+
+
+ case ps-tabs
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"Which colour do you
+ want?","header":"Color","options":[{"label":"Red","de...
+ User has answered your questions: "Which colour do you want?"="Red", "Which size do you
+ want?"="Small", "Which extras do you want?"="Gift wrap". You can now continue with the user's
+ answers in mind.
+
+
+ Understood.
+
+
+ case gate
+
+
+ I need one decision.
+
+
+ $ rm -rf ./yz-nothing-here && echo done
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ⚠️ Dangerous command:
+
+   rm -rf ./yz-nothing-here && echo done
+
+ Allow?
+
+ → Yes
+   No
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                       Prompts 6 · Session 2m 38s · Current 16s · TPS 4511.5
+↑12k ↓300 0.3%/400k (auto)                                                       mock-astra • medium

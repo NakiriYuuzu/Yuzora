@@ -1,0 +1,45 @@
+> Call your ask_question tool once, right now, with
+  exactly this JSON as its questions argument, copied
+  character for character, then after the answer
+  reply only "ok":
+  [{"is_multi_select":false,"options":["Alpha\nfirst
+  letter of the alphabet","**Beta** with
+  `code`","Gamma","Delta","Epsilon","Zeta","Eta","The
+  ta","Iota","Kappa","Lambda","Mu"],"question":"Pick
+  a
+  letter"},{"is_multi_select":false,"options":["Now",
+  "Later"],"question":"When?"}]
+
+? Pick a letter
+> Alpha
+first letter of the alphabet
+? When?
+> Later
+
+  ok
+
+───────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with
+  exactly this JSON as its questions argument, copied
+  character for character, then after the answer
+  reply only "ok":
+  [{"is_multi_select":false,"options":["Postgres","SQ
+  Lite"],"question":"Which
+  database?"},{"is_multi_select":false,"options":["No
+  w","Later"],"question":"When
+  do we ship?"}]
+
+? Which database?
+? When do we ship?
+
+Question
+──────────────────────────────────────────────────────
+
+Question 1/2: Which database?
+
+  1. Postgres
+  2. SQLite
+> 3. ✓ maria db
+
+  ↑/↓ Navigate · → Next · enter Write-in · esc Skip
+esc to cancel             ⚑ 1 needs you · alt+[ agents

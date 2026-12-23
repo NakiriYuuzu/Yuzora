@@ -1,0 +1,40 @@
+  error says only label and description are shown. I
+  haven't re-sent the question without the preview,
+  because that would change the JSON you asked me to
+  send unchanged.
+
+  Do you want me to send it with the preview fields
+  removed, or would you rather change the call another
+  way?
+
+✻ Sautéed for 3s · done 12:39 AM
+
+❯ Use the REPL tool to run the shell command: sleep
+  12   Then reply only: ok
+
+  Ran 1 shell command
+
+⏺ ok
+
+✻ Worked for 14s · done 12:45 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the default for new sessions. For
+  other models, use --model.
+
+    1.  Default (recommended)  Opus 5.6
+    2.  Opus 5.6               For complex work and
+                               everyday tasks
+    3.  Fable 5.2              For your toughest
+                               challenges
+    4.  Sonnet 5.6             Most efficient for
+                               simpler tasks
+  ❯ 5.  Haiku 5.5 ✔            Fastest for quick
+                               answers
+    ▸   More models
+
+
+  ○ Low effort ←/→ to adjust
+
+  s to use this session only · enter to save · esc
+  to cancel

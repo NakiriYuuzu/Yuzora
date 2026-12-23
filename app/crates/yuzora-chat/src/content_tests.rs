@@ -164,7 +164,7 @@ fn parallel_tool_results_keep_long_output_and_images_on_the_right_call() {
     let mut log = Log::default();
     let changed = &mut Vec::new();
     for id in ["a", "b"] {
-        log.tool(Some(id), "Read", id, "", changed);
+        log.tool(Some(id), "Read", "", changed);
     }
     let pic = json!([{"type":"image","source":{"type":"base64","data":PNG}}]);
     let text = "more than forty lines of output\n".repeat(100);
@@ -174,7 +174,10 @@ fn parallel_tool_results_keep_long_output_and_images_on_the_right_call() {
     assert!(entry["images"].is_null());
     assert!(entry["tools"][0]["images"].is_null());
     assert_eq!(entry["tools"][1]["images"].as_array().map(Vec::len), Some(1));
-    assert_eq!(entry["tools"][1]["o"], text.trim());
+    // The text itself is asked for when a row is opened.
+    assert_eq!(entry["tools"][1]["has"], json!({"d": false, "o": true, "images": true}));
+    assert_eq!(entry["tools"][1]["result"], "100 lines");
+    assert_eq!(log.whole(0, 1).unwrap()["o"], text.trim());
 }
 
 #[test]
@@ -204,4 +207,38 @@ fn checkpoints_cover_the_four_formats_and_collapse_the_boundary_and_summary() {
             assert_eq!(log.entries[0].text, "Summary");
         }
     }
+}
+
+/// What a row of the tool list shows, and that its text is left out until the row is opened.
+#[test]
+fn a_tool_row_says_what_it_does_what_came_of_it_and_how_long_it_took() {
+    let at = |s: &str| format!("2026-12-22T16:00:{s}Z");
+    let ms = |s: &str| crate::chat::utc_ms(&at(s)).unwrap();
+    let log = feed(
+        Agent::Claude,
+        &[
+            json!({"type":"user","timestamp":at("00.000"),"message":{"content":"go"}}),
+            json!({"type":"assistant","timestamp":at("02.500"),"message":{"content":[{"type":"thinking","thinking":"Look first."}]}}),
+            json!({"type":"assistant","timestamp":at("03.000"),"message":{"content":[
+                {"type":"tool_use","id":"a","name":"Bash","input":{"command":"ls\nwc -l x","description":"List"}},
+                {"type":"tool_use","id":"b","name":"Read","input":{"file_path":"/tmp/x"}},
+                {"type":"tool_use","id":"c","name":"mcp__graph__search_code","input":{"q":"x","n":2}}]}}),
+            json!({"type":"user","timestamp":at("04.250"),"message":{"content":[
+                {"type":"tool_result","tool_use_id":"a","content":"one\ntwo"},
+                {"type":"tool_result","tool_use_id":"b","content":"No such file\nat /tmp","is_error":true}]}}),
+        ],
+    );
+    let thought = log.entries[1].json(1);
+    assert_eq!((&thought["t0"], &thought["t1"]), (&json!(ms("00.000")), &json!(ms("02.500"))));
+    let entry = log.entries[2].json(2);
+    let row = |i: usize, keys: [&str; 7]| keys.map(|k| entry["tools"][i][k].clone());
+    let keys = ["kind", "run", "done", "s", "result", "t0", "t1"];
+    let (t0, t1) = (ms("03.000"), ms("04.250"));
+    assert_eq!(json!(row(0, keys)), json!(["run", "Running", "Ran", "ok", "2 lines", t0, t1]));
+    assert_eq!(json!(row(1, keys)), json!(["read", "Reading", "Read", "err", "No such file", t0, t1]));
+    assert_eq!(json!(row(2, keys)), json!(["other", "Using search code", "Used search code", "run", null, t0, null]));
+    assert_eq!(entry["tools"][0]["has"], json!({"d": true, "o": true, "images": false}));
+    assert!(entry["tools"].as_array().unwrap().iter().all(|t| t["d"].is_null() && t["o"].is_null()));
+    assert_eq!(log.whole(2, 0), Some(json!({"d": "ls\nwc -l x", "o": "one\ntwo", "images": []})));
+    assert_eq!((log.whole(2, 9), log.whole(9, 0)), (None, None));
 }

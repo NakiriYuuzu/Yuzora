@@ -1,0 +1,50 @@
+ case ps-long
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"We are about to migrate the settings store from the
+ legacy JSON file to t...
+ User has answered your questions: "We are about to migrate the settings store from the legacy JSON
+ file to the new SQLite database, and there are several ways to do it that differ in risk, in how
+ long the application is unavailable, and in how easy it is to go back.
+
+ Please consider the following constraints before you answer:
+ 1. The migration must not lose any key that a user edited by hand.
+ 2. Older builds must still be able to start after a rollback.
+ - Nothing may be written outside the application home folder.
+
+ Which migration strategy should I implement now, given that the next release is planned for the
+ end of this week and the test suite does not cover downgrade paths yet?"="Dual write". You can now
+ continue with the user's answers in mind.
+
+
+ Understood.
+
+
+ case ps-multi
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"Which toppings do you
+ want?","header":"Toppings","options":[{"label":"Che...
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Toppings: Which toppings do you want? (one at a time; Done when finished)
+
+ → 1. Cheese - Extra cheese
+   2. Olives - Black olives
+   3. Basil - Fresh basil
+   Other (type an answer)
+   Done
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                           Prompts 4 · Session 54s · Current 2s · TPS 4463.5
+↑7.2k ↓180 0.3%/400k (auto)                                                      mock-astra • medium

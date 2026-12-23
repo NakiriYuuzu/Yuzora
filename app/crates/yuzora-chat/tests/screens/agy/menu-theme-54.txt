@@ -1,0 +1,45 @@
+  ⎿  Effort set to medium
+
+> /model
+  ⎿  Model set to Gemini Carbon (Low)
+
+> /model
+  ⎿  Model set to Gemini Helium (High)
+
+> /model
+  ⎿  Model set to Gemini Hydrogen (Low)
+
+> /config
+  ⎿  Exited /config command
+
+──────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────
+Color Scheme
+
+    terminal                     ╭────────────────────
+    light                        │ > you: add a greeti
+    solarized light              │
+    colorblind-friendly light    │   Here's the change
+  > dark (current)               │
+    solarized dark               │   3     import "fmt
+    colorblind-friendly dark     │   4
+    tokyo night                  │   5  -  func main()
+    adaptive                     │   5  +  func greet(
+    + New custom theme...        │   6  +      fmt.Pri
+                                 │   7     }
+                                 │
+                                 │   ▾ Thought Process
+                                 │     I need to add a
+                                 │   ⚙ tool: write_fil
+                                 │   ◉ task: Implement
+                                 │   ✗ error: compilat
+                                 │   ⚠ warning: deprec
+                                 │   → link: file:///p
+                                 │   ★ accent: highlig
+                                 │   · dim: press Ente
+                                 ╰────────────────────
+
+Keyboard: ↑/↓ Navigate  enter Save  esc Cancel
+
+                  accept-edits · Gemini Hydrogen · low

@@ -1,0 +1,45 @@
+────────────────────────────────────────────────────────────
+> Run exactly this shell command once with your shell tool and then reply only "ok": curl -s -o
+  out.txt https://example.com && wc -c out.txt
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+● Ran (curl -s -o out.txt https://example.com && wc -c out.txt) (ctrl+o to expand)
+
+> /help
+  ⎿  Exited /help command
+
+> /model
+  ⎿  Exited /model command
+
+> /effort
+  ⎿  Exited /effort command
+
+> /effort
+  ⎿  Effort set to medium
+
+> /model
+  ⎿  Model set to Gemini Carbon (Low)
+
+> /model
+  ⎿  Model set to Gemini Helium (High)
+
+> /model
+  ⎿  Model set to Gemini Hydrogen (Low)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+   CLI    Other   (tab to cycle)
+
+  Conversations
+  Type to search conversations...  (type title:<query> to filter by title)
+> [CURRENT] Run Shell Command For File                                         3 steps        2m ago
+  Color Selection Tool Request                                                39 steps        3m ago
+
+Keyboard: ↑/↓ Navigate  ←/→ Page  enter Select  f2 Rename  f4 Delete  tab Switch Tab
+  esc Go back / Clear search
+
+                                                                accept-edits · Gemini Hydrogen · low

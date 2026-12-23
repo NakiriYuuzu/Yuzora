@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Select Syntax Theme
+  Move up/down to live preview themes
+
+  Type to filter themes...                           31  fn summarize(users: &[User]) -> String {
+↑                                                    32 -    let active = users.iter().filter(|u|
+  gruvbox-light                                      32 +    let active = users.iter().filter(|u|
+  inspired-github                                    33      let names: Vec<&str> = users.iter().m
+  monokai-extended                                   34 -    format!("{} active: {}", active, name
+  monokai-extended-bright                            34 +    format!("{active} active users: {}",
+  monokai-extended-light                             35 +        .trim()
+  monokai-extended-origin                            36  }
+  nord
+› one-half-dark (current)
+↓
+  enter select · esc back

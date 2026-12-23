@@ -1,0 +1,10 @@
+Things to weigh:
+1. Users wait
+2. A bad release costs a day
+
+What should happen with the release today?
+
+> 2. Wait - until the tests are green on every platform and somebody has looked at the report
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+esc to cancel                            auto · Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents

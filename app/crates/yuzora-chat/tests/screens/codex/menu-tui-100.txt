@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+■ Managed worktrees require a local Git repository.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  TUI mode for next launch
+
+
+  1. Scrollback            Native terminal copy, paste and scrollback
+› 2. Fullscreen (current)  Scroll within Codex's fullscreen view
+
+  Restart to apply. Launch overrides still apply.
+  enter select · esc back

@@ -1,0 +1,50 @@
+
+ Understood.
+
+
+ case gate
+
+
+ I need one decision.
+
+
+ $ rm -rf ./yz-nothing-here && echo done
+
+ Blocked by user
+
+ Took 23.6s
+
+
+ Understood.
+
+
+ case qn-single
+
+
+ I need one decision.
+
+
+ questionnaire 1 question (Color)
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Which colour do you want?
+
+  1. Red
+     Warm colour
+  2. Green
+     Calm colour
+  3. Blue
+     Cool colour
+> 4. Type something. ✎
+
+ Your answer:
+ ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter to submit • Esc to cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                       Prompts 7 · Session 3m 16s · Current 30s · TPS 4656.8
+↑14k ↓360 0.3%/400k (auto)                                                       mock-astra • medium

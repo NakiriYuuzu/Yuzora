@@ -1,0 +1,45 @@
+
+ Warning: fd not found. Offline mode enabled,
+ skipping download.
+ Warning: ripgrep not found. Offline mode enabled,
+ skipping download.
+
+ Saved trust decision: trusted. Restart pi for this
+ to take effect.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────
+
+ Project trust
+ /private/tmp/yzk/live/piwork
+
+ Saved decision: trusted
+ (/private/tmp/yzk/live/piwork)
+ Current session: trusted
+
+ → ✓ Trust
+     Trust parent folder (/private/tmp/yzk/live)
+     Do not trust
+
+ ↑↓ navigate  enter save  escape/ctrl+c cancel
+
+──────────────────────────────────────────────────────
+/private/tmp/yzk/live/piwork
+0.0%/100k (auto)                          mock-a • low

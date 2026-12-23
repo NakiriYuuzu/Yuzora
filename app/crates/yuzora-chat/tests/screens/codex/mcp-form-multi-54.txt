@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+› Call the MCP tool ask_multi of server yzk once
+  through exec, with no arguments. Then reply only:
+  ok.
+
+
+    ▸ Calling yzk.ask_multi
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Codex cannot display this form from yzk.
+
+  Server: yzk
+
+  Set up the release
+
+
+› 1. Decline and continue (n)
+  2. Cancel this request (esc)
+
+  Press enter to confirm or esc to cancel

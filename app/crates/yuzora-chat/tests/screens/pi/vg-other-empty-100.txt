@@ -1,0 +1,50 @@
+
+
+ I need one decision.
+
+
+ questionnaire 1 question (Strategy)
+ Cancelled
+
+
+ Understood.
+
+
+ case qn-tabs
+
+
+ I need one decision.
+
+
+ questionnaire 3 questions (Color, Size, Extras)
+ ✓ color: 1. Red
+ ✓ size: 1. Small
+ ✓ extras: 1. Gift wrap
+
+
+ Understood.
+
+
+ case vg-single
+
+
+ I need one decision.
+
+┏ Pick a colour ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   Color                                                                                          ┃
+┃                                                                                                  ┃
+┃  Which colour do you want?                                                                       ┃
+┃                                                                                                  ┃
+┃  1. Red                                                                                          ┃
+┃     Warm colour                                                                                  ┃
+┃  2. Green                                                                                        ┃
+┃     Calm colour                                                                                  ┃
+┃  3. Blue                                                                                         ┃
+┃     Cool colour                                                                                  ┃
+┃  4. Something else                                                                               ┃
+┃     >                                                                                            ┃
+┃                                                                                                  ┃
+┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss                                                    ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+/private/tmp/yzk/pi/work                        Prompts 10 · Session 6m 4s · Current 8s · TPS 4494.6
+↑22k ↓540 0.3%/400k (auto)                                                       mock-astra • medium

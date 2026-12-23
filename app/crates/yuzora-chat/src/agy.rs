@@ -5,7 +5,8 @@
 //! steps after it (VIEW_FILE, RUN_COMMAND, CODE_ACTION, …) are their results, in order.
 
 use crate::agent::Proc;
-use crate::chat::{Kind, Log, clip, humanize, plain};
+use crate::ask::{Ask, asks};
+use crate::chat::{Kind, Log, clip, plain, utc_ms};
 use crate::host::{Entry, Look};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -105,9 +106,9 @@ fn names(step: &Value, cwd: &str) -> bool {
 }
 
 /// Feeds one transcript line; pushes the indexes of entries it added or changed.
-pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
-    let Ok(d) = serde_json::from_str::<Value>(line) else { return };
+pub fn feed(log: &mut Log, d: &Value, home: &str, changed: &mut Vec<usize>) {
     let ty = d["type"].as_str().unwrap_or("");
+    log.at(d["created_at"].as_str().and_then(utc_ms));
     match ty {
         "USER_INPUT" => {
             let media = ["content", "attachments", "media"].into_iter().flat_map(|key| crate::media::parts(&d[key]));
@@ -158,7 +159,7 @@ pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
             log.checkpoint(&summary, changed);
         }
         "EPHEMERAL_MESSAGE" | "CONVERSATION_HISTORY" | "SYSTEM_MESSAGE" => {}
-        _ if ty == "GENERIC" || d["source"] == "MODEL" => tool_result(log, &d, changed),
+        _ if ty == "GENERIC" || d["source"] == "MODEL" => tool_result(log, d, changed),
         _ => {}
     }
 }
@@ -169,15 +170,19 @@ fn tool_call(log: &mut Log, call: &Value, home: &str, changed: &mut Vec<usize>) 
         Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
         v => v.clone(),
     };
-    let title = args["toolSummary"]
-        .as_str()
-        .or(args["toolAction"].as_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| humanize(name));
     const KEYS: [&str; 9] =
         ["CommandLine", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchPath", "Query", "Url", "Path", "File"];
-    let detail = crate::chat::detail(&args, &KEYS, &["toolAction", "toolSummary"], home);
-    log.tool(None, name, &title, &detail, changed);
+    let detail = match name {
+        "grep_search" | "find_by_name" | "codebase_search" => {
+            crate::chat::searched(&args, &["Query", "Pattern"], &["SearchPath", "SearchDirectory"], home)
+        }
+        _ => crate::chat::detail(&args, &KEYS, &["toolAction", "toolSummary"], home),
+    };
+    log.tool(None, name, &detail, changed);
+    log.args(&args);
+    if asks(name) {
+        log.asks(Ask::of(None, &args));
+    }
 }
 
 /// agy names no call: a result answers the oldest call still waiting.
@@ -189,7 +194,24 @@ fn tool_result(log: &mut Log, d: &Value, changed: &mut Vec<usize>) {
     } else {
         plain(&d["content"])
     };
+    if let Some(ms) = d["created_at"].as_str().and_then(utc_ms).zip(took(&raw)).map(|(t, took)| t + took) {
+        log.at(Some(ms));
+    }
     log.result(None, failed, &clean_output(&raw), &d["content"], changed);
+    if matches!(d["status"].as_str(), Some("CANCELED" | "CANCELLED")) {
+        log.stopped("Cancelled");
+    } else if failed && raw.contains("user denied permission") {
+        log.stopped("Declined");
+    }
+}
+
+/// How long a step ran, by the two times over its output: both local, so only their distance counts.
+fn took(out: &str) -> Option<u64> {
+    let time = |name: &str| {
+        let text = out.lines().take(3).find_map(|l| l.trim_start().strip_prefix(name))?;
+        utc_ms(&format!("{}Z", text.trim().get(..19)?))
+    };
+    time("Completed At:")?.checked_sub(time("Created At:")?)
 }
 
 /// The words the person typed, out of agy's wrapper tags.
@@ -197,7 +219,9 @@ fn user_text(raw: &str) -> String {
     if let (Some(a), Some(b)) = (raw.find("<USER_REQUEST>"), raw.find("</USER_REQUEST>"))
         && b > a
     {
-        return raw[a + "<USER_REQUEST>".len()..b].trim().to_string();
+        let text = raw[a + "<USER_REQUEST>".len()..b].trim();
+        // In plan mode agy puts its command ahead of every message.
+        return text.strip_prefix("/plan ").unwrap_or(text).to_string();
     }
     let mut s = raw.to_string();
     for tag in ["ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "CONTEXT_SUMMARY"] {
@@ -295,7 +319,7 @@ mod tests {
         let mut log = Log::default();
         let mut ch = Vec::new();
         for l in lines {
-            feed(&mut log, &l.to_string(), "/Users/me", &mut ch);
+            feed(&mut log, l, "/Users/me", &mut ch);
         }
         log
     }
@@ -311,6 +335,8 @@ mod tests {
         assert_eq!(p.entries.len(), 1);
         assert_eq!(p.entries[0].kind, Kind::User);
         assert_eq!(p.entries[0].text, "implement @specs.md");
+        // agy's own, in plan mode.
+        assert_eq!(run(&[user(0, "/plan implement it")]).entries[0].text, "implement it");
         assert!(p.turn_open);
     }
 
@@ -330,15 +356,25 @@ mod tests {
         let kinds: Vec<Kind> = p.entries.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [Kind::User, Kind::Thinking, Kind::Tools]);
         let tools = &p.entries[2].tools;
-        assert_eq!(tools[0].title, "Viewing specs.md");
         assert_eq!(tools[0].detail, "~/a/specs.md");
         assert_eq!(tools[0].state, ToolState::Done);
         assert_eq!(tools[0].out, "File Path: specs\n1: hello");
-        assert_eq!(tools[1].title, "Run command");
         assert_eq!(tools[1].detail, "ls -la");
         assert_eq!(tools[1].state, ToolState::Failed);
         assert_eq!(tools[1].out, "exit 1");
         assert!(p.turn_open);
+    }
+
+    /// Bug: a command the person said no to was a failure.
+    #[test]
+    fn a_declined_command_is_no_failure() {
+        let mut lines = vec![json!({"type": "PLANNER_RESPONSE", "source": "MODEL",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "curl x"}}]})];
+        assert_eq!(run(&lines).waiting.request(&["curl x"]).and_then(|c| c.text()), Some("curl x"));
+        lines.push(json!({"type": "GENERIC", "source": "MODEL", "status": "ERROR",
+            "error": "permission check failed for unsandboxed \"curl x\": user denied permission to run command:\ncurl x"}));
+        let t = &run(&lines).entries[0].tools[0];
+        assert_eq!((t.state, t.result.as_str()), (ToolState::Stopped, "Declined"));
     }
 
     #[test]

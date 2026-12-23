@@ -1,0 +1,45 @@
+› Without any tool: write the numbers 1 to 40, one p…
+
+  34. Thirty four colorful ribbons flutter across the
+     festival square.
+
+  35. Thirty five bright shells line the sandy shore.
+
+  36. Thirty six gentle waves wash over the smooth
+     stones.
+
+  37. Thirty seven warm muffins cool beside the
+     kitchen window.
+
+  38. Thirty eight tiny stars appear across the
+     evening sky.
+
+  39. Thirty nine quiet moments make this afternoon
+     feel peaceful.
+
+  40. Forty happy neighbors gather beneath the old oak
+     tree.
+
+  Worked for 6s • 5:51 AM
+
+
+  Select Syntax Theme
+  Move up/down to live preview themes
+
+  Type to filter themes...
+↑
+  gruvbox-light
+  inspired-github
+  monokai-extended
+  monokai-extended-bright
+  monokai-extended-light
+  monokai-extended-origin
+  nord
+› one-half-dark (current)
+↓
+
+  12  fn greet(name: &str) -> String {
+  13 -    format!("Hello, {}!", name)
+  13 +    format!("Hello, {name}!")
+  14  }
+  enter select · esc back

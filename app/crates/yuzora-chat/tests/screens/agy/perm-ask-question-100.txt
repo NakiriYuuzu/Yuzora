@@ -1,0 +1,32 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.2
+     ▀▀▀▀▀▀       redacted1@example.com (Example Plan )
+    ▀▀▀▀▀▀▀▀      Gemini Hydrogen (Low)
+   ▄▀▀    ▀▀▄     /tmp/yzk/agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with one single-select question "Which color?" and
+  options Red, Green, Blue. Do nothing else, and after the answer reply only "ok".
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+● AskQuestion(Which color?)
+
+Tool
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+tool:ask_question
+
+Grant requested permission?
+> 1. Yes, grant permission
+  2. Yes, and always grant permission for 'tool:ask_question' in this conversation
+  3. Yes, and always grant permission for 'tool:ask_question' (Persist to settings.json)
+  4. No, deny permission
+  5. No, and always deny permission for 'tool:ask_question' in this conversation
+  6. No, and always deny permission for 'tool:ask_question' (Persist to settings.json)
+
+  ↑/↓ Navigate · tab Amend
+esc to cancel                            auto · Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents

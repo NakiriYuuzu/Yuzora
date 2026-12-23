@@ -4,6 +4,7 @@
 use crate::chat::Log;
 use crate::host::Look;
 use crate::{agy, claude, codex, pi};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -60,22 +61,60 @@ impl Agent {
 
     /// The transcript the agent the terminal runs (r) is writing, on the machine look sees,
     /// whose home is home.
-    pub fn locate(self, r: &Proc, look: &dyn Look, home: &Path, binding: pi::Binding<'_>) -> Option<PathBuf> {
+    pub fn locate(self, r: &Proc, look: &dyn Look, home: &Path, binding: Binding<'_>) -> Option<PathBuf> {
         match self {
             Agent::Agy => agy::locate(r, look, home),
             Agent::Claude => claude::locate(r, look, home),
-            Agent::Codex => codex::locate(r, look, home),
+            Agent::Codex => codex::locate(r, look, home, binding),
             Agent::Pi => pi::locate(r, look, home, binding),
         }
     }
 
     /// Feeds one transcript line; pushes the indexes of entries it added or changed.
     pub fn feed(self, log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
+        if let Some(d) = self.parse(line) {
+            self.apply(log, &d, home, changed);
+        }
+    }
+
+    /// One transcript line, where it is one for people.
+    pub fn parse(self, line: &str) -> Option<Value> {
+        if self == Agent::Claude && !claude::told(line) {
+            return None;
+        }
+        serde_json::from_str(line).ok()
+    }
+
+    /// parse() for each line, side by side where there is much of it: opening a long conversation
+    /// waits on this.
+    pub fn parse_all(self, lines: &[&str]) -> Vec<Option<Value>> {
+        let bytes: usize = lines.iter().map(|l| l.len()).sum();
+        let share = (bytes / std::thread::available_parallelism().map_or(1, |n| n.get().min(8))).max(1 << 19);
+        std::thread::scope(|scope| {
+            let mut parts = Vec::new();
+            let mut rest = lines;
+            while !rest.is_empty() {
+                let mut size = 0;
+                let full = rest.iter().position(|l| {
+                    size += l.len();
+                    size >= share
+                });
+                let (part, after) = rest.split_at(full.map_or(rest.len(), |i| i + 1));
+                rest = after;
+                let parse = move || part.iter().map(|l| self.parse(l)).collect::<Vec<_>>();
+                // The last is parsed here: a line or two, as an agent at work writes them, starts no thread.
+                parts.push(if rest.is_empty() { Err(parse()) } else { Ok(scope.spawn(parse)) });
+            }
+            parts.into_iter().flat_map(|p| p.map_or_else(|done| done, |t| t.join().unwrap())).collect()
+        })
+    }
+
+    pub fn apply(self, log: &mut Log, d: &Value, home: &str, changed: &mut Vec<usize>) {
         match self {
-            Agent::Agy => agy::feed(log, line, home, changed),
-            Agent::Claude => claude::feed(log, line, home, changed),
-            Agent::Codex => codex::feed(log, line, home, changed),
-            Agent::Pi => pi::feed(log, line, home, changed),
+            Agent::Agy => agy::feed(log, d, home, changed),
+            Agent::Claude => claude::feed(log, d, home, changed),
+            Agent::Codex => codex::feed(log, d, home, changed),
+            Agent::Pi => pi::feed(log, d, home, changed),
         }
     }
 
@@ -102,6 +141,17 @@ impl Agent {
             _ => Vec::new(),
         }
     }
+}
+
+/// What tells a terminal's conversation from another's in its folder.
+#[derive(Default, Clone, Copy)]
+pub struct Binding<'a> {
+    /// The session its command line names.
+    pub requested: Option<&'a str>,
+    /// What the terminal shows; Some (also a blank screen) where the folder is another's too.
+    pub screen: Option<&'a str>,
+    /// The files other terminals are bound to.
+    pub others: &'a [PathBuf],
 }
 
 /// The process a terminal runs, as herdr-core tells it.
@@ -134,6 +184,20 @@ pub fn since(r: &Proc, look: &dyn Look) -> Option<SystemTime> {
         look.children(r.pid).into_iter().filter_map(|c| look.process_start(c)).min().or_else(|| look.process_start(r.pid))
     };
     start.or(r.born)?.checked_sub(Duration::from_secs(2))
+}
+
+/// Whether a screen's rows, from the first on, are this message, which wraps where the pane ends:
+/// a space at a break is optional, and it is never part of a longer row.
+pub(crate) fn spells<'a>(message: &str, rows: impl Iterator<Item = &'a str>) -> bool {
+    let mut rest = message.trim();
+    for row in rows.map(str::trim).filter(|row| !row.is_empty()) {
+        let Some(tail) = rest.strip_prefix(row) else { return false };
+        rest = tail.trim_start();
+        if rest.is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
