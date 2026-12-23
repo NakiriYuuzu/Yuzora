@@ -55,12 +55,13 @@
 
 use std::{
     cell::Cell,
+    collections::HashMap,
     ops::Range,
     rc::{Rc, Weak},
 };
 
 use gpui::{
-    AnyElement, App, Axis, Bounds, Context, ElementId, Empty, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Axis, Bounds, Context, ElementId, Empty, Entity, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Pixels, Refineable as _, Render, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, canvas, div,
 };
@@ -71,10 +72,10 @@ use crate::{
     materialize::{
         Behavior, Children, StateStyles,
         components::scrollbar::{SharedScroll, shared_scroll_position},
-        build_rows, current_fade, materialize_subtree, wake_view_now, warn_ignored_key,
-        warn_unhonoured_a11y,
+        build_rows, build_view, current_fade, forget_spins, materialize_subtree, note_child_view,
+        wake_view_now, warn_ignored_key, warn_unhonoured_a11y,
     },
-    spec::{CallbackId, VirtualListSpec},
+    spec::{CallbackId, SpecArena, SpecId, VirtualListSpec},
 };
 
 /// The entity base's constructor takes.
@@ -112,7 +113,56 @@ pub(in crate::materialize) fn warn_lazy_list_misuse(
     }
 }
 
-struct VirtualItems;
+/// yuzora(chat): the rows of a list that says what version each is, by key, as
+/// they were last described; only those of the last draw are kept.
+#[derive(Default)]
+struct VirtualItems {
+    rows: HashMap<String, KeptRow>,
+    /// What the rows of the last draw were asked for with, and their keys in order.
+    drawn: Option<(RowCalls, Range<usize>, Vec<String>)>,
+}
+
+/// The key, renderer and version of a list's items, as one description of the list has them.
+type RowCalls = (CallbackId, CallbackId, CallbackId);
+
+struct KeptRow {
+    version: String,
+    view: Entity<Row>,
+}
+
+/// yuzora(chat): one such row, mounted as a view of its own: until its version, its
+/// place or something in it (a hover, text that fades in) changes, what it drew
+/// is drawn again as it is.
+struct Row {
+    runtime: Weak<ShellRuntime>,
+    arena: Rc<SpecArena>,
+    root: SpecId,
+}
+
+impl Render for Row {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(runtime) = self.runtime.upgrade() else {
+            return Empty.into_any_element();
+        };
+        runtime.metrics().time_frame_script(|| {
+            let (row, again) = build_view(cx.entity_id(), true, || {
+                materialize_subtree(&runtime, &self.arena, self.root, window, cx)
+            });
+            if again {
+                wake_view_now(window, cx);
+            }
+            row
+        })
+    }
+}
+
+impl Drop for VirtualItems {
+    fn drop(&mut self) {
+        for row in self.rows.values() {
+            forget_spins(row.view.entity_id());
+        }
+    }
+}
 
 impl Render for VirtualItems {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -144,23 +194,28 @@ pub(in crate::materialize) fn virtual_list(
 
     let identity = ElementId::Name(SharedString::from(spec.id().to_owned()));
     let scroll = scroll_position(runtime, &behavior, &identity, window, cx);
-    let host = window.use_keyed_state((identity.clone(), "virtual-list"), cx, |_, _| VirtualItems);
+    let host = window.use_keyed_state((identity.clone(), "virtual-list"), cx, |_, _| VirtualItems::default());
 
     // Weak, so an element outliving its runtime renders nothing rather than
     // keeping the VM alive for the length of a frame.
     let weak = Rc::downgrade(runtime);
     let get_key = spec.get_key();
     let render_items = spec.render_items();
+    let get_version = spec.get_version();
     let handlers = ItemHandlers {
         click: behavior.on_item_click,
         secondary_click: behavior.on_item_secondary_click,
     };
     // HERDR: the rows' spinners are painted with the list's opacity.
     let fade = current_fade();
-    let describe = move |_: &mut VirtualItems,
+    let describe = move |items: &mut VirtualItems,
                          range: Range<usize>,
                          window: &mut Window,
                          cx: &mut Context<VirtualItems>| {
+        if let Some(get_version) = get_version {
+            let calls = (get_key, render_items, get_version);
+            return render_kept(&weak, items, calls, handlers, fade, range, window, cx);
+        }
         render_range(&weak, get_key, render_items, handlers, fade, range, window, cx)
     };
 
@@ -173,6 +228,9 @@ pub(in crate::materialize) fn virtual_list(
 
     if let Some(index) = behavior.item_to_measure_index {
         list = list.with_item_to_measure_index(index);
+    }
+    if get_version.is_some() {
+        list = list.without_cross_measure();
     }
 
     list.style().refine(&refinement);
@@ -290,6 +348,97 @@ pub(in crate::materialize) fn render_range(
         }
         items
     })
+}
+
+/// yuzora(chat): [`render_range`] for a list that says what version each item is. An item
+/// of the version last drawn is neither described nor built: its view stands as it is. The
+/// script isn't asked at all while the list's own description and the rows in view are the same.
+#[allow(clippy::too_many_arguments)]
+fn render_kept(
+    weak: &Weak<ShellRuntime>,
+    items: &mut VirtualItems,
+    calls: RowCalls,
+    handlers: ItemHandlers,
+    fade: crate::materialize::RowFade,
+    range: Range<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let Some(runtime) = weak.upgrade() else {
+        return Vec::new();
+    };
+    runtime.metrics().time_frame_script(|| {
+        let same = items.drawn.as_ref().is_some_and(|(by, shown, _)| *by == calls && *shown == range);
+        if !same && !describe_changed(&runtime, items, calls, range, window, cx) {
+            return Vec::new();
+        }
+        let VirtualItems { rows, drawn } = items;
+        let keys = drawn.as_ref().map_or(&[][..], |(_, _, keys)| keys);
+        let parent = window.current_view();
+        build_rows(parent, fade, || {
+            keys.iter()
+                .map(|key| {
+                    let view = rows[key].view.clone();
+                    note_child_view(parent, view.entity_id());
+                    let row = gpui::AnyView::from(view)
+                        .cached_isolated(StyleRefinement::default().size_full())
+                        .into_any_element();
+                    if handlers.is_empty() {
+                        row
+                    } else {
+                        clickable(row, key.clone(), handlers, &runtime)
+                    }
+                })
+                .collect()
+        })
+        .0
+    })
+}
+
+/// Brings `items` to the rows of `range`: those of another version are described again, those
+/// out of view are dropped. False when the script failed.
+fn describe_changed(
+    runtime: &Rc<ShellRuntime>,
+    items: &mut VirtualItems,
+    calls: RowCalls,
+    range: Range<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let VirtualItems { rows, drawn } = items;
+    let kept = |key: &str, version: &str| rows.get(key).is_some_and(|row| row.version == version);
+    let Some((arena, described)) = runtime.render_changed_items(calls, range.clone(), kept, window, cx) else {
+        *drawn = None;
+        return false;
+    };
+    let arena = Rc::new(arena);
+    let mut old = std::mem::take(rows);
+    let mut keys = Vec::with_capacity(described.len());
+    for item in described {
+        let view = match (old.remove(&item.key), item.root) {
+            (Some(row), None) => row.view,
+            (Some(row), Some(root)) => {
+                row.view.update(cx, |row, _| {
+                    row.arena = arena.clone();
+                    row.root = root;
+                });
+                window.refresh_view_in_prepaint(row.view.entity_id());
+                row.view
+            }
+            (None, root) => cx.new(|_| Row {
+                runtime: Rc::downgrade(runtime),
+                arena: arena.clone(),
+                root: root.expect("an item not kept is described"),
+            }),
+        };
+        keys.push(item.key.clone());
+        rows.insert(item.key, KeptRow { version: item.version, view });
+    }
+    for row in old.into_values() {
+        forget_spins(row.view.entity_id());
+    }
+    *drawn = Some((calls, range, keys));
+    true
 }
 
 /// The list-level handlers a row reports through. Both are optional, and a

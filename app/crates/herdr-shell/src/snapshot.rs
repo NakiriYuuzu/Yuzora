@@ -107,6 +107,11 @@ impl RenderSnapshot {
         Some((self.inner.application.clone()?, self.inner.view.clone()?))
     }
 
+    /// yuzora(chat): whether both are the same description.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
+
     pub(crate) fn root(&self) -> SpecId {
         self.inner.root
     }

@@ -1316,15 +1316,17 @@ impl Render for TextViewState {
         self.layout_text_style = Some(typography);
         let state = cx.entity();
         let stream_fade = self.stream_fade.frame(Instant::now(), cx.reduce_motion());
-        if stream_fade.is_some() && self.fade_tick.is_none() {
-            self.fade_tick = Some(cx.spawn(async move |this, cx| {
+        // yuzora(chat): counted from this frame, which showed the fade as it is now. One set by an earlier frame would
+        // draw it again a moment after the frame a further chunk of text brings.
+        self.fade_tick = stream_fade.is_some().then(|| {
+            cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(STREAM_FADE_TICK).await;
                 _ = this.update(cx, |state, cx| {
                     state.fade_tick = None;
                     cx.notify();
                 });
-            }));
-        }
+            })
+        });
         let (reveal, reveal_block) = self.reveal_frame(cx.background_executor().now(), window);
         // Built every frame, so everything in it is shared, not copied.
         let node_cx = NodeContext {

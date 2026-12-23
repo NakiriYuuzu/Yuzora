@@ -277,6 +277,13 @@ impl VirtualList {
         self
     }
 
+    /// HERDR: yuzora(chat): a list that fills its parent and never scrolls across: no item is
+    /// built and laid out each frame to infer the cross-axis size.
+    pub fn without_cross_measure(mut self) -> Self {
+        self.measure_cross_axis = false;
+        self
+    }
+
     /// Specify for table.
     ///
     /// Table is special, because the `scroll_handle` is based on Table head (That is not a virtual list).

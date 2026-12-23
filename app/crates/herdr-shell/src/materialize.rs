@@ -311,6 +311,8 @@ struct Behavior {
     /// HERDR: `frames(list, ms)` and `loop(property, policy)` (see [`apply_loops`]).
     frames: Option<(f64, Vec<String>)>,
     loops: SmallVec<[Loop; 1]>,
+    // yuzora(chat): see `isolate`.
+    isolate: bool,
     /// HERDR: `spin(ms)`: an svg turning once every `ms`.
     spin: Option<f64>,
     disabled: bool,
@@ -795,20 +797,19 @@ fn materialize_node(
     };
 
     let (mut refinement, behavior, states, motions, slot_specs) = resolve_ops(arena, node);
+    if behavior.isolate
+        && let Some(snapshot) = snapshot
+        && !checking()
+        && ISOLATED_ROOT.with(|root| root.take()) != Some(id)
+    {
+        return isolate(runtime, snapshot, id, behavior.key.clone(), inherited, window, cx);
+    }
     let motion_identity = motion_element_id(id, behavior.key.clone(), &component);
     apply_motion(motion_identity, &motions, &mut refinement, window, cx);
     let frame_text = apply_loops(&behavior, &mut refinement, window, cx);
     // HERDR: for hosted spinners (see `Spin`).
     let _fade = Fade::enter(&refinement, &states);
-    if matches!(
-        component,
-        Component::Popover(_)
-            | Component::HoverCard(_)
-            | Component::Popup(_)
-            | Component::Select(_)
-            | Component::Combobox(_)
-            | Component::DatePicker(..)
-    ) {
+    if may_cover(&component) {
         KEEP_INLINE.with(|o| o.set(true));
     }
     let inherited = refinement.text.color.unwrap_or(inherited);
@@ -920,6 +921,103 @@ fn materialize_node(
             cx,
         ),
     }
+}
+
+thread_local! {
+    /// The node an [`Isolated`] is about to build.
+    static ISOLATED_ROOT: std::cell::Cell<Option<SpecId>> = const { std::cell::Cell::new(None) };
+}
+
+/// yuzora(chat): an element of a view (`element.isolate()`) mounted as a view of its own: what
+/// else changes in the view leaves it as it was drawn, until the script describes the view again.
+struct Isolated {
+    runtime: Weak<ShellRuntime>,
+    snapshot: RenderSnapshot,
+    root: SpecId,
+    inherited: gpui::Hsla,
+    /// Counts the descriptions, and whether this one has something that may cover a spinner.
+    version: u64,
+    covers: bool,
+    id: gpui::EntityId,
+}
+
+impl gpui::Render for Isolated {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let Some(runtime) = self.runtime.upgrade() else {
+            return div().into_any_element();
+        };
+        let (built, again) = build_view(self.id, true, || {
+            ISOLATED_ROOT.with(|root| root.set(Some(self.root)));
+            let arena = self.snapshot.arena();
+            materialize_node(&runtime, Some(&self.snapshot), arena, self.root, self.inherited, window, cx)
+        });
+        if again {
+            wake_view_now(window, cx);
+        }
+        built
+    }
+}
+
+impl Drop for Isolated {
+    fn drop(&mut self) {
+        forget_spins(self.id);
+    }
+}
+
+#[inline(never)]
+fn isolate(
+    runtime: &Rc<ShellRuntime>,
+    snapshot: &RenderSnapshot,
+    root: SpecId,
+    key: Option<SharedString>,
+    inherited: gpui::Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let view = window.use_keyed_state((element_id(root, key), "isolated"), cx, |_, cx| Isolated {
+        runtime: Rc::downgrade(runtime),
+        snapshot: snapshot.clone(),
+        root,
+        inherited,
+        version: 0,
+        covers: covers(snapshot.arena(), root),
+        id: cx.entity_id(),
+    });
+    let (version, covers) = view.update(cx, |view, _| {
+        if !view.snapshot.is(snapshot) || view.root != root || view.inherited != inherited {
+            view.covers = covers(snapshot.arena(), root);
+            view.snapshot = snapshot.clone();
+            view.root = root;
+            view.inherited = inherited;
+            view.version += 1;
+        }
+        (view.version, view.covers)
+    });
+    if covers {
+        KEEP_INLINE.with(|o| o.set(true));
+    }
+    note_child_view(window.current_view(), view.entity_id());
+    gpui::AnyView::from(view).cached_to_fit(version).into_any_element()
+}
+
+fn may_cover(component: &Component) -> bool {
+    matches!(
+        component,
+        Component::Popover(_)
+            | Component::HoverCard(_)
+            | Component::Popup(_)
+            | Component::Select(_)
+            | Component::Combobox(_)
+            | Component::DatePicker(..)
+    )
+}
+
+fn covers(arena: &SpecArena, id: SpecId) -> bool {
+    arena.node(id).is_some_and(|node| {
+        node.component().is_some_and(may_cover)
+            || node.children().iter().any(|child| covers(arena, *child))
+            || node.ops().iter().any(|op| matches!(op, SpecOp::Slot(_, slot) if covers(arena, *slot)))
+    })
 }
 
 /// Dispatches an already-materialized node to its concrete component.
@@ -1792,6 +1890,18 @@ fn materialize_media_component(
             // still wins and an icon in a dark button comes out light.
             warn_unhonoured_a11y(&behavior, "svg", &[]);
             let path = crate::AppAssets::cache_key(&path);
+            // yuzora(chat): GPUI turns it in the scene it presents again, so a step draws nothing. It holds
+            // still what it turns when the system asks for less motion: that one steps as below.
+            if let Some(ms) = behavior.spin
+                && !cx.reduce_motion()
+                && !checking()
+            {
+                let turn = gpui::TimedTransformation::rotation(Duration::from_millis(ms as u64), gpui::Transformation::default());
+                let mut image = gpui::svg().path(path).with_timed_transformation(turn.with_max_fps(10.));
+                image.style().refine(&refinement);
+                image.style().text.color = Some(inherited);
+                return image.into_any_element();
+            }
             // HERDR: `spin`.
             if let Some(ms) = behavior.spin
                 && hosts_spin()
@@ -3118,6 +3228,7 @@ pub(in crate::materialize) fn resolve_ops(
                     );
                 }
             }
+            SpecOp::Method("isolate", _) => behavior.isolate = true,
             SpecOp::Method("spin", args) => {
                 if let [Bridged::Number(ms)] = args.as_slice() {
                     behavior.spin = Some(ms.max(100.0));
@@ -3365,7 +3476,7 @@ pub(crate) fn forget_spins(view: gpui::EntityId) {
 /// `parent`, being built, mounts the nested view `child`: its spinners may go
 /// where the parent's go, unless it is mounted under opacity (which its own
 /// build doesn't see).
-fn note_child_view(parent: gpui::EntityId, child: gpui::EntityId) {
+pub(crate) fn note_child_view(parent: gpui::EntityId, child: gpui::EntityId) {
     MOUNTED.with(|m| m.borrow_mut().entry(parent).or_default().push(child));
     let plain = FADE.with(|f| f.get()) >= 1.0 && SHIFTING.with(|n| n.get()) == 0;
     let root = if !plain {
