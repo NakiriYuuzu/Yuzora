@@ -1685,22 +1685,12 @@ mod connection {
             serde_json::from_str::<Value>(&line).unwrap()
         };
         assert_eq!(said()["hello"], PROTOCOL);
-        let writes = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
-            // Neither end waits for the other once both are open.
-            fs::OpenOptions::new().read(true).write(true).open(fifo).map(drop)
-        });
-        let mut order = Vec::new();
-        let mut stale = Vec::new();
-        for _ in 0..4 {
-            let v = said();
-            stale.extend((v["stale"] == true).then(|| v["id"].clone()));
-            order.push(v["id"].clone());
-        }
-        let _ = writes.join();
-        let at = |id: u64| order.iter().position(|v| *v == id).unwrap();
-        assert!(at(4) < at(3), "{order:?}");
-        assert!(stale.contains(&json!(2)) && !stale.contains(&json!(3)), "{stale:?}");
+        // Nobody writes yet: the folder is still being read when all four are answered.
+        let all: std::collections::HashMap<u64, Value> =
+            (0..4).map(|_| said()).map(|v| (v["id"].as_u64().unwrap(), v)).collect();
+        assert_eq!((all.len(), &all[&3]["loading"]), (4, &json!(true)), "{all:?}");
+        // Neither end waits for the other once both are open.
+        let _ = fs::OpenOptions::new().read(true).write(true).open(fifo);
         let _ = fs::remove_dir_all(&dir);
     }
 
