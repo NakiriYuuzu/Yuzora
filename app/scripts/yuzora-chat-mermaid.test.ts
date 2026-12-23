@@ -1,6 +1,6 @@
 // Property tests for defaults/mods/yuzora-chat/mermaid.js: each guards a bug the reply
 // splitter once had. Inputs come from a seeded generator; a failure names its seed.
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import { PIECE, bytes, htmlPieces, markdownPieces, parts, pieces } from "../defaults/mods/yuzora-chat/mermaid.js";
 
 const RUNS = 400;
@@ -208,6 +208,16 @@ check("a reply of any length comes in pieces a text view parses at once, each wh
     doc,
   };
 }, LONG.length * SIZES.length);
+
+// Bug: with no room left between fences that long, the cutting never ended.
+test("a code block with a fence as long as a piece is cut as text", () => {
+  for (const n of [PIECE - 9, PIECE, 3 * PIECE]) {
+    const got = markdownPieces("```" + "x".repeat(n) + "\nhello\n```");
+    expect(Math.max(...got.map(bytes))).toBeLessThanOrEqual(PIECE);
+    expect(got.join("").split("x").length - 1).toBe(n);
+    expect(got.join("\n")).toContain("hello");
+  }
+});
 
 test("a long table is cut between rows, with its header again", () => {
   const head = "| a | b |\n|---|---|", rows = Array.from({ length: 400 }, (_, i) => "| " + i + " | some words |");

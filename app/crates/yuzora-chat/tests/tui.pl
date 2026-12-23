@@ -11,7 +11,8 @@
 #             show; torn is how many ms at most a new page may be drawn in part, over the one before,
 #             tail how many ms the last letters of a burst are late in codex's box, rows how high the
 #             terminal is, keyless that it has no room for the keys under a list, page how many rows
-#             of agy's list there is room for, mute that it doesn't say what was chosen
+#             of agy's list there is room for, mute that it doesn't say what was chosen, nodefault
+#             that codex's Enter takes a level for the session
 #   hc.keys   every key it was sent, and a message as "[draft]"
 # It speaks both of hc connect's ways: a line of JSON each, and after a hello with framed, frames with
 # what a viewer types on channel 1.
@@ -40,7 +41,7 @@ sub load {
     my $path = -e "$0.state" ? "$0.state" : "$0.set";
     # model, effort: what it has; at: the open page; sel, e: the cursor and the effort in it
     my %s = (agent => 'claude', model => 4, effort => 'medium', at => '', sel => 0, e => 1, draft => '', asks => 0, slow => 0, busy => 0, hint => '', fold => 0, foot => '', deaf => 0, late => 0, long => 0, top => 0, lag => 0, stall => 0, until => 0, queue => '', play => 0, played => 0, was => '', bare => -1, scoped => 0, all => 0,
-        torn => 0, whole => 0, over => '', tail => 0, tailed => 0, kept => '', rows => 40, keyless => 0, says => '', page => 7, mute => 0, default => 0);
+        torn => 0, whole => 0, over => '', tail => 0, tailed => 0, kept => '', rows => 40, keyless => 0, says => '', page => 7, mute => 0, default => 0, nodefault => 0);
     if (open my $f, '<:utf8', $path) {
         while (<$f>) { chomp; my ($k, $v) = split /=/, $_, 2; $s{$k} = $v if defined $v; }
     }
@@ -249,13 +250,13 @@ sub pressed {
     } elsif ($s->{at} eq 'model') {
         enters($s, $s->{sel}) if $k eq 'enter';
         enters($s, $k - 1) if $k =~ /^[1-9]$/ && $k <= @rows;
-    } elsif ($k eq 'enter' || $k eq 's') {
+    } elsif ($k eq 'enter' || $k eq 's' && !$s->{nodefault}) {
         if ($rows[ $s->{sel} ] =~ /^More/) { @$s{qw(at sel)} = ('highest', 0); return; }
         my $was = $s->{effort};
         @$s{qw(model effort at)} = ($s->{picked}, $SHORT{ $rows[ $s->{sel} ] } // lc $rows[ $s->{sel} ], '');
         (my $name = lc((models($s))[ $s->{model} ])) =~ s/ /-/g;
         $s->{says} = "\x{2022} Model changed to $name $s->{effort}" . ($k eq 's' ? ' for this session only' : '') if !$s->{mute};
-        $s->{default} = 1 if $k eq 'enter';
+        $s->{default} = 1 if $k eq 'enter' && !$s->{nodefault};
         @$s{qw(was played)} = ($was, time + $s->{play} / 1000) if $s->{effort} =~ /^(max|ultra)$/;
     }
 }
@@ -287,7 +288,7 @@ sub draw {
             return "\x{2022} Done\n\n\n  Select Model and Effort\n\n" . ($s->{top} ? "\x{2191}\n" : "\n") . join('', @rows[$s->{top} .. $end]) . ($end < $#rows ? "\x{2193}" : '') . "\n  enter select \x{b7} esc back";
         }
         return "\x{2022} Done\n\n\n  Select Model and Effort\n\n\n" . $list->("\x{203a}", $s->{model}, @models) . "\n  enter select \x{b7} esc back" if $s->{at} eq 'model';
-        my $hint = $s->{at} eq 'effort' && $s->{sel} == $#PAGE ? 'enter select' : "enter default \x{b7} s session";
+        my $hint = $s->{at} eq 'effort' && $s->{sel} == $#PAGE ? 'enter select' : $s->{nodefault} ? 'enter session' : "enter default \x{b7} s session";
         return "\x{2022} Done\n\n\n  Select Reasoning Level for $models[$s->{picked}]\n\n\n" . $list->("\x{203a}", -1, @PAGE) . "\n  $hint \x{b7} esc back" if $s->{at} eq 'effort';
         return "\x{2022} Done\n\n\n  Advanced Reasoning\n\n\n" . $list->("\x{203a}", -1, @HIGHEST) . "\n  $hint \x{b7} esc back" if $s->{at} eq 'highest';
         (my $draft = $s->{draft} || 'Ask Codex to do anything') =~ s/\\n/\n/g;

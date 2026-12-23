@@ -200,7 +200,7 @@ fn pick(agent: Agent, d: &Dialog, i: usize) -> Result<Vec<Step>, String> {
     // theirs saves the choice as the default.
     let saves = match agent {
         Agent::Claude => d.picker.selector.is_some(),
-        Agent::Codex => d.picker.session_only || d.picker.selector.is_some_and(|s| s != "model"),
+        Agent::Codex => d.picker.session.is_some() || d.picker.selector.is_some_and(|s| s != "model"),
         Agent::Agy | Agent::Pi => false,
     };
     if saves && d.options[i].role != Some("more") {
@@ -517,9 +517,9 @@ pub fn run(d: &Dialog, steps: Vec<Step>, t: &mut impl Terminal, left: &mut Optio
             }
             Step::Session(i) => {
                 let label = &d.options[i].label;
-                let ready = |d: &Dialog| d.picker.session_only && d.sel.is_some_and(|s| d.options[s].label == *label);
-                at.until(SHOWS, ready)?.ok_or(NOT_FOR_SESSION)?;
-                at.t.keys(&["s".to_owned()])?;
+                let ready = |d: &Dialog| d.picker.session.is_some() && d.sel.is_some_and(|s| d.options[s].label == *label);
+                let now = at.until(SHOWS, ready)?.ok_or(NOT_FOR_SESSION)?;
+                at.t.keys(&[now.picker.session.ok_or(NOT_FOR_SESSION)?.to_owned()])?;
             }
             Step::Message(_) => return Err("Answer this in a message.".into()),
         }

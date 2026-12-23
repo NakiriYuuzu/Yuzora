@@ -223,7 +223,7 @@ test("limits, scope, stale menus and pane changes keep navigation separate from 
   expect(requests).toHaveLength(0);
 });
 
-test("a group is open while it works, a call opens on its own body, and the person's choice wins", async () => {
+test("a group opens on a click only, a call on its own body, and the person's choice stays", async () => {
   const { c, bind, requests } = setup("A");
   const b = await bind("A");
   b.commands.resolve({ items: [] });
@@ -234,8 +234,10 @@ test("a group is open while it works, a call opens on its own body, and the pers
   const shape = () => rows().map((r: any) => r.key + (r.expanded ? "+" : ""));
   const click = (key: string) => c.clickRow(key, cx, rows().find((r: any) => r.key === key));
   send([{ i: 0, k: "user", t: "go" }, { i: 1, k: "tools", tools: [call("a"), call("b", "run")] }]);
-  expect(shape()).toEqual(["e0", "e1+", "e1-tool-0", "e1-tool-1"]);
+  expect(shape()).toEqual(["e0", "e1"]);
   expect(c.groupLive).toBe(true);
+  click("e1");
+  expect(shape()).toEqual(["e0", "e1+", "e1-tool-0", "e1-tool-1"]);
 
   click("e1-tool-1");
   expect(requests[0]).toMatchObject({ op: "tool", args: { terminal: "A", i: 1, n: 1 } });
@@ -262,7 +264,7 @@ test("a group is open while it works, a call opens on its own body, and the pers
 
   click("e1");
   send([{ i: 2, k: "tools", tools: [call("c", "run")] }]);
-  expect(shape()).toEqual(["e0", "e1", "e2+", "e2-tool-0"]);
+  expect(shape()).toEqual(["e0", "e1", "e2"]);
   click("e1");
   send([{ i: 3, k: "assistant", t: "Done." }], { working: false });
   c.seen.clear();

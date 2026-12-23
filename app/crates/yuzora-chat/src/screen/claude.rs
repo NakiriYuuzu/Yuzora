@@ -137,8 +137,8 @@ fn unhinted(body: &[&str], edge: usize) -> Option<Dialog> {
 
 /// Whether "s" takes the choice for this session only: both pickers say so in their hint, but not while
 /// the cursor is on "More" or the hint is out of view.
-fn session_only(keys: &str) -> bool {
-    keys.contains("this session only")
+fn session(keys: &str) -> Option<&'static str> {
+    keys.contains("this session only").then_some("s")
 }
 
 /// What is in the place of the input box, taken apart.
@@ -609,7 +609,7 @@ fn model(body: &[&str], keys: &str) -> Option<Dialog> {
     let marker = |c| body.iter().any(|l| scroll_marker(l) == Some(c));
     let picker = Picker {
         selector: Some("model"),
-        session_only: session_only(keys),
+        session: session(keys),
         above: marker('↑'),
         below: marker('↓'),
         effort: body
@@ -640,7 +640,7 @@ fn effort(body: &[&str], keys: &str) -> Option<Dialog> {
     let picker = Picker {
         selector: Some("effort"),
         track: true,
-        session_only: session_only(keys),
+        session: session(keys),
         note: ultra.map(str::to_owned).or_else(|| note(body)),
         ..Picker::default()
     };
@@ -767,6 +767,28 @@ mod tests {
         let d = told(LONG, json!([one(ASKED, &["Stream rows", "Chunk the file", "Leave it"], false)]));
         assert_eq!(labels(&d), ["Stream rows", "Chunk the file", "Leave it", OTHER]);
         assert_eq!((&d["q"], &d["cut"], &d["more"]), (&json!(ASKED), &Value::Null, &Value::Null));
+    }
+
+    /// Bug: the second line of an answer pushed the title or the tabs out of view, the question was taken
+    /// for another one, and the answer never went.
+    #[test]
+    fn a_question_without_its_title_in_view_is_the_same() {
+        let read = |screen: &str| match crate::screen::read(Some(Agent::Claude), screen, &Waiting::default(), false) {
+            crate::screen::Shown::Asked(d) => d,
+            _ => panic!("{screen}"),
+        };
+        let rows = |line: &str, keys: &str| {
+            format!(
+                "\n  Which approach should I implement?\n\n    1. Stream rows\n    2. Leave it\n  ❯ 3. {line}\n\n{keys}  enter to confirm · ctrl+g to edit in Vim · esc to cancel"
+            )
+        };
+        let rule = "─".repeat(60);
+        for title in ["  Ask · Pick", "  Ask  Pick   Size   Submit"] {
+            let whole = read(&format!("{rule}\n{title}\n{}", rows("Type something.", "")));
+            let low = read(&rows("a queue first,\n       then a merge step", " ↑ 2 more lines\n"));
+            assert_eq!((low.cut, whole.cut), (None, None), "{title}");
+            assert!(whole.same(&low) && low.same(&whole), "{whole:?}\n{low:?}");
+        }
     }
 
     /// Bug: with no empty row over them, "+1 more option" and what is above it were the hint.

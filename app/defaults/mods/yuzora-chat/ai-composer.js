@@ -58,10 +58,10 @@ function contextBar(chat, files, t) {
 
 // One key: it stops the agent, or sends what is written, and says which key does the same.
 function sendKey(chat, t, tiny, working, typed, sendable) {
-  const stop = working && !typed;
-  const [label, cap, width] = chat.shiftHeld && typed ? ["New line", "⇧↵", 108] : stop ? ["Stop", "esc", 84] : ["Send", "↵", 78];
+  const stop = working && !typed, line = chat.shiftHeld && typed;
+  const [label, cap, width] = line ? ["New line", "⇧↵", 108] : stop ? ["Stop", "esc", 84] : ["Send", "↵", 78];
   const live = stop || sendable;
-  const act = (_e, cx) => { if (stop) chat.stop(); else chat.sendTyped(); chat.redraw(cx); };
+  const act = (_e, cx) => { if (line) chat.input.replace("\n"); else if (stop) chat.stop(); else chat.sendTyped(); chat.redraw(cx); };
   const base = h_flex().flex_none().h(32).items_center().rounded(16).overflow_hidden()
     .bg(live ? t.solid : t.hover).text_color(live ? t.solid_foreground : t.dim).text_size(12).font_medium()
     .tooltip(stop ? (chat.stoppingNow() ? "Stopping…" : "Stop (Esc)") : "Send (Enter)");

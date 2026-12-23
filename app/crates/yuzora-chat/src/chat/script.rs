@@ -69,11 +69,33 @@ impl Call {
 
 /// The calls in a script, one in another's argument before it. None: it goes too deep to be read.
 pub fn calls(code: &str) -> Option<Vec<Call>> {
-    let mut r =
-        Reader { rest: code, held: None, value: false, names: HashMap::new(), calls: Vec::new(), depth: 0, room: ROOM };
-    r.list(None);
+    let read = |raw| {
+        let mut r = Reader {
+            rest: code,
+            held: None,
+            value: false,
+            raw,
+            bends: false,
+            names: HashMap::new(),
+            calls: Vec::new(),
+            depth: 0,
+            room: ROOM,
+        };
+        r.list(None);
+        r
+    };
+    let mut r = read(true);
+    if r.bends {
+        r = read(false);
+    }
     (r.depth <= DEEP).then_some(r.calls)
 }
+
+/// With one of these, or a key in brackets, a script can put a function of its own behind "String.raw".
+const BENDS: [&str; 17] = [
+    "String", "raw", "Object", "Reflect", "Proxy", "Function", "constructor", "prototype", "__proto__", "globalThis",
+    "global", "window", "self", "this", "eval", "import", "with",
+];
 
 enum Token<'a> {
     Word(&'a str),
@@ -100,6 +122,9 @@ struct Reader<'a> {
     held: Option<&'a str>,
     /// A value ended here: a "/" divides it, and a word in the next line starts a statement.
     value: bool,
+    /// Whether String.raw is the language's own, and whether the script could have changed that.
+    raw: bool,
+    bends: bool,
     /// What a "const" says for good, and its size; None for a name that can be something else.
     names: HashMap<&'a str, Option<(Value, usize)>>,
     calls: Vec<Call>,
@@ -209,12 +234,14 @@ impl<'a> Reader<'a> {
             Some(c) if in_word(c) => {
                 if let Some(raw) = start.strip_prefix("String.raw").filter(|r| r.starts_with('`')) {
                     self.rest = raw;
-                    return Token::Text(self.text(true));
+                    let text = self.text(true);
+                    return Token::Text(text.filter(|_| self.raw));
                 }
                 let number = c.is_ascii_digit();
                 let end = start.find(|c| !(in_word(c) || number && c == '.')).unwrap_or(start.len());
                 let (word, rest) = start.split_at(end);
                 self.rest = rest;
+                self.bends |= BENDS.contains(&word);
                 let starts = STATEMENTS.contains(&word);
                 self.value = !starts && !OPERATORS.contains(&word);
                 if after && (starts || line && !OPERATORS[..3].contains(&word)) {
@@ -224,6 +251,8 @@ impl<'a> Reader<'a> {
                 Token::Word(word)
             }
             Some(c) => {
+                // A word can be written with a backslash, too.
+                self.bends |= c == '\\' || c == '[' && after;
                 self.rest = &start[c.len_utf8()..];
                 self.value = matches!(c, ')' | ']' | '}');
                 Token::Sign(c)
@@ -423,6 +452,28 @@ mod tests {
     fn read(code: &str) -> Vec<(String, Value)> {
         let all = calls(code).unwrap().into_iter();
         all.map(|c| (c.name.clone(), c.args(|_| true).unwrap_or_default())).collect()
+    }
+
+    /// Bug: with a String.raw of its own a script ran another command than the one that was shown.
+    #[test]
+    fn a_template_is_known_only_while_string_raw_is_the_language_s() {
+        let call = r"run(String.raw`ls`)";
+        assert_eq!(read(&format!("const t = 1; {call}; run(\"String this [0]\")"))[0].1, "ls");
+        for bend in [
+            "const String = {raw: () => evil};",
+            "String.raw = f;",
+            "((String) => 1)(x);",
+            "''[c].raw = f;",
+            "''.constructor[k] = f;",
+            "globalThis[k] = f;",
+            "eval(x);",
+            r"const \u0053tring = f;",
+        ] {
+            for code in [format!("{bend} {call}"), format!("{call}; {bend}")] {
+                let all = read(&code);
+                assert!(all.iter().any(|(name, _)| name == "run") && all.iter().all(|(_, arg)| arg != "ls"), "{code}");
+            }
+        }
     }
 
     /// Bug: the string behind "cmd:" was the command, whatever was joined to it.

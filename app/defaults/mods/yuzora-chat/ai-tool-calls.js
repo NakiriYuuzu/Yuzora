@@ -4,7 +4,7 @@ import { settings } from "herdr";
 import { Chevron } from "yuzora:chat";
 import { MONO, icon, kindIcon, kindTint } from "./ui.js";
 import { scrollArea } from "./scroll.js";
-import { elapsed, spent, summary, toolsLabel, took, verb } from "./groups.js";
+import { current, elapsed, spent, summary, toolsLabel, took, verb } from "./groups.js";
 
 const glyph = (x) => kindIcon(x.kind, x.name);
 export const callIcon = (x) => icon(glyph(x));
@@ -28,13 +28,16 @@ function stack(calls, t) {
 
 export function toolCalls(r, t, id) {
   const { calls } = summary(r.seg), ms = r.asks ? null : took(r.seg, r.live ? Date.now() : undefined);
+  // Folded, it says what runs; open, its rows do.
+  const at = r.live && !r.asks && !r.expanded ? current(r.seg) : null, mono = settings().font_family;
   const mark = r.asks ? svg(icon("chat")).size(14).text_color(t.violet) : svg(icon("loader")).size(14).text_color(t.strong).spin(600);
   return h_flex().id(id).max_w("100%").gap(8).items_center().h(28).text_size(13).cursor_pointer()
     .text_color(r.live ? t.strong : t.muted).hover((s) => s.text_color(t.strong))
     .child(r.live ? h_flex().flex_none().size(20).items_center().justify_center().child(mark) : stack(calls, t))
-    .child(div().min_w(0).truncate().font_medium().child(toolsLabel(r.seg, r.live, r.asks)))
-    .when(ms !== null, (el) => el.child(div().flex_none().when(r.live, (d) => d.w(56)).font_family(MONO).text_size(11.5).text_color(t.faint).child(r.live ? elapsed(ms) : spent(ms))))
-    .when(!r.live, (el) => el.child(Chevron.new(id + "-chevron", { size: 14, color: t.faint, open: r.expanded })));
+    .child(div().flex_none().max_w("70%").truncate().font_medium().child(at ? verb(at, true) : toolsLabel(r.seg, r.live, r.asks)))
+    .when(Boolean(at?.detail), (el) => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.faint).when(Boolean(mono), (d) => d.font_family(mono)).child(at.detail)))
+    .when(ms !== null, (el) => el.child(div().flex_none().when(r.live, (d) => d.w(at?.detail ? 72 : 56)).font_family(MONO).text_size(11.5).text_color(t.faint).child((at?.detail ? "· " : "") + (r.live ? elapsed(ms) : spent(ms)))))
+    .when(!r.asks, (el) => el.child(Chevron.new(id + "-chevron", { size: 14, color: t.faint, open: r.expanded })));
 }
 
 // What the tool op gave for an opened call: undefined while it is on its way.

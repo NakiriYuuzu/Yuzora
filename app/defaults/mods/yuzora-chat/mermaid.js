@@ -135,7 +135,10 @@ export function pieces(md, max = PIECE) {
 function fenced(open, body, close, max) {
   const whole = [open, ...body, close].join("\n");
   if (bytes(whole) <= max) return [whole];
-  return fill(body, max - bytes(open) - bytes(close) - 2).map((part) => [open, ...part, close].join("\n"));
+  const room = max - bytes(open) - bytes(close) - 2;
+  // Fences that long leave no room for code: as text, cut like any other.
+  if (room < max / 2) return fill([open, ...body, close], max).map((part) => part.join("\n"));
+  return fill(body, room).map((part) => [open, ...part, close].join("\n"));
 }
 
 function cutBlock(b, max) {

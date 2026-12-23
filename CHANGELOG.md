@@ -2,7 +2,7 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
-## [0.1.12] - 2026-12-23
+## [0.1.12] - 2026-12-24
 
 Answer every agent's questions in the chat, change model and effort in one place, and use the agents' other screens without leaving it.
 
@@ -17,7 +17,7 @@ Answer every agent's questions in the chat, change model and effort in one place
 
 - **Questions and menus.** Each card keeps the full question apart from its options. When the question is too long for the card, the sentence that asks stays in view above the options. Answers with several choices, several pages or your own text work with Claude Code, Codex, Antigravity and pi. Text you wrote for a question that has closed comes back to the message box.
 - **Approvals.** Every option the agent offers is there, in its words and order, under the full request. When part of the request can't be shown, the card says so and the options that allow it are off. Enter in an empty message box never approves a request: click an answer, press its number, or move to it with the arrow keys first. A new card takes no answer for half a second, so a second click meant for the last one can't approve it.
-- **Reasoning and tool calls.** Thoughts and the lookups between them fold into one line with the time they took. Other tool calls stay open until the agent moves on, then fold into one line with their icons, count, failures and declined calls. Click a call for its arguments and output, which load when you open it.
+- **Reasoning and tool calls.** Thoughts and the lookups between them fold into one line with the time they took. Other tool calls take one line from the start: what runs now, then their icons, count, failures and declined calls. Click the line for the calls, and a call for its arguments and output.
 - **Less work while an agent works.** On a Mac, the app runs 35% fewer instructions than 0.1.11 while a reply streams in, 40% fewer while a tool runs, 44% fewer while the agent thinks and 20% fewer while you type. An idle window uses about as much as before.
 
 ### Fixed

@@ -33,8 +33,11 @@ test("a chain stays open through thought, read, thought, read", () => {
     entries.push(i % 2 ? tools(i, call("read", "run", { t0: now })) : think(i, { t0: now }));
     const { segs, rows } = view(entries, { working: true, seen, now });
     track(seen, segs, true, now);
-    expect([segs.length, rows[0].expanded, rows.length]).toEqual([1, true, i + 2]);
-    if (i % 2) expect(rows.at(-1)).toMatchObject({ live: true, tool: { s: "run" } });
+    // By itself it shows its thoughts only; opened by the person, its lookups too.
+    expect([segs.length, rows[0].expanded, rows.length]).toEqual([1, true, (i >> 1) + 2]);
+    const all = view(entries, { working: true, seen, now, open: new Set(["e0"]) }).rows;
+    expect(all.length).toBe(i + 2);
+    if (i % 2) expect(all.at(-1)).toMatchObject({ live: true, tool: { s: "run" } });
     entries[i] = { ...entries[i], ...(i % 2 && { tools: [call("read", "ok", { t0: now, t1: now + 1 })] }) };
   }
 });
@@ -48,13 +51,13 @@ test("a call that only ran the ones listed after it is neither shown nor counted
   expect(shape(view([tools(0, call("run", "ok", { wraps: true }))]).rows)).toEqual([]);
 });
 
-test("while the agent waits for the person its group says so, stays open and shows no work", () => {
-  const entries = [tools(0, call("ask", "run", { t0: 1000 }))];
-  const { rows } = view(entries, { working: ASKS, now: 60000 });
+test("while the agent waits for the person its group says so and shows no work", () => {
+  const entries = [tools(0, call("ask", "run", { t0: 1000 }))], open = new Set(["e0"]);
+  const { rows } = view(entries, { working: ASKS, now: 60000, open });
   expect(rows.map((r: any) => [r.live, r.asks])).toEqual([[true, true], [true, true]]);
   expect([toolsLabel(rows[0].seg, true, true), chainLabel(rows[0].seg, true, true)]).toEqual(["Waiting for you", "Waiting for you"]);
   // Bug: the command that waits for an answer was listed as "Running", with a clock.
-  const row = view([tools(0, call("run", "run", { t0: 1000, run: "Running", detail: "ls" }))], { working: ASKS, now: 60000 }).rows[1];
+  const row = view([tools(0, call("run", "run", { t0: 1000, run: "Running", detail: "ls" }))], { working: ASKS, now: 60000, open }).rows[1];
   expect(words(tree(load("./ai-tool-calls.js").toolCall(row, load("./ui.js").palette({ background: "#ffffff" }), "x", [])))).toEqual(["Waiting for you", "ls", ""]);
 });
 
@@ -64,25 +67,24 @@ test("a command, an edit, a message or text ends a chain; an empty reply doesn't
   expect(shape(view([think(1), say(2, " "), think(3), user(4)]).rows)).toEqual(["chain:e1", "user:e4"]);
 });
 
-test("a group that was over when it first showed is folded; one that ran folds after its delay", () => {
+test("tools stay folded, at work and after; a chain that was at work folds after its delay", () => {
   const entries = [tools(1, call("run", "run")), say(2)];
   expect(shape(view(entries).rows)).toEqual(["tools:e1", "assistant:e2"]);
 
-  const seen = new Map();
-  const live = segments([tools(1, call("run", "run"))]);
-  expect(track(seen, live, true, 1000)).toBeNull();
-  expect(shape(view([tools(1, call("run", "run"))], { working: true, seen }).rows)).toEqual(["tools:e1", "tool:e1-tool-0"]);
-
-  const over = [tools(1, call("run")), say(2)];
-  expect(track(seen, segments(over), true, 2000)).toBe(650);
-  expect(track(seen, segments(over), true, 2400)).toBe(250);
-  expect(view(over, { seen, now: 2649 }).rows).toHaveLength(3);
-  expect(view(over, { seen, now: 2650 }).rows).toHaveLength(2);
-  expect(track(seen, segments(over), true, 2650)).toBeNull();
+  const seen = new Map(), runs = [tools(1, call("run", "run"))];
+  expect(track(seen, segments(runs), true, 1000)).toBeNull();
+  expect(shape(view(runs, { working: true, seen }).rows)).toEqual(["tools:e1"]);
+  expect(track(seen, segments([tools(1, call("run")), say(2)]), true, 2000)).toBeNull();
   expect(seen.size).toBe(0);
 
+  const over = [think(1), say(2)];
   track(seen, segments([think(1)]), true, 0);
-  expect(track(seen, segments([think(1), say(2)]), true, 100)).toBe(900);
+  expect(track(seen, segments(over), true, 2000)).toBe(900);
+  expect(track(seen, segments(over), true, 2400)).toBe(500);
+  expect(view(over, { seen, now: 2899 }).rows).toHaveLength(3);
+  expect(view(over, { seen, now: 2900 }).rows).toHaveLength(2);
+  expect(track(seen, segments(over), true, 2900)).toBeNull();
+  expect(seen.size).toBe(0);
 });
 
 test("the person's own open or close wins in both directions", () => {
@@ -129,10 +131,10 @@ test("a group's time is what its calls took, added up, and nothing where one doe
 });
 
 // Bug: "Working" with a spinner and a clock for as long as the agent thought after its last call.
-test("a group whose calls have all ended stays open, but works and counts no more", () => {
+test("a group whose calls have all ended works and counts no more", () => {
   const between = [tools(1, call("run", "ok", { t0: 0, t1: 2000 }))];
   const { rows, live, segs } = view(between, { working: true, now: 9000 });
-  expect([rows[0].live, rows[0].expanded, rows.length, live]).toEqual([false, true, 2, false]);
+  expect([rows[0].live, rows.length, live]).toEqual([false, 1, false]);
   expect(nextTick(segs[0], 9000)).toBeNull();
   // The next one goes on from there.
   const next = segments([tools(1, call("run", "ok", { t0: 0, t1: 2000 }), call("run", "run", { t0: 9000 }))])[0];
@@ -214,6 +216,24 @@ test("the folded stack has a circle a call, and counts those it has no room for"
   expect([drawn(14).filter((n) => n.tag === "svg").length, words(drawn(14))]).toEqual([5, ["+9", "Used 14 tools"]]);
 });
 
+// Bug: three commands that ran side by side for 3 s had taken 10 s.
+test("calls that ran at once count once, and one with no time of its own says none", () => {
+  const ms = (now: number | undefined, ...list: any[]) => took(segments([tools(1, ...list)])[0], now);
+  const at = (t0: number, t1: number) => call("run", "ok", { t0, t1 }), run = (t0: number) => call("run", "run", { t0 });
+  expect(ms(4000, run(1000), run(1000), run(2000))).toBe(3000);
+  expect(ms(undefined, at(5000, 6000), at(0, 2000), at(500, 1000))).toBe(3000);
+  expect([ms(undefined, at(5000, 5000)), ms(undefined, at(0, 9), call("run"))]).toEqual([null, null]);
+});
+
+test("a folded group at work says what runs, and opens", () => {
+  const named2 = (detail: string, s: string) => ({ ...call("run", s, { run: "Running", done: "Ran", t0: 1000, t1: 2000 }), detail });
+  const at = (over: any) => { const r = view([tools(1, named2("ls", "ok"), named2("bun test", "run"))], { working: true, now: 4000, ...over }).rows[0]; return tree(toolCalls(r, themes[0], "h")); };
+  expect(words(at({})).slice(0, 2)).toEqual(["Running", "bun test"]);
+  expect(words(at({ open: new Set(["e1"]) }))[0]).toBe("Working");
+  expect(words(at({ working: ASKS }))).toEqual(["Waiting for you"]);
+  expect(at({}).some((n) => n.tag === "Chevron")).toBe(true);
+});
+
 test("a web search looks like a search, and a page fetched like a file", () => {
   const rows = group([named("web", "Searching", "Searched", "ok", { name: "WebSearch" }), named("web", "Fetching", "Fetched", "ok", { name: "read_url_content" })]);
   const icons = rows.slice(1).map((r) => tree(toolCall(r, themes[1], r.key, [])).find((n) => n.tag === "svg")!);
@@ -229,7 +249,7 @@ test("long arguments and output have a scrollbar", () => {
 // Bug: each lookup's text left a picture of itself in the window's memory for good.
 test("only the fixed word Thinking shimmers", () => {
   const entries = [think(1, { t0: 0, t1: 5 }), tools(2, named("search", "Searching", "Searched", "run", { t0: 5 }))];
-  const { rows } = view(entries, { working: true, now: 9 });
+  const { rows } = view(entries, { working: true, now: 9, open: new Set(["e1"]) });
   for (const t of themes) {
     const list = rows.flatMap((r: any) => tree(r.kind === "chain" ? reasoning(r, t, r.key) : reasoningStep(chat, r, t, r.key, [])));
     expect(list.filter((n: any) => n.tag === "Shimmer").map((n: any) => n.args[1].text)).toEqual(["Thinking"]);

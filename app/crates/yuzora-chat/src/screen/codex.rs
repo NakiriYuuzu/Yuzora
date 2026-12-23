@@ -547,7 +547,9 @@ fn list(lines: &[&str], hint: &str, room: usize) -> Option<Dialog> {
             .join("\n\n");
     } else {
         d.picker.selector = Some(kind);
-        d.picker.session_only = hint.contains("s session");
+        // Without a default to save, Enter is that key: "enter session · esc back".
+        d.picker.session =
+            [("s session", "s"), ("enter session", "enter")].into_iter().find(|(says, _)| hint.contains(says)).map(|k| k.1);
     }
     d.options = options;
     let out = uncued(lines).1;
@@ -771,6 +773,7 @@ mod tests {
         };
         assert_eq!(effort("enter save as default · esc back"), Value::Null);
         assert_eq!(effort("enter save as default · s session · esc back"), true);
+        assert_eq!(effort("enter session · esc back"), true);
     }
 
     /// Bug: a menu quoted in a reply was open, and its keys went to what was really there.

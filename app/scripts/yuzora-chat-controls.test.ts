@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { breaks } from "../defaults/mods/yuzora-chat/mermaid.js";
-import { all, cx, by, element, load, openGate, pass, settle, state, tree, words } from "./yuzora-chat-fixture";
+import { all, cx, by, element, load, openGate, pass, settle, state, tree, words, zoom } from "./yuzora-chat-fixture";
 import { actOf, addFiles, answersOf, askLine, brandOf, cardRooms, carryEffort, clip, cutNote, effortCommand, fileContent, filterModels, levelName, mergeTicks, messageWithFiles, modelName, modelStep, modelWindow, numberOf, openQuestions, optionAt, pastedImage, plainMarks, sameQuestion, selectorKind, shareRoom, takesText, trackIndex, unseen } from "../defaults/mods/yuzora-chat/controls.js";
 
 // Pure decisions used by the native components, without loading GPUI in Bun.
@@ -714,6 +714,13 @@ test("a highlighted row out of the card's view is shown by Enter, not picked", a
   await settle();
   expect([acts(), chat.asks.scroll.to]).toEqual([[], 1]);
   seen(0);
+  // Bug: at another zoom rows out of view counted as shown: the list says its sizes in the script's own units.
+  const p = chat.asks.shown();
+  for (const at of [0.5, 1, 2]) {
+    zoom.now = at;
+    expect([0, 4, 7, 11].map((i) => chat.asks.inView(p, i))).toEqual([true, true, false, false]);
+  }
+  zoom.now = 1;
   chat.asks.enter("");
   await settle();
   expect(acts()).toEqual([{ pick: 0 }]);

@@ -641,6 +641,13 @@ test("one key sends, stops or breaks the line", () => {
   expect(face()).toEqual(["Send ↵", true]);
   chat.shiftHeld = true;
   expect(face()).toEqual(["New line ⇧↵", true]);
+  // Bug: it sent the message.
+  const typed: string[] = [], { sendTyped } = chat;
+  Object.assign(chat.input, { replace: (s: string) => typed.push(s) });
+  chat.sendTyped = () => typed.push("sent");
+  by(draw(), "yzc-send-1")!.on.on_click({}, cx);
+  chat.sendTyped = sendTyped;
+  expect(typed).toEqual(["\n"]);
   chat.shiftHeld = false;
   chat.input.set_value("");
   chat.state.working = true;

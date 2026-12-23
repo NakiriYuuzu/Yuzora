@@ -731,7 +731,7 @@ impl Drive {
             let mut own = d.options.iter().filter(|o| o.role.is_none()).map(|o| &o.label);
             d.id() != id
                 && own.clone().any(|l| rank(&level(l)).is_some())
-                && (!session || d.picker.session_only || folded(d) == d.sel)
+                && (!session || d.picker.session.is_some() || folded(d) == d.sel)
                 && !(models
                     && (own.any(|l| old.contains(l)) || levels_of(d).is_some_and(|m| !of.starts_with(&squash(&m)))))
         };
@@ -793,17 +793,17 @@ impl Drive {
         let row = |d: &Dialog| d.sel.map(|i| (d.options[i].label.clone(), d.options[i].role));
         let want = row(d).filter(|(_, role)| *role != Some("more")).ok_or(LOST)?;
         let kind = d.picker.selector.unwrap_or("model");
-        // There Enter saves it for every new session.
+        // There Enter saves it for every new session, unless the page says otherwise.
         let session = self.session();
         // Once more right before the key that counts: what it takes is what is there now.
         let ready = |now: &Dialog| {
             now.q == d.q
                 && row(now).as_ref() == Some(&want)
                 && has(now) == has(d)
-                && (!session || now.picker.session_only)
+                && (!session || now.picker.session.is_some())
         };
-        self.page(OPENS, kind, ready)?.ok_or(if session { self.low } else { LOST })?;
-        self.keys(&[if session { "s" } else { "enter" }])?;
+        let page = self.page(OPENS, kind, ready)?.ok_or(if session { self.low } else { LOST })?;
+        self.keys(&[page.picker.session.unwrap_or("enter")])?;
         self.sure = true;
         let (mut free, agent) = (0, self.agent);
         let mut asked: Option<(Box<Dialog>, Instant)> = None;

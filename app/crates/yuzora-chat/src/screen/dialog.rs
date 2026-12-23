@@ -57,7 +57,8 @@ pub(crate) struct Page {
 pub(crate) struct Picker {
     pub selector: Option<&'static str>,
     pub track: bool,
-    pub session_only: bool,
+    /// The key that takes the row for this session only, where the page names one.
+    pub session: Option<&'static str>,
     pub scope: bool,
     pub note: Option<String>,
     pub above: bool,
@@ -281,8 +282,14 @@ impl Dialog {
     pub fn same(&self, other: &Dialog) -> bool {
         let page = |d: &Dialog| d.page.as_ref().map(|p| ((!p.guessed).then_some(p.at), p.total, p.review));
         let options = |d: &Dialog| d.options.iter().map(|o| (o.label.clone(), o.role, o.num)).collect::<Vec<_>>();
-        let head = |d: &Dialog| (d.form, d.kind, d.multi, d.header.clone(), page(d), options(d));
+        let head = |d: &Dialog| (d.form, d.kind, d.multi, options(d));
         if head(self) != head(other) {
+            return false;
+        }
+        // Its title or its tabs are the first to go out of view, and the question can still be whole then.
+        let title = |d: &Dialog| (d.header.clone(), page(d));
+        let bare = |d: &Dialog| d.kind != "approval" && d.header.is_empty() && d.page.is_none();
+        if title(self) != title(other) && !bare(self) && !bare(other) {
             return false;
         }
         if self.kind == "approval" {
@@ -356,7 +363,7 @@ impl Dialog {
         let more = self.options.iter().position(|o| o.role == Some("more"));
         set("selector", p.selector.is_some(), json!(p.selector));
         set("track", p.track, json!(true));
-        set("sessionOnly", p.session_only, json!(true));
+        set("sessionOnly", p.session.is_some(), json!(true));
         set("disclosure", more.is_some(), json!(more));
         set("scope", p.scope, json!(true));
         set("note", p.note.is_some(), json!(p.note));
@@ -949,7 +956,10 @@ mod tests {
         assert!(!low.same(&Dialog { cut, ..seen("", 1, &["Yes", "No"]) }), "nothing says which");
         assert!(!whole.same(&seen("The build failed. Try again?", 2, &["Yes", "No"])));
         assert!(!whole.same(&seen("The build failed. Try again?", 1, &["Yes", "Never"])));
+        let titled = |header: &str| Dialog { header: header.into(), ..whole.clone() };
+        assert!(titled("Pick").same(&whole) && whole.same(&titled("Pick")) && !titled("Pick").same(&titled("Size")));
         let approval = |detail: &str| Dialog { kind: "approval", detail: detail.into(), ..low.clone() };
+        assert!(!Dialog { header: "Bash command".into(), ..approval("ls") }.same(&approval("ls")));
         assert!(approval("ls").same(&approval("ls")) && !approval("ls").same(&approval("ls -la")));
     }
 

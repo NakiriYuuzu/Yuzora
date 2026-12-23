@@ -39,6 +39,9 @@ export const by = (list: El[], id: string) => list.find((n) => n.props.id === id
 // The cards of a test about something else take input at once (Gate in ai-question.js).
 export const openGate = (asks: any) => { asks.gate.up = asks.gate.open = asks.gate.click = () => true; };
 
+// The app's zoom. A test that changes it puts it back.
+export const zoom = { now: 1 };
+
 // A thread's rows, in order (thread.js).
 export const rowsOf = (list: any): any[] => [list.head, ...list.blocks, list.tail].flatMap((b) => b.rows);
 
@@ -76,7 +79,7 @@ const modules: Record<string, any> = {
   "gpui-base": { h_flex: () => element("h"), v_flex: () => element("v"), Input: make("Input"), TextView: { markdown: (id: string, s: string) => element("md", id).child(s), html: (id: string, s: string) => element("html", id).child(s) }, Textarea: make("Textarea"), Popover: make("Popover"), Popup: { new: (id: string, trigger: any) => element("Popup", id).child(trigger) },
     Scrollbar: { vertical: (id: string) => element("Scrollbar", id) }, InputState: { new: state },
     TextareaState: { new: () => ({ ...state(), set_auto_grow() {}, set_selected_range() {}, selected_range() { const n = this.value().length; return { start: n, end: n }; } }) }, ScrollHandle: { new: () => ({ scroll_to_item(i: number) { this.to = i; }, offset: () => ({ x: 0, y: 0 }), viewport_size: () => ({ width: 0, height: 0 }), content_size: () => ({ width: 0, height: 0 }) } as any) } },
-  "herdr": { settings: () => ({ zoom: 1, font_family: "Mono" }), run: null, terminals: null, terminalRows: null },
+  "herdr": { settings: () => ({ zoom: zoom.now, font_family: "Mono" }), run: null, terminals: null, terminalRows: null },
   "yuzora:core": { motion: () => ({}) },
   "yuzora:chat": Object.fromEntries(["ChatImage", "Spark", "Orbit", "Pulse", "Shimmer", "Chevron"].map((n) => [n, make(n)])),
   "./chatd.js": { sleep: (_cx: any, ms: number) => new Promise<void>((resolve) => after(ms, resolve)) },

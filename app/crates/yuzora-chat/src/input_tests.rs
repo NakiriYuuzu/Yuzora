@@ -452,23 +452,25 @@ fn an_answer_goes_into_a_line_below_the_edge() {
 /// Bug: a list half drawn, without its hint, was taken with Enter, which saves the model as the default.
 #[test]
 fn a_model_is_never_taken_as_the_default() {
-    let list = |session_only, sel| Dialog {
+    let list = |session, sel| Dialog {
         kind: "effort",
         q: "Select Reasoning Level".into(),
         options: ["Low", "High"].map(|l| Opt { label: l.into(), ..Opt::default() }).into(),
         sel: Some(sel),
-        picker: crate::screen::dialog::Picker { selector: Some("effort"), session_only, ..Default::default() },
+        picker: crate::screen::dialog::Picker { selector: Some("effort"), session, ..Default::default() },
         ..Dialog::default()
     };
     for agent in [Agent::Claude, Agent::Codex] {
-        let steps = plan(agent, &list(false, 0), &Act::Pick(1)).unwrap();
-        let (done, typed, _) = does(&list(false, 0), steps.clone(), |shows, _| *shows = Some(list(false, 1)));
+        let steps = plan(agent, &list(None, 0), &Act::Pick(1)).unwrap();
+        let (done, typed, _) = does(&list(None, 0), steps.clone(), |shows, _| *shows = Some(list(None, 1)));
         assert_eq!((done, typed.as_str()), (Err(NOT_FOR_SESSION.into()), "down"));
-        // Drawn whole.
-        let (done, typed, _) = does(&list(false, 0), steps, |shows, _| *shows = Some(list(true, 1)));
-        assert_eq!((done, typed.as_str()), (Ok(()), "down s"));
+        // Drawn whole, it names the key.
+        for key in ["s", "enter"] {
+            let (done, typed, _) = does(&list(None, 0), steps.clone(), |shows, _| *shows = Some(list(Some(key), 1)));
+            assert_eq!((done, typed), (Ok(()), format!("down {key}")));
+        }
     }
-    assert_eq!(told(&plan(Agent::Pi, &list(false, 0), &Act::Pick(1))), "down enter");
+    assert_eq!(told(&plan(Agent::Pi, &list(None, 0), &Act::Pick(1))), "down enter");
 }
 
 /// Bug: a request whose marked row was out of view was taken by an Enter.

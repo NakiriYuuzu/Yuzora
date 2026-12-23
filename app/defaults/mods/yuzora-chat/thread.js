@@ -167,7 +167,7 @@ export class ThreadRows {
   // What the clock and the agent's state say of a group: its rows change with nothing else.
   stateOf(seg, ctx) {
     const at = ctx.seen.get(seg.key);
-    return (isLive(seg, ctx.working) && ctx.working) + (at === 0 || ctx.now - at < FOLD[seg.kind] ? "+" : "");
+    return (isLive(seg, ctx.working) && ctx.working) + (at === 0 || ctx.now - at < FOLD ? "+" : "");
   }
 
   refresh(block, ctx) {

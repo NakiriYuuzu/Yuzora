@@ -319,10 +319,10 @@ export class Asks {
 
   // Whether row i is in the part of the card that is on screen. No Enter picks one that isn't.
   inView(p, i) {
-    const zoom = Number(settings().zoom) || 1, [view, all] = [this.scroll.viewport_size(), this.scroll.content_size()].map((s) => s.height / zoom);
+    const view = this.scroll.viewport_size().height, all = this.scroll.content_size().height;
     const foot = i === p.options.length || (p.kind !== "approval" && FOOT.includes(p.options[i].role));
     if (all <= view + 1 || (foot && !this.whole)) return true;
-    const from = this.scroll.offset().y / zoom;
+    const from = this.scroll.offset().y;
     if (foot) return from + view >= all - 8;
     const high = (k) => told(this, k, 40) + 2, own = this.write ? this.under : -1;
     const before = p.kind === "approval" ? p.options.map((_o, k) => k) : listedOf(p);

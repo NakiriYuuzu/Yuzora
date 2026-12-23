@@ -1,7 +1,7 @@
 # Yuzora 更新說明
 
 <!-- yuzora(L7): CHANGELOG.md 裡 Yuzora 每一筆的繁體中文版，版本、### New／### Fixed 標題與項目數都要一樣（App 依標題判斷 Fixed）。這裡沒有的版本，App 會改顯示 CHANGELOG.md 的英文。 -->
-## [0.1.12] - 2026-12-23
+## [0.1.12] - 2026-12-24
 
 ### New
 - **各 agent 的提問都能在聊天裡回答。** pi 擴充功能的提問現在也有卡片。卡片把完整的問題和選項分開顯示，複選、多頁和自行填寫的回答都支援 Claude Code、Codex、Antigravity 和 pi。

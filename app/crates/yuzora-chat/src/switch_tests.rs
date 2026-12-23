@@ -576,6 +576,17 @@ fn a_terminal_too_low_for_the_keys_changes_nothing() {
     assert_eq!(choices(&hub, "t1"), Err(LOW_LIST.into()));
 }
 
+/// Bug: after the first message Codex's levels have no "s": Enter takes one for the session, and the
+/// page was taken for one with its keys out of view.
+#[test]
+fn a_page_whose_enter_is_for_the_session_is_taken_with_enter() {
+    let (dir, hub, keys) = agent("nodefault", "agent=codex\nmodel=0\nnodefault=1");
+    choices(&hub, "t1").unwrap();
+    keys();
+    switch(&hub, "t1", &json!({"model": "GPT-6-Luna", "effort": "max"})).unwrap();
+    assert!(keys().ends_with(" enter") && has(&dir, "effort=max") && has(&dir, "default=0") && has(&dir, "at="));
+}
+
 /// Bug: with the name and Enter typed in one go Codex ran "/mo", and "del" stayed in its box.
 #[test]
 fn letters_that_come_late_stay_in_no_box() {

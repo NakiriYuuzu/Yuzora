@@ -2,7 +2,7 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
-## [0.1.12] - 2026-12-23
+## [0.1.12] - 2026-12-24
 
 ### New
 - **Answer every agent's questions in the chat.** Questions from pi's extensions now get a card too. Each card keeps the full question apart from its options, and several choices, several pages and your own words work with Claude Code, Codex, Antigravity and pi.
