@@ -1,0 +1,50 @@
+› Do not think, read files or run anything. Immediately call the BLOCKING tool tools.message_user_…
+  Worked for 39s • 12:31 AM
+
+
+› Do not think, read files or run anything. Immediately call the BLOCKING tool
+  tools.message_user__request_user_input through exec (never request_user_input_async) with exactly
+  these arguments, verbatim, including newlines: {"questions": [{"id": "color", "header": "Color",
+  "question": "Which color should the button use?", "options": [{"label": "Blue (Recommended)",
+  "description": "Matches the brand."}, {"label": "Green", "description": "Signals success."},
+  {"label": "Red", "description": "Signals danger."}]}]} After the answer, reply only: ok.
+
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› Do not read files or run anything, everything is decided. Reply at once with a two-step final
+  plan in a <proposed_plan> block: 1. create hello.txt containing hi 2. stop.
+
+
+• Proposed Plan
+
+
+  1. Create hello.txt containing hi.
+  2. Stop.
+
+
+  Worked for 1s • 12:32 AM
+
+
+› Run exactly this one command with sandbox_permissions "require_escalated" and justification
+  "Check that example.com answers": curl -sI https://example.com . Then reply only: ok.
+
+
+    ▸ Running curl -sI https://example.com
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Check that example.com answers
+
+  $ curl -sI https://example.com
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `curl -sI https://example.com` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

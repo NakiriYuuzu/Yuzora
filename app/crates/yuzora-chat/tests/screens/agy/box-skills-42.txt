@@ -1,0 +1,23 @@
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.2
+  someone@example.com
+  Gemini Helium (Low)
+  /private/tmp/yzs/cdag/aw
+
+
+ ┃ Introducing Gemini Helium
+ ┃ The next evolution of Gemini models
+ ┃ for efficient, fast tasks.
+ ┃ esc to dismiss
+──────────────────────────────────────────
+> /skills reload
+──────────────────────────────────────────
+> /skills  List available skills
+
+  ↑/↓ Navigate · enter Select · tab Comple
+esc to cancel   auto · Gemini Helium · low

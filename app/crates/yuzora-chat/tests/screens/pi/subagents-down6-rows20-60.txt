@@ -1,0 +1,20 @@
+ Understood.
+────────────────────────────────────────────────────────────
+
+Select subagent
+
+>
+
+  claude-code-writer [builtin] — Explicit file-writing
+Claude Code CLI mode; requires local authentication and
+trusted user settings/hooks
+  codex-exec [builtin] — Read-only one-shot analysis through
+the installed Codex CLI
+  codex-exec-writer [builtin] — Explicit workspace-writing
+one-shot execution through the installed Codex CLI
+  cursor-agent [builtin] — Read-only one-shot analysis
+through the installed Cursor CLI
+  cursor-agent-writer [builtin] — Explicit workspace-writing
+one-shot execution through the installed Cursor CLI
+→ delegate [builtin] — Lightweight subagent that inherits
+/tmp/work

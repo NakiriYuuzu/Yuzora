@@ -1,0 +1,40 @@
+
+❯ /skills
+  ⎿  No changes
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore the code and/or conversation to the point
+  before…
+
+    ↑ 7 more
+    Call the AskUserQuestion tool once with exa…
+    No code changes
+
+    Call the AskUserQuestion tool once with exa…
+    No code changes
+
+    Use the REPL tool to run the shell command:…
+    No code changes
+
+    /model
+    No code changes
+
+    /effort
+    No code changes
+
+    /output-style
+    No code changes
+
+    /agents
+    No code changes
+
+    /plugin
+    No code changes
+
+  ❯ (current)
+
+
+
+
+  enter to continue · esc to cancel

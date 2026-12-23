@@ -1,0 +1,49 @@
+› Do not think, read files or run anything. Immediat…
+    hours
+    2. Older clients cannot resume at all
+    - mobile clients also pause uploads in the
+    background
+    Given all of that, and assuming we ship this in
+    the next release without a server migration, which
+    behaviour should the client use by default when it
+    reconnects?
+    answer: Ask every time
+
+• ok
+
+  Worked for 24s • 12:30 AM
+
+
+› Do not think, read files or run anything.
+  Immediately call the BLOCKING tool
+  tools.message_user__request_user_input through exec
+  (never request_user_input_async) with exactly these
+  arguments, verbatim, including newlines:
+  {"questions": [{"id": "color", "header": "Color",
+  "question": "Which color should the button use?",
+  "options": [{"label": "Blue (Recommended)",
+  "description": "Matches the brand."}, {"label":
+  "Green", "description": "Signals success."},
+  {"label": "Red", "description": "Signals
+  danger."}]}, {"id": "size", "header": "Size",
+  "question": "How large should it be?", "options":
+  [{"label": "Small", "description": "Fits dense
+  toolbars."}, {"label": "Large", "description":
+  "Easier to tap."}]}, {"id": "icon", "header":
+  "Icon", "question": "Should it have an icon?",
+  "options": [{"label": "Yes", "description": "Adds a
+  leading icon."}, {"label": "No", "description":
+  "Text only."}]}]} After the answer, reply only: ok.
+
+
+
+  Question 3/3 (2 unanswered)
+  Should it have an icon?
+
+  › 1. Yes                Adds a leading icon.
+    2. No                 Text only.
+    3. None of the above  Optionally, add details in
+                          notes (tab)
+
+  tab to add notes | enter to submit all
+  ←/→ to navigate questions | esc to interrupt

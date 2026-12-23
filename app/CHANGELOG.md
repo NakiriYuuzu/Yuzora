@@ -2,6 +2,20 @@
 
 <!-- yuzora: Yuzora's entries sit above Herdr's, newest first; the app shows Yuzora's only. Herdr numbers its own releases. -->
 <!-- yuzora(L7): each Yuzora entry here has its Traditional Chinese twin in CHANGELOG.zh-TW.md: add a line to both. -->
+## [0.1.12] - 2026-12-24
+
+### New
+- **Answer every agent's questions in the chat.** Questions from pi's extensions now get a card too. Each card keeps the full question apart from its options, and several choices, several pages and your own words work with Claude Code, Codex, Antigravity and pi.
+- **One panel for model and effort.** Click the model name to choose both in the same place. The button shows what the agent confirmed, also when you choose in the agent's own list.
+- **The agents' other screens.** Screens such as Codex's `/config` show in the chat with their keys and a field for text. One the chat doesn't know shows as it is, with **Open the terminal**.
+- **Requests in full.** An approval shows the whole request and every option the agent offers. When part of it can't be shown, the options that allow it are off. Enter in an empty message box approves only an answer you moved to with the arrow keys, and a new card takes no answer for half a second.
+
+### Fixed
+- **Nothing you wrote is lost or sent twice.** Messages the agent hadn't read and answers it didn't take come back to the message box. When the agent is slow, the chat checks before it gives the text back.
+- **Each Codex pane shows its own conversation,** also with two in one folder. The pane stays empty until its conversation is known.
+- **Long questions and lists.** Paragraphs and numbered lists in a question no longer turn into options, and lists taller than their space scroll.
+- **The chat says when the agent has ended.** The conversation stays, with a way back to the terminal.
+
 ## [0.1.11] - 2026-12-21
 
 ### New

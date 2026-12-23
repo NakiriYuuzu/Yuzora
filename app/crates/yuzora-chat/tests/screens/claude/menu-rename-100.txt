@@ -1,0 +1,40 @@
+  ⎿  The /agents wizard has been removed.
+
+     Ask Claude to create or update subagents for you (e.g. "create a code-reviewer subagent that
+     ..."),
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+❯ /plugin
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /skills
+  ⎿  No changes
+
+❯ /export
+  ⎿  Export cancelled
+
+❯ /add-dir
+  ⎿  Did not add a working directory.
+
+❯ /fast
+  ⎿  Fast mode OFF
+
+❯ /diff
+  ⎿  The diff panel shows git changes — the current directory isn't in a git repository
+
+❯ /color
+  ⎿  Session color set to: pink
+
+❯ /rename
+  ⎿  Session renamed to: a-named-session-for-the-tests
+
+──────────────────────────────────────────────────────────────────── a-named-session-for-the-tests ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents · hold space to speak

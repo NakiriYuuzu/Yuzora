@@ -1,0 +1,40 @@
+     1 MCP tool · 8 agents · 3 memory files · 42 skills
+     /context all to expand
+
+❯ /output-style
+  ⎿  xxxxxx xxxxx: xxxxxxx
+
+     xxxxxxxxx xxxxxx:
+     - xxxxxxx (xxxxxxx)
+     - xxxxxxxxx: xxxxxx xxxxxxxx xxxxxxxxxxx, xxxxxxxxx xxxxxxxxxxxxx, xxx xxxxxxx xxxxxx xxxx
+       xxxxxxxx
+     - xxxxxxx: xxxxxx xxxxxxxx xxxxxxx, xxxxxxx xxxx xxxxxxx xxx xxxxxxxx xxxxxxxx xxx xxxxxxxxx
+     - xxxxxxxxxxx: xxxxxx xxxxxxxx xxx xxxxxxxxxxxxxx xxxxxxx xxx xxxxxxxx xxxxxxxx
+     - xxxxxxxx: xxxxxx xxxxxx xxx xxxx xxx xx xxxxx xxxxx xxxxxx xx xxxx xxx xxxxx-xx xxxxxxxx
+     - xxxxxx xxxxxx: xxxxxxxxxxxx xxxxxx xxxxxx xxx xxxxx xxxxxxxx
+     - xxxxx: xxxxxxxxxx xx xxxx xxxxxxxx xxxxxx xxxxxxx
+     - xxxx xxxxxxxxxx: xxxxx xxxxxxxx xxxx xxxx xxxxxx xxxxxxxxx
+     - xxxxxxxx xxxxxxx: xxxx xxxxxxxx xxxxxxxx xxx xxxxxxx xxxxxxxxxxx
+     - xxxxxxxxxx - xxxxx + xxxxx: xxxx xxxxxxxxxx xxxxxxxxxxxxx
+     - xxxxx xxxxx: xxxxxxxx xxxxxx xxx xxxxxx xxxxxxxxxxxx xxx xxxxxxxx
+     - xxx xxxxxxx: xxxxx xxxx xxxxxxxxxx xxxxxxxxxxxxx xxxx xxx
+     - xxxxx xxxxxxx: xxxxxxx xxxxx xxxxxxx xxxxx xxxxxx xxxxxxx
+     - xxxx xxxxxxxxxx: xxxxxxxxxx xxxx xxxx xxxxxxxxxxxx xxx xxxxx xxxxx
+
+     Usage: /output-style <style>
+
+❯ /agents
+  ⎿  The /agents wizard has been removed.
+
+     Ask Claude to create or update subagents for you (e.g. "create a code-reviewer subagent that
+     ..."),
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents · hold space to speak

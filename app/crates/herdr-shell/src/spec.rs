@@ -548,6 +548,8 @@ pub struct VirtualListSpec {
     sizes: Rc<Vec<gpui::Size<gpui::Pixels>>>,
     get_key: CallbackId,
     render_items: CallbackId,
+    // yuzora(chat): see [`Self::get_version`].
+    get_version: Option<CallbackId>,
 }
 
 impl VirtualListSpec {
@@ -557,6 +559,7 @@ impl VirtualListSpec {
         sizes: Rc<Vec<gpui::Size<gpui::Pixels>>>,
         get_key: CallbackId,
         render_items: CallbackId,
+        get_version: Option<CallbackId>,
     ) -> Self {
         Self {
             id,
@@ -564,7 +567,14 @@ impl VirtualListSpec {
             sizes,
             get_key,
             render_items,
+            get_version,
         }
+    }
+
+    /// yuzora(chat): resolves what an item is drawn from, as a string: an item
+    /// with the same key and version as in the last draw is not described again.
+    pub fn get_version(&self) -> Option<CallbackId> {
+        self.get_version
     }
 
     /// The name that pairs the list with a `Scrollbar`, and its GPUI identity.
@@ -864,6 +874,14 @@ impl SpecNode {
     pub fn children(&self) -> &[SpecId] {
         &self.children
     }
+}
+
+/// yuzora(chat): one item of a list that says what version each is; `root` is
+/// where it was described anew, or none if what was drawn last still holds.
+pub(crate) struct VersionedItem {
+    pub(crate) key: String,
+    pub(crate) version: String,
+    pub(crate) root: Option<SpecId>,
 }
 
 /// The descriptions one call to a virtualized list's item renderer produced.

@@ -1,0 +1,40 @@
+  ⎿  The /agents wizard has been removed.
+
+     Ask Claude to create or update subagents for you (e.g. "create a code-reviewer subagent that
+     ..."),
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+❯ /plugin
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /skills
+  ⎿  No changes
+
+❯ /export
+  ⎿  Export cancelled
+
+❯ /add-dir
+  ⎿  Did not add a working directory.
+
+❯ /fast
+  ⎿  Fast mode OFF
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Sandbox  Mode   Overrides   Config
+
+      Sandbox commands, with auto-allow
+      Sandbox commands, with regular permissions
+  ❯ ✔ No sandbox
+
+  Auto-allow mode: Commands will try to run in the sandbox automatically, and attempts to run
+  outside of the sandbox fallback to regular permissions. Explicit ask/deny rules are always
+  respected.
+
+  Learn more: https://code.claude.com/docs/en/sandboxing
+
+  ↓ to navigate · ←/→ to switch · esc to close

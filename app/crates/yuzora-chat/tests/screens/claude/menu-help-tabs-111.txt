@@ -1,0 +1,12 @@
+ ▝▝   ▝▝   /private/tmp/yzs/way/clwork
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help  General   Commands   Custom commands
+
+  ⌕ type to search
+
+  ❯ /add-dir                    Add a working directory
+
+  For more help: https://code.claude.com/docs/en/overview
+
+  ↓ to navigate · ←/→ to switch · esc to close

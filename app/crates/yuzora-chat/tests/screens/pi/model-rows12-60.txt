@@ -1,0 +1,12 @@
+ Bug report cancelled
+────────────────────────────────────────────────────────────
+
+Only showing models from configured providers. Use /login to
+add providers.
+
+>
+
+→ ✓ mock-a [mock] · default
+    mock-b [mock]
+
+/tmp/work

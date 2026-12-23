@@ -1,0 +1,37 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.2
+     ▀▀▀▀▀▀       redacted1@example.com (Example Plan )
+    ▀▀▀▀▀▀▀▀      Gemini Hydrogen (Low)
+   ▄▀▀    ▀▀▄     /tmp/yzk/agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Run exactly this shell command once with your shell tool and then reply only "ok": curl -s -o
+  out.txt https://example.com && wc -c out.txt
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+● Ran (curl -s -o out.txt https://example.com && wc -c out.txt) (ctrl+o to expand)
+
+> /help
+  ⎿  Exited /help command
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Switch Model
+
+  Search: neon
+          ────────────────────
+
+> Gemini Neon
+
+  Effort  ◂      ●━━━━━━━━━━●━━━━━━━━━━◉──────────○      ▸
+                low      medium      high       xhigh
+            Deeper reasoning for complex problems — slower but stronger
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Clear search
+
+                                                                accept-edits · Gemini Hydrogen · low

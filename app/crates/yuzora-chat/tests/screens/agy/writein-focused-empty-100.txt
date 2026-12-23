@@ -1,0 +1,38 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.2
+     ▀▀▀▀▀▀       redacted1@example.com (Example Plan )
+    ▀▀▀▀▀▀▀▀      Gemini Hydrogen (Low)
+   ▄▀▀    ▀▀▄     /tmp/yzk/agy/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with one single-select question "Which color?" and
+  options Red, Green, Blue. Do nothing else, and after the answer reply only "ok".
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run
+     /logout to sign in again.
+
+? Which color?
+> Green
+
+  ok
+
+────────────────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with one single-select question "Which colour now?"
+  and options Red, Green, Blue. Do nothing else, and after the answer reply only "ok".
+
+? Which colour now?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which colour now?
+
+  1. Red
+  2. Green
+  3. Blue
+> 4. Write-in...
+
+  ↑/↓ Navigate · enter Write-in · esc Skip
+esc to cancel                            auto · Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents

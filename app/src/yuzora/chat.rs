@@ -2,13 +2,15 @@
 //! yuzora_chat::serve_here. Diagram rendering still runs in an isolated child.
 
 use gpui::{
-    AnyElement, App, ElementId, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img,
-    px,
+    AnyElement, App, ElementId, Image, ImageFormat, ImageSource, Img, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, Refineable as _, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+    StyledImage as _, Window, div, img, px,
 };
 use herdr_shell::{ComponentArgs, HostError, HostModule, HostObject, HostValue};
 use std::process::Command;
 use std::sync::Arc;
+
+mod live;
 
 const NAME: &str = "yuzora:chat";
 
@@ -19,13 +21,33 @@ export function serveHere(): { port: number; token: string; pid: number; version
 /** Transcripts only supply opaque handles. Paths come from the local file picker. */
 export type ChatPicture = { handle: string } | { path: string };
 export function imageSize(image: ChatPicture): Promise<{ w: number, h: number } | null>;
-export const ChatImage: { new: (id: string, props: ChatPicture & { aspect: number; preview?: boolean }) => import("gpui-kit").NativeElement };
+/** A picture fitted in its box, never enlarged. `fit: "cover"` fills the box and crops; `radius` rounds its corners. */
+export const ChatImage: { new: (id: string, props: ChatPicture & { aspect: number; preview?: boolean; fit?: "cover"; radius?: number }) => import("gpui-kit").NativeElement };
+// What a live chat shows. Colors are hex, as in the theme. While `live` they move without the mod rendering;
+// not live, or when the system asks for less motion, they are still.
+/** A four-point spark that turns a quarter at a time, with a small `accent` one that winks beside it. */
+export const Spark: { new: (id: string, props: { size: number; color: string; accent?: string; live: boolean }) => import("gpui-kit").NativeElement };
+/** A ring that fades along its length, going round once in `period` ms (900). With three `colors` it is a
+ *  full ring of them instead, each running into the next. */
+export const Orbit: { new: (id: string, props: { size: number; color?: string; colors?: [string, string, string]; period?: number; live: boolean }) => import("gpui-kit").NativeElement };
+/** A dot that fades to `low` and back, once a second. With `to` it runs from `color` (top left) to that one. */
+export const Pulse: { new: (id: string, props: { size: number; color: string; to?: string; low: number }) => import("gpui-kit").NativeElement };
+/** One line of text in the font around it. While live, `highlight` sweeps across `base` (up to 40 characters).
+ *  For fixed words: each lit text stays in GPU memory, and after the first 64 a new one is drawn plain. */
+export const Shimmer: { new: (id: string, props: { text: string; size: number; base: string; highlight: string; live: boolean; weight?: number }) => import("gpui-kit").NativeElement };
+/** Points right, or down when `open`, and turns when that changes. */
+export const Chevron: { new: (id: string, props: { size: number; color: string; open: boolean }) => import("gpui-kit").NativeElement };
 "#;
 
 pub fn host_module() -> HostModule {
     HostModule::new(NAME)
         .declarations(DECLARATIONS)
         .component("ChatImage", chat_image)
+        .component("Spark", live::spark)
+        .component("Orbit", live::orbit)
+        .component("Pulse", live::pulse)
+        .component("Shimmer", live::shimmer)
+        .component("Chevron", live::chevron)
         .async_function("imageSize", |a| {
             let source = Source::from_props(a.get(0).ok_or_else(|| HostError::new("Missing chat picture"))?);
             // HostModule drives this future on GPUI's background executor.
@@ -117,11 +139,15 @@ fn chat_image(args: ComponentArgs<'_>, window: &mut Window, cx: &mut App) -> Any
         .filter(|r| (0.00001..=100000.).contains(r))
         .unwrap_or(1.) as f32;
     let id = SharedString::from(format!("chat-picture-{}", args.id()));
-    let fit = picture_fit(preview);
-    let image = match &source {
+    let radius = args.props().get("radius").and_then(HostValue::as_number);
+    let fit = picture_fit(preview, args.props().get("fit").and_then(HostValue::as_str));
+    let mut image = match &source {
         Source::Handle(handle) => transcript_image(args.id(), handle, aspect, fit, window, cx),
         Source::File(_) => yuzora_files::image::framed_component(args, window, cx, Some((aspect, fit))),
     };
+    if let (Some(radius), Some(image)) = (radius, image.downcast_mut::<Img>()) {
+        image.style().refine(&StyleRefinement::default().rounded(crate::settings::z(radius as f32)));
+    }
     if preview {
         return image;
     }
@@ -142,8 +168,12 @@ fn chat_image(args: ComponentArgs<'_>, window: &mut Window, cx: &mut App) -> Any
         .into_any_element()
 }
 
-fn picture_fit(preview: bool) -> ObjectFit {
-    if preview { ObjectFit::Contain } else { ObjectFit::ScaleDown }
+fn picture_fit(preview: bool, fit: Option<&str>) -> ObjectFit {
+    match fit {
+        Some("cover") => ObjectFit::Cover,
+        _ if preview => ObjectFit::Contain,
+        _ => ObjectFit::ScaleDown,
+    }
 }
 
 fn transcript_image(
@@ -208,11 +238,14 @@ mod tests {
         let small = size(DevicePixels(80), DevicePixels(50));
         let portrait = size(DevicePixels(600), DevicePixels(800));
         let wide = size(DevicePixels(960), DevicePixels(480));
-        let fit = super::picture_fit(false);
+        let fit = super::picture_fit(false, None);
         assert_eq!(fit.get_bounds(frame, small), Bounds::new(point(px(120.), px(75.)), size(px(80.), px(50.))));
         assert_eq!(fit.get_bounds(frame, portrait), Bounds::new(point(px(85.), px(0.)), size(px(150.), px(200.))));
         assert_eq!(fit.get_bounds(frame, wide), Bounds::new(point(px(0.), px(20.)), size(px(320.), px(160.))));
-        assert_eq!(super::picture_fit(true).get_bounds(frame, small), frame);
+        assert_eq!(super::picture_fit(true, None).get_bounds(frame, small), frame);
+        let thumb = Bounds::new(point(px(0.), px(0.)), size(px(16.), px(16.)));
+        let cover = super::picture_fit(false, Some("cover"));
+        assert_eq!(cover.get_bounds(thumb, wide), Bounds::new(point(px(-8.), px(0.)), size(px(32.), px(16.))));
         let preview = super::Source::Handle("opaque".into()).preview();
         assert_eq!((preview["width"].as_u64(), preview["height"].as_u64()), (Some(880), Some(620)));
     }

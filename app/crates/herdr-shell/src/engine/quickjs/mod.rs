@@ -3526,6 +3526,97 @@ impl ShellRuntime {
         }
     }
 
+    /// yuzora(chat): [`Self::render_virtual_items`] for a list that says what version
+    /// each item is: the renderer is called only for the runs of items `kept`
+    /// (key, version) doesn't answer true for.
+    pub(crate) fn render_changed_items(
+        self: &Rc<Self>,
+        (get_key, id, get_version): (CallbackId, CallbackId, CallbackId),
+        range: std::ops::Range<usize>,
+        kept: impl Fn(&str, &str) -> bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<(SpecArena, Vec<crate::spec::VersionedItem>)> {
+        let entry = self.callbacks.borrow().get(id)?;
+        let key_entry = self.callbacks.borrow().get(get_key)?;
+        let version_entry = self.callbacks.borrow().get(get_version)?;
+        if entry
+            .application
+            .as_ref()
+            .is_some_and(|application| !application.is_active())
+        {
+            return None;
+        }
+        let view = entry.live_view()?;
+        let policy = view
+            .as_ref()
+            .map(|view| view.read(cx).policy())
+            .unwrap_or_else(crate::policy::default);
+        let (_guard, generation) = scope::enter_with_application(
+            self,
+            window,
+            cx,
+            ScopePhase::Layout,
+            view,
+            policy,
+            entry.application.clone(),
+        );
+        scope::adopt(entry.registered_in);
+
+        let outer = std::mem::take(&mut *self.arena.borrow_mut());
+        let described = self.with_js(|ctx| {
+            let handler = entry.value.clone().restore(ctx)?;
+            let key_handler = key_entry.value.clone().restore(ctx)?;
+            let version_handler = version_entry.value.clone().restore(ctx)?;
+            let mut items = Vec::new();
+            let mut unique = HashSet::new();
+            for index in range.clone() {
+                let key: String = key_handler.call((index,))?;
+                if !unique.insert(key.clone()) {
+                    return Err(Exception::throw_type(
+                        ctx,
+                        &format!("virtual list get_key returned duplicate key `{key}` in one visible range"),
+                    ));
+                }
+                let version: String = version_handler.call((index,))?;
+                let kept = kept(&key, &version);
+                items.push((crate::spec::VersionedItem { key, version, root: None }, kept));
+            }
+            let mut at = 0;
+            while at < items.len() {
+                if items[at].1 {
+                    at += 1;
+                    continue;
+                }
+                let end = items[at..].iter().position(|item| item.1).map_or(items.len(), |n| at + n);
+                let payload = Object::new(ctx.clone())?;
+                payload.set("start", range.start + at)?;
+                payload.set("end", range.start + end)?;
+                let produced: Vec<Value> =
+                    handler.call((payload, context_object(ctx, ContextBinding::Call(generation))?))?;
+                if produced.len() != end - at {
+                    return Err(Exception::throw_type(
+                        ctx,
+                        "a virtual list's item renderer must return one element per item in the range it was given",
+                    ));
+                }
+                for (item, element) in items[at..end].iter_mut().zip(&produced) {
+                    item.0.root = Some(element_id(ctx, element)?);
+                }
+                at = end;
+            }
+            Ok(items.into_iter().map(|item| item.0).collect())
+        });
+        let arena = std::mem::replace(&mut *self.arena.borrow_mut(), outer);
+        match described {
+            Ok(items) => Some((arena, items)),
+            Err(error) => {
+                tracing::error!("error in virtual list item renderer: {error}");
+                None
+            }
+        }
+    }
+
     /// Draws one piece of a dock's chrome.
     ///
     /// The second call into script that runs on a frame's budget rather than an
@@ -6008,7 +6099,7 @@ globalThis.__gpui = (() => {
 
   const RANGE_HINT = "once per visible range, not once per item";
 
-  const virtualList = (build, name) => (id, item_count, item_sizes, get_key, render) => {
+  const virtualList = (build, name) => (id, item_count, item_sizes, get_key, render, get_version) => {
     const shape = name + "(id, item_count, item_sizes, get_key, render)";
     checkListArgs(shape, item_count, get_key, render, RANGE_HINT);
     if (Array.isArray(item_sizes) && item_sizes.length !== item_count) {
@@ -6017,7 +6108,8 @@ globalThis.__gpui = (() => {
           " items; pass one number for a uniform extent, or one per item",
       );
     }
-    return element(build(String(id), item_count, item_sizes, get_key, render));
+    // yuzora(chat): get_version, see the typings.
+    return element(build(String(id), item_count, item_sizes, get_key, render, get_version));
   };
 
   // `list` and `uniform_list`: GPUI's own lazy lists. Both cross the boundary
@@ -6152,6 +6244,12 @@ globalThis.__gpui = (() => {
       );
     }
     __apply(this.__id, "loop", [property, policy.from, policy.to, period, easing]);
+    return this;
+  };
+
+  // yuzora(chat): see the typings.
+  methods.isolate = function () {
+    __apply(this.__id, "isolate", []);
     return this;
   };
 
@@ -8619,6 +8717,7 @@ impl ShellRuntime {
             | "spring"
             | "frames"
             | "spin"
+            | "isolate"
             | "loop" => {
                 let bridged = args.values(method)?;
                 let name = match method {
@@ -8677,6 +8776,7 @@ impl ShellRuntime {
                     "spring" => "spring",
                     "frames" => "frames",
                     "spin" => "spin",
+                    "isolate" => "isolate",
                     "loop" => "loop",
                     "href" => "href",
                     "drag_paths" => "drag_paths",
@@ -9361,15 +9461,16 @@ fn register_item_callbacks(
     get_key: ItemKeyResolver,
     render: ItemRenderer,
 ) -> (CallbackId, CallbackId) {
-    let entry = |value| {
-        store.callbacks.borrow_mut().push(CallbackEntry {
-            value,
-            view: scope::current_view().map(|view| view.downgrade()),
-            application: scope::current_application_generation(),
-            registered_in: scope::current_generation(),
-        })
-    };
-    (entry(get_key.0), entry(render.0))
+    (register_item_callback(store, get_key.0), register_item_callback(store, render.0))
+}
+
+fn register_item_callback(store: &Rc<ShellRuntime>, value: Persistent<Function<'static>>) -> CallbackId {
+    store.callbacks.borrow_mut().push(CallbackEntry {
+        value,
+        view: scope::current_view().map(|view| view.downgrade()),
+        application: scope::current_application_generation(),
+        registered_in: scope::current_generation(),
+    })
 }
 
 /// `v_virtual_list` and `h_virtual_list`.
@@ -9393,7 +9494,8 @@ fn virtual_list_constructor(
                   count: usize,
                   extents: ItemExtents,
                   get_key: ItemKeyResolver,
-                  render: ItemRenderer|
+                  render: ItemRenderer,
+                  get_version: Option<ItemKeyResolver>|
                   -> JsResult<SpecId> {
                 let store = guard_lazy_list(&ctx, &runtime, count)?;
 
@@ -9451,6 +9553,7 @@ fn virtual_list_constructor(
                 };
 
                 let (get_key, callback) = register_item_callbacks(&store, get_key, render);
+                let get_version = get_version.map(|resolve| register_item_callback(&store, resolve.0));
                 Ok(store.push_node(Component::VirtualList(Rc::new(
                     crate::spec::VirtualListSpec::new(
                         id,
@@ -9458,6 +9561,7 @@ fn virtual_list_constructor(
                         Rc::new(sizes),
                         get_key,
                         callback,
+                        get_version,
                     ),
                 ))))
             },
@@ -10026,20 +10130,14 @@ fn async_context_object<'js>(ctx: Ctx<'js>) -> JsResult<Object<'js>> {
 /// by the members — so `Object.keys(cx)` still shows nothing but methods and a
 /// generation cannot be forged.
 fn context_object<'js>(ctx: &Ctx<'js>, binding: ContextBinding) -> JsResult<Object<'js>> {
-    let object = Object::new(ctx.clone())?;
-
     let module: Object = ctx.globals().get("__gpui")?;
     let members: Function = module.get("__context_members")?;
     let check = Func::from({
         let binding = binding.clone();
         move |ctx: Ctx<'_>| -> JsResult<()> { binding.check(&ctx) }
     });
-    let members: Object = members.call((check,))?;
-    for name in members.keys::<String>() {
-        let name = name?;
-        let member: Value = members.get(&name as &str)?;
-        object.set(name, member)?;
-    }
+    // yuzora(chat): the members come as an object of their own each time, so it is `cx` itself.
+    let object: Object = members.call((check,))?;
     let notify_binding = binding.clone();
     let stop_binding = binding.clone();
     object.set(

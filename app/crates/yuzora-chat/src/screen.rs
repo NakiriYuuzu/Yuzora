@@ -6,16 +6,28 @@
 use crate::parse::strip_number;
 use serde_json::{Value, json};
 
-mod picker;
+mod agy;
+mod claude;
+mod codex;
+#[cfg(test)]
+pub(crate) mod corpus_tests;
+pub(crate) mod dialog;
+#[cfg(test)]
+mod fuzz_tests;
+mod pi;
 #[cfg(test)]
 mod picker_tests;
+
+use crate::agent::Agent;
+use crate::chat::Waiting;
+use dialog::{Dialog, Form, outdent};
+use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 const SPINNER: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷";
 /// Claude Code's spinner glyphs; it keeps one on its last line after a turn too ("✻ Brewed for 4s").
 const STARS: &str = "✻✳✢✶✽·*";
 const MAX_PANEL: usize = 60;
-/// The most options a question card shows: 1–9 answer them.
-const MAX_ANSWERS: usize = 9;
 
 fn is_rule(l: &str) -> bool {
     l.trim_start().chars().take_while(|&c| c == '─' || c == '━' || c == '▔').count() >= 10
@@ -32,7 +44,14 @@ fn screen_lines(screen: &str) -> Vec<&str> {
 }
 
 /// What starts an input line, or a menu's selected option.
-const MARKS: [char; 3] = ['>', '❯', '›'];
+const MARKS: [char; 4] = ['>', '❯', '›', '»'];
+
+/// A row of dots an agent animates over its screen, or over a part of it (Codex as it starts with a
+/// new model), as the empty cells it covers.
+fn undotted(screen: &str) -> Cow<'_, str> {
+    let dot = |c| ('\u{2800}'..='\u{28ff}').contains(&c);
+    if screen.contains(dot) { screen.replace(dot, " ").into() } else { screen.into() }
+}
 
 /// Where the input box starts, near the bottom: a rule over a "> " / "❯ " line (agy,
 /// Claude Code), a "›" line that isn't a numbered choice (Codex), or the upper of the
@@ -40,19 +59,131 @@ const MARKS: [char; 3] = ['>', '❯', '›'];
 fn input_box(lines: &[&str]) -> usize {
     let n = lines.len();
     let near = |k: usize| n.saturating_sub(k)..n;
-    if let Some(i) =
-        near(14).rev().find(|&i| i + 1 < n && is_rule(lines[i]) && lines[i + 1].trim_start().starts_with(MARKS))
-    {
+    if let Some(i) = near(14).rev().find(|&i| {
+        let marked = |i: usize| lines[i].trim_start().starts_with(MARKS);
+        scrolled(lines[i]).is_some() || i + 1 < n && is_rule(lines[i]) && marked(i + 1)
+    }) {
+        return i;
+    }
+    if let Some((i, _)) = codex_box(lines) {
         return i;
     }
     if let Some(i) = near(8).rev().find(|&i| {
-        let Some(rest) = lines[i].trim_start().strip_prefix('›') else { return false };
+        // "»" at its ultra effort.
+        let Some(rest) = lines[i].trim_start().strip_prefix(['›', '»']) else { return false };
         strip_number(rest) == rest.trim_start()
     }) {
         return i;
     }
     let rules: Vec<usize> = near(14).filter(|&i| is_rule(lines[i])).collect();
     if rules.len() >= 2 { rules[rules.len() - 2] } else { n }
+}
+
+/// Codex's input box: from its mark to the rows under it. Which rows those are is the person's choice
+/// (their status line, or none) and the pane's width, so only the shape tells: the mark in the first
+/// column, the box's other rows indented under it, an empty row, then rows that aren't a dialog's keys.
+fn codex_box(lines: &[&str]) -> Option<(usize, usize)> {
+    let end = lines.iter().rposition(|l| !l.trim().is_empty())? + 1;
+    let top = lines[..end].iter().rposition(|l| l.starts_with(['›', '»']))?;
+    if beside(lines).is_some() {
+        return None;
+    }
+    let foot = last_block(&lines[..end]);
+    // In a pane too low for the empty row its status line is what tells; a long draft takes that too.
+    let foot = if top < foot {
+        foot
+    } else if let Some(i) = lines[top..end].iter().position(|l| l.contains(" window · ")) {
+        top + i
+    } else {
+        let (_, text) = lines[top].split_at(lines[top].chars().next()?.len_utf8());
+        Some(end).filter(|_| strip_number(text) == text.trim_start())?
+    };
+    // The row over a question is the message that led to it. "Question 1/3" is its heading; a message
+    // that answers "Question 1: yes" isn't one.
+    let asks = |l: &&str| {
+        let count = l.trim_start().strip_prefix("Question ").and_then(|l| l.split_whitespace().next()?.split_once('/'));
+        count.is_some_and(|(at, all)| [at, all].iter().all(|n| n.parse::<usize>().is_ok()))
+    };
+    if lines[top..end].iter().any(asks) && lines[top..end].iter().any(|l| dialog::numbered(l, 2).is_some()) {
+        return None;
+    }
+    let own = lines[top + 1..end].iter().all(|l| l.trim().is_empty() || l.starts_with("  "));
+    // Cut short, a panel's keys end in its way out: "↑/↓/j/k  c all  esc".
+    let keys = codex::hints(&lines[..end]).is_some() || lines[end - 1].trim_end().ends_with(" esc");
+    // The arrow at the end of its first row says that a draft has more over it; a dialog has none there.
+    // In a pane that low it has no status line.
+    if keys && lines[top].ends_with("  ↑") {
+        return own.then_some((top, end));
+    }
+    (own && !keys).then_some((top, foot))
+}
+
+/// The column of the line Codex draws between its conversation and a view beside it (/diff), which has
+/// the keys then. The line crosses the input box and what is under it.
+fn beside(lines: &[&str]) -> Option<usize> {
+    let top = lines.iter().rposition(|l| l.starts_with(['›', '»']))?;
+    let cols = |l: &str| l.match_indices('│').map(|(i, _)| dialog::width(&l[..i])).collect::<Vec<_>>();
+    let rows: Vec<Vec<usize>> = lines[top..].iter().map(|l| cols(l)).collect();
+    let across = |col: &&usize| **col > 2 && rows.iter().all(|r| r.contains(col));
+    rows.first()?.iter().find(across).copied().filter(|_| rows.len() > 2)
+}
+
+/// The rows of the agent's input box, when it is on the screen and nothing is in its place.
+pub(crate) fn composer(agent: Agent, lines: &[&str]) -> Option<(usize, usize)> {
+    match agent {
+        Agent::Codex => return codex_box(lines),
+        Agent::Pi => return pi::composer(lines),
+        Agent::Claude | Agent::Agy => {}
+    }
+    let rules: Vec<usize> = (0..lines.len()).filter(|&i| full_rule(lines[i])).collect();
+    // What scrolled out of a long draft has the mark with it.
+    let marked = |i: usize| lines[i + 1].starts_with(['>', '❯', '!', '#', '&']) || scrolled(lines[i]) == Some('↑');
+    // Under a message's own rule, shorter than the pane, "> " quotes something.
+    let whole = |w: &[usize]| {
+        agent != Agent::Agy || lines[w[0]].chars().count() >= lines[w[1]].chars().filter(|&c| c == '─').count()
+    };
+    let box_ = |w: &[usize]| w[0] + 1 < w[1] && marked(w[0]) && whole(w);
+    let [.., last] = rules[..] else { return None };
+    let bottom = lines.iter().rposition(|l| !l.is_empty());
+    // In a pane too low for the box its lower rule is off the screen.
+    let under = lines.get(last + 1).is_some_and(|l| l.starts_with(['❯', '!']));
+    if scrolled(lines[last]) == Some('↑') || agent == Agent::Claude && under {
+        return Some((last + 1, lines.len()));
+    }
+    let mut pairs = rules.windows(2).rev();
+    let pair = pairs.next().filter(|w| box_(w));
+    // A named session of Claude Code has one more rule under everything.
+    let pair = pair.or_else(|| pairs.next().filter(|w| Some(last) == bottom && box_(w)));
+    match pair {
+        Some(pair) => Some((pair[0] + 1, pair[1])),
+        // Over agy's status line there is always the box's lower rule: the upper one is off the screen.
+        None => (agent == Agent::Agy && Some(last + 1) == bottom).then_some((0, last)),
+    }
+}
+
+/// What the agent's input box holds, the rows of it that show; None where no box does. A hint the CLI
+/// writes in an empty one is part of it, except those that are always the same.
+pub(crate) fn typed(agent: Agent, screen: &str) -> Option<String> {
+    let screen = undotted(screen);
+    let lines: Vec<&str> = screen_lines(&screen).into_iter().map(str::trim_end).collect();
+    let (top, end) = composer(agent, &lines)?;
+    let rows = lines[top..end].iter().enumerate().map(|(i, l)| match (i, agent) {
+        (0, Agent::Codex) => l.trim_start_matches(MARKS).trim_end_matches('↑').trim(),
+        (0, Agent::Claude | Agent::Agy) => l.trim_start_matches(MARKS).trim(),
+        _ => l.trim(),
+    });
+    let text = rows.collect::<Vec<_>>().join("\n").trim().to_owned();
+    let hint = match agent {
+        Agent::Codex => text == "Ask Codex to do anything",
+        Agent::Agy => text.ends_with("(shift+tab to cycle)"),
+        _ => false,
+    };
+    if hint {
+        return Some(String::new());
+    }
+    // agy says it in the box, in the place of what was typed.
+    let unknown = text.strip_prefix("Unknown command: ").filter(|_| agent == Agent::Agy);
+    Some(unknown.map_or_else(|| text.clone(), str::to_owned))
 }
 
 /// A path pasted separately becomes an attachment in the CLI's own editor.
@@ -73,8 +204,13 @@ pub fn images(screen: &str) -> usize {
 fn animates(l: &str) -> bool {
     // pi draws it inside a rule: "── ⠋ Working ───".
     let t = l.trim().trim_matches(|c| c == '─' || c == '━').trim();
-    // "✻ Brewing… (3s)" works; "✻ Brewed for 4s · done 11:09 PM" is a turn that ended.
-    if led_by(t, SPINNER) || (led_by(t, STARS) && t.contains('…')) || t.contains("esc to interrupt") {
+    // "✻ Brewing… (3s)" works; "✻ Brewed for 4s · done 11:09 PM" is a turn that ended. Codex:
+    // "• Working (3s • esc to interrupt)", in the first column; a reply can quote it further in.
+    let own = |s: &str| s.contains("esc to interrupt)") && s.starts_with(|c: char| c.is_ascii_digit() || c == 'e');
+    if led_by(t, SPINNER)
+        || (led_by(l, STARS) && t.contains('…'))
+        || (led_by(l, "•◦") && t.split_once('(').is_some_and(|(_, s)| own(s)))
+    {
         return true;
     }
     // Claude Code's tool line: "  Running curl to fetch the page · 9s".
@@ -92,103 +228,250 @@ pub fn working(screen: &str) -> bool {
     lines[..end].iter().rev().filter(|l| !l.trim().is_empty() && !is_rule(l)).take(4).any(|l| animates(l))
 }
 
-fn closes(l: &str) -> bool {
-    let t = l.to_lowercase();
-    t.contains("esc close")
-        || t.contains("esc to close")
-        || t.contains("esc to go back")
-        // Claude Code's /config while its search box holds text: "↓ to navigate · … · esc to clear".
-        || (t.contains("esc to clear") && t.contains("to navigate"))
+/// What waits on the screen, over or in place of the input box.
+#[derive(Debug)]
+pub(crate) enum Shown {
+    Nothing,
+    Asked(Box<Dialog>),
+    Panel(Value),
 }
 
-/// A panel the agent opened (/usage, /status, /config, …): {lines, hint}. It ends in a key
-/// hint that names Esc to close it; it starts after a rule or a run of empty lines.
-pub fn panel(screen: &str) -> Value {
-    let lines = screen_lines(screen);
-    let filled: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].trim().is_empty()).collect();
-    let Some(&hint_at) = filled.iter().rev().take(6).find(|&&i| closes(lines[i])) else { return Value::Null };
-    panel_at(&lines, hint_at)
+impl Shown {
+    /// As the state the chat shows: (a dialog, a panel), at most one.
+    pub fn json(self) -> (Value, Value) {
+        match self {
+            Shown::Nothing => (Value::Null, Value::Null),
+            Shown::Asked(d) => (d.json(), Value::Null),
+            Shown::Panel(p) => (Value::Null, p),
+        }
+    }
+
+    fn asked(d: Dialog) -> Shown {
+        Shown::Asked(Box::new(d))
+    }
+
+    /// A screen the CLI put over its input box and no grammar reads: its rows and its key hint. Its id
+    /// is its title, which stays while the cursor, a counter or a search moves; without a title, none.
+    fn panel(rows: &[&str], hint: &str) -> Shown {
+        let title =
+            rows.iter().find(|l| !l.trim().is_empty()).and_then(|l| dialog::cells(l.trim()).0.split(" (").next());
+        let title = title.filter(|t| {
+            t.starts_with(char::is_alphabetic) && dialog::cue(t).is_none() && dialog::searched(t).is_none()
+        });
+        let id = title.map(|t| {
+            let mut h = DefaultHasher::new();
+            t.chars().filter(|c| !c.is_ascii_digit()).collect::<String>().hash(&mut h);
+            format!("{:016x}", h.finish())
+        });
+        let rows = outdent(&rows[rows.len().saturating_sub(MAX_PANEL)..]);
+        if rows.is_empty() {
+            return Shown::Nothing;
+        }
+        let mut panel = json!({"lines": rows, "hint": hint});
+        if let Some(id) = id {
+            panel["id"] = json!(id);
+        }
+        Shown::Panel(panel)
+    }
+
+    /// A screen no reader knows: its rows, with keys and a line to type in.
+    pub(crate) fn raw(rows: &[&str]) -> Shown {
+        let filled = rows.iter().filter(|l| !l.trim().is_empty()).count();
+        let mut shown = Shown::panel(rows, "");
+        if let Shown::Panel(p) = &mut shown {
+            p["raw"] = json!(true);
+            if p["lines"].as_array().map_or(0, |l| l.iter().filter(|l| **l != "").count()) < filled {
+                p["cut"] = json!(true);
+            }
+        }
+        shown
+    }
+
+    fn set(mut self, key: &str, value: Value) -> Shown {
+        if let Shown::Panel(p) = &mut self {
+            p[key] = value;
+        }
+        self
+    }
+
+    /// A panel with a line to type in, and what is in it.
+    fn typing(self, text: &str) -> Shown {
+        self.set("typing", json!({"text": text}))
+    }
+
+    /// It is, or may be, a request or a question: an empty Enter must not answer it.
+    pub(crate) fn asks(self) -> Shown {
+        self.set("asks", json!(true))
+    }
+
+    /// The row of its `lines` the CLI has marked; None when that one is out of view.
+    pub(crate) fn sel(self, at: Option<usize>) -> Shown {
+        self.set("sel", json!(at))
+    }
+
+    /// The same, found by how the CLI marks it: the last such row.
+    pub(crate) fn cursor(self, marked: impl Fn(&str) -> bool) -> Shown {
+        let Shown::Panel(p) = &self else { return self };
+        let at = p["lines"].as_array().and_then(|l| l.iter().rposition(|l| l.as_str().is_some_and(&marked)));
+        self.sel(at)
+    }
 }
 
-/// What the screen shows over the input box: (a question, a panel), at most one of them.
-/// A menu Esc closes (/config, /usage) is a panel, not a question: its options are
-/// settings, not answers. So is a menu longer than 1–9 can answer (a session picker):
-/// it shows as the screen does, with the keys to move in it.
-pub fn live(screen: &str) -> (Value, Value) {
-    if (screen.contains("Choose how you want to use Codex") && screen.contains("Sign in with"))
-        || screen.trim_end().lines().next_back().is_some_and(|l| l.trim() == "Not logged in · run /login")
-        || screen
-            .lines()
-            .any(|l| matches!(l.trim(), "Select login method:" | "Select login method" | "Choose a login method"))
-    {
-        return (Value::Null, json!({"auth":true}));
+/// What an agent's screen asks for, as the state the chat shows.
+#[cfg(test)]
+pub fn live(agent: Option<Agent>, screen: &str, waiting: &Waiting, blocked: bool) -> (Value, Value) {
+    read(agent, screen, waiting, blocked).json()
+}
+
+/// The dialog an agent's screen shows. `waiting` is what its transcript has open: the question's
+/// text comes from it, the screen gives the cursor, the ticks and the page. `blocked` is herdr-core's word
+/// that the agent waits. Nothing means that its input box is there and free: any other screen that no
+/// reader knows shows as it is.
+pub(crate) fn read(agent: Option<Agent>, screen: &str, waiting: &Waiting, blocked: bool) -> Shown {
+    let Some(agent) = agent else { return Shown::Nothing };
+    let screen = &*match agent {
+        Agent::Codex => undotted(screen),
+        _ => screen.into(),
+    };
+    let lines: Vec<&str> = screen_lines(screen).into_iter().map(str::trim_end).collect();
+    let lines = &lines[..lines.iter().rposition(|l| !l.is_empty()).map_or(0, |i| i + 1)];
+    if lines.is_empty() {
+        return Shown::Nothing;
     }
-    if let Some(picker) = picker::read(screen) {
-        return (picker, Value::Null);
-    }
-    if screen.contains("No matching models") && screen.contains("Ctrl+S to set as default") {
-        return (Value::Null, json!({"lines":["No matching models"],"hint":"Esc to close"}));
-    }
-    let shown = panel(screen);
-    if !shown.is_null() {
-        if let Some((remaining, _)) = context(screen) {
-            return (Value::Null, json!({"remaining": remaining}));
+    let shown = match agent {
+        Agent::Claude => claude::read(lines, waiting),
+        Agent::Codex => codex::read(lines, waiting),
+        Agent::Pi => pi::read(lines, waiting),
+        Agent::Agy => match context(agent, screen) {
+            Some((remaining, _)) => Shown::Panel(json!({"remaining": remaining})),
+            None => agy::read(lines, waiting),
+        },
+    };
+    let shown = match shown {
+        // A list with nothing over it may be a draft of one, in a pane too low for Codex's status line.
+        Shown::Asked(d) if agent == Agent::Codex && d.kind == "menu" && d.q.is_empty() && d.header.is_empty() => {
+            Shown::Nothing
         }
-        return (Value::Null, shown);
+        shown => shown,
+    };
+    let open = !waiting.asks.is_empty() || !waiting.calls.is_empty();
+    if !open && signs_in(agent, &shown, lines) {
+        // A list of ways to sign in can be left; a CLI that can't start without one can't.
+        let closes = agent == Agent::Pi || lines.iter().rev().take(8).any(|l| l.to_lowercase().contains("esc"));
+        return Shown::Panel(if closes { json!({"auth": true, "closes": true}) } else { json!({"auth": true}) });
     }
-    let asked = prompt(screen);
-    if asked["options"].as_array().is_none_or(|o| o.len() <= MAX_ANSWERS) {
-        return (asked, Value::Null);
-    }
-    let lines = screen_lines(screen);
-    let end = input_box(&lines);
-    let filled: Vec<usize> = (0..end).filter(|&i| !lines[i].trim().is_empty()).collect();
-    match filled.iter().rev().take(4).find(|&&i| hint(lines[i])) {
-        Some(&hint_at) => (Value::Null, panel_at(&lines, hint_at)),
-        None => (asked, Value::Null),
+    // A free input box is where the answer goes: agy is "blocked" on every plan it finished.
+    let free = || {
+        let held = agent == Agent::Agy && lines.last().is_some_and(|l| l.contains("needs you"));
+        composer(agent, lines).is_some() && !held
+    };
+    let shown = match (shown, waiting.asks.iter().rfind(|a| a.via_message)) {
+        (Shown::Nothing, _) if !free() => match beside(lines).filter(|_| agent == Agent::Codex) {
+            Some(col) => {
+                let view: Vec<String> = lines.iter().map(|l| dialog::cut(l, col + 1, usize::MAX)).collect();
+                Shown::raw(&view.iter().map(String::as_str).collect::<Vec<_>>())
+            }
+            None => Shown::raw(lines),
+        },
+        (Shown::Nothing, Some(ask)) => Shown::asked(Dialog::unseen(ask, Form::Message, None)),
+        (shown, _) => shown,
+    };
+    match shown {
+        Shown::Panel(p) if (open || blocked) && p["raw"] == true => Shown::Panel(p).asks(),
+        shown => shown,
     }
 }
 
-/// The panel whose key hint is on line hint_at: the lines over it, up to a rule or a run of
-/// empty lines.
-fn panel_at(lines: &[&str], hint_at: usize) -> Value {
-    let mut top = hint_at;
-    let mut blank = 0;
-    while top > 0 && hint_at - top < MAX_PANEL {
-        let l = lines[top - 1];
-        if is_rule(l) {
-            break;
-        }
-        blank = if l.trim().is_empty() { blank + 1 } else { 0 };
-        if blank >= 3 {
-            break;
-        }
-        top -= 1;
+/// Whether what shows is the CLI's own sign-in, by its title: a question or a list may have an answer
+/// or a row that names one.
+fn signs_in(agent: Agent, shown: &Shown, lines: &[&str]) -> bool {
+    const TITLES: [&str; 4] = [
+        "Select login method",
+        "Choose a login method",
+        "Select authentication method",
+        "Choose how you want to use Codex",
+    ];
+    let title = |l: &str| TITLES.contains(&l.trim().trim_end_matches([':', '.']));
+    // Codex asks before there is a conversation, on a page of its own.
+    let page = || !lines.iter().any(|l| l.starts_with(['•', '›', '»'])) && lines.iter().any(|l| title(l));
+    match shown {
+        _ if agent == Agent::Codex => page(),
+        Shown::Nothing => lines.last().is_some_and(|l| l.trim() == "Not logged in · run /login"),
+        Shown::Asked(d) => title(&d.q),
+        Shown::Panel(p) => p["lines"][0].as_str().is_some_and(|l| l == "Login" || title(l)),
     }
-    let body: Vec<String> = lines[top..hint_at].iter().map(|l| l.trim_end().to_string()).collect();
-    let first = body.iter().position(|l| !l.trim().is_empty()).unwrap_or(body.len());
-    let last = body.iter().rposition(|l| !l.trim().is_empty()).map_or(first, |i| i + 1);
-    let indent = body[first..last].iter().filter(|l| !l.trim().is_empty()).map(|l| depth(l)).min().unwrap_or(0);
-    let shown: Vec<String> = body[first..last].iter().map(|l| l.chars().skip(indent).collect()).collect();
-    if shown.is_empty() {
-        return Value::Null;
+}
+
+/// Whether a row is a rule the CLI drew from the first column, not one inside a panel or a reply.
+fn full_rule(l: &str) -> bool {
+    l.starts_with(['─', '▔']) && is_rule(l) || scrolled(l).is_some()
+}
+
+/// "─── ↑ 3 more ───": the rule of an input box that holds more than it shows, and which way.
+fn scrolled(l: &str) -> Option<char> {
+    let inner = l.strip_prefix("───")?.strip_suffix('─')?.trim_matches('─').trim();
+    scroll_marker(inner).filter(|_| inner.ends_with(" more"))
+}
+
+/// The rows of `rows` at its end that are not empty.
+fn last_block(rows: &[&str]) -> usize {
+    rows.iter().rposition(|l| l.trim().is_empty()).map_or(0, |i| i + 1)
+}
+
+/// "(3/14)" under a list: the cursor's place and how many there are.
+fn counter(line: &str) -> Option<(usize, usize)> {
+    let (pos, total) = line.trim().strip_prefix('(')?.strip_suffix(')')?.split_once('/')?;
+    let (pos, total) = (pos.parse().ok()?, total.parse().ok()?);
+    // "(0/0)" is a list with nothing in it.
+    ((pos > 0 || total == 0) && pos <= total).then_some((pos, total))
+}
+
+/// "↑ 3 more", or the arrow alone: rows a list has out of view.
+fn scroll_marker(line: &str) -> Option<char> {
+    let line = line.trim();
+    let arrow = line.chars().next()?;
+    (matches!(arrow, '↑' | '↓') && (line.len() == arrow.len_utf8() || line.ends_with(" more"))).then_some(arrow)
+}
+
+/// A scale with a marker over the active one of its labels: the labels, and which.
+fn track(lines: &[&str]) -> Option<(Vec<String>, usize)> {
+    let (bar, labels) = lines.windows(2).find_map(|w| {
+        let col = w[0].chars().position(|c| matches!(c, '◉' | '▲'))?;
+        Some((col, w[1]))
+    })?;
+    let mut options: Vec<(usize, String)> = Vec::new();
+    let mut word = false;
+    for (col, c) in labels.chars().enumerate() {
+        match (c.is_whitespace(), word) {
+            (false, true) => options.last_mut()?.1.push(c),
+            (false, false) => options.push((col, c.to_string())),
+            _ => {}
+        }
+        word = !c.is_whitespace();
     }
-    json!({"lines": shown, "hint": lines[hint_at].trim()})
+    // On a wide screen the hint of a second control shares the row: "tab to toggle".
+    let end = options.iter().position(|(_, s)| s.eq_ignore_ascii_case("tab")).unwrap_or(options.len());
+    options.truncate(end);
+    let sel = (0..options.len()).min_by_key(|&i| bar.abs_diff(options[i].0 + options[i].1.chars().count() / 2))?;
+    Some((options.into_iter().map(|(_, s)| s).collect(), sel))
 }
 
 // Claude reserves an auto-compact buffer, so prefer the reported free space
 // over subtracting tokens from a presumed model limit. agy uses a scrollable
 // panel. Never read an unrelated percentage in a reply or the plan quota.
-fn context(screen: &str) -> Option<(f64, f64)> {
-    let block = if let Some((_, rest)) = screen.rsplit_once("└ Context Usage") {
-        rest.lines().any(closes).then_some(rest)?
-    } else {
-        let (_, rest) = screen.rsplit_once("❯ /context")?;
-        let block = rest.split("──────────").next()?;
-        if !block.contains("Context usage") || block.contains("\n❯ ") {
-            return None;
+fn context(agent: Agent, screen: &str) -> Option<(f64, f64)> {
+    let block = match agent {
+        Agent::Agy => {
+            let (_, rest) = screen.rsplit_once("└ Context Usage")?;
+            // With the input box under it, it is quoted.
+            let quoted = rest.lines().any(|l| full_rule(l.trim_end()));
+            Some(rest).filter(|r| r.to_lowercase().contains("esc close") && !quoted)?
         }
-        block
+        Agent::Claude => {
+            let block = screen.rsplit_once("❯ /context")?.1.split("──────────").next()?;
+            Some(block).filter(|b| b.contains("Context usage") && !b.contains("\n❯ "))?
+        }
+        Agent::Codex | Agent::Pi => return None,
     };
     let limit = block.split_whitespace().find_map(|token| {
         let (used, win) = token.split_once('/')?;
@@ -211,29 +494,39 @@ fn number(s: &str) -> Option<f64> {
     num.parse::<f64>().ok().map(|v| v * mul).filter(|v| v.is_finite() && *v > 0.0)
 }
 
+/// pi's "6.7%/400k", or "?/400k" right after a compaction: the share in use, if it is known, and the window.
+fn share(tok: &str) -> Option<(Option<f64>, f64)> {
+    let (used, win) = tok.split_once('/')?;
+    let used = match used {
+        "?" => None,
+        _ => Some(used.strip_suffix('%')?.parse::<f64>().ok().filter(|p| p.is_finite() && *p >= 0.0)?),
+    };
+    Some((used, number(win)?))
+}
+
 /// The context window as the agent's own footer shows it: {ctxPct, win}.
 /// pi: "6.7%/400k (auto)". Codex: "451K window · Context 100% left · weekly 0% left".
 pub fn usage(screen: &str) -> Value {
-    let lines = screen_lines(screen);
+    let screen = undotted(screen);
+    let lines = screen_lines(&screen);
     let mut out = serde_json::Map::new();
     // Footers only: the input box and the rows under it, so a percentage in a reply never reads as one.
     let footer = &lines[input_box(&lines)..];
     let l = footer[footer.len().saturating_sub(7)..].iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
-    for tok in l.split_whitespace() {
-        if let Some((p, w)) = tok.split_once("%/")
-            && let (Ok(p), Some(w)) = (p.parse::<f64>(), number(w))
-            && p.is_finite()
-            && p >= 0.0
-        {
-            out.insert("ctxPct".into(), json!(p));
-            out.insert("win".into(), json!(w));
+    for (used, win) in l.split_whitespace().filter_map(share) {
+        if let Some(used) = used {
+            out.insert("ctxPct".into(), json!(used));
         }
+        out.insert("win".into(), json!(win));
     }
-    if l.contains(" window · ") && l.contains("% left") {
+    if (l.contains(" window · ") && l.contains("% left")) || codex_box(&lines).is_some() {
         for part in l.split('·').map(str::trim) {
             if let Some(w) = part.strip_suffix(" window").and_then(|w| w.split_whitespace().last()).and_then(number) {
                 out.insert("win".into(), json!(w));
-            } else if let Some(left) = part.strip_prefix("Context ").and_then(|p| p.strip_suffix("% left"))
+            } else if let Some(left) = part
+                .strip_prefix("Context ")
+                .and_then(|p| p.strip_suffix("% left"))
+                .or(part.strip_suffix("% context left"))
                 && let Ok(pct) = left.trim().parse::<f64>()
                 && (0.0..=100.0).contains(&pct)
             {
@@ -294,14 +587,19 @@ fn status_context(lines: &[&str]) -> Option<(f64, Option<f64>)> {
     None
 }
 
+/// The effort levels the CLIs know.
+pub(crate) const LEVELS: [&str; 10] =
+    ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+
 /// A model change can update the footer before it reaches the transcript.
-/// Read only labelled footer fields. In particular the account quota and
+/// Read only labelled footer fields, each where its CLI has them. In particular the account quota and
 /// context window on the same line are different numbers.
-pub fn footer(screen: &str) -> Value {
+pub fn footer(agent: Option<Agent>, screen: &str) -> Value {
+    let Some(agent) = agent else { return Value::Null };
+    let screen = &*undotted(screen);
     let lines = screen_lines(screen);
     let mut info = usage(screen);
-    let usage = context(screen);
-    if let Some((remaining, win)) = usage {
+    if let Some((remaining, win)) = context(agent, screen) {
         info["remaining"] = json!(remaining);
         info["win"] = json!(win);
     } else if let Some((left, win)) = status_context(&lines[input_box(&lines)..]) {
@@ -310,37 +608,93 @@ pub fn footer(screen: &str) -> Value {
             info["win"] = json!(win);
         }
     }
-    let levels = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
-    let start = if usage.is_some() { lines.len().saturating_sub(6) } else { input_box(&lines) };
-    for line in lines[start..].iter().rev().take(6) {
-        let line = line.trim();
-        let (model, effort) = if let Some(name) = line.strip_prefix("✦ ") {
-            (name.split('·').next().unwrap_or_default().trim(), "")
-        } else if let Some((prefix, _)) = line.split_once(" window · ") {
-            let head = prefix.split('·').next().unwrap_or_default();
-            let mut words = head.split_whitespace();
-            (words.next().unwrap_or_default(), words.next().unwrap_or_default())
-        } else if line.contains("%/")
-            && let Some((name, level)) = line.rsplit_once(" • ")
-        {
-            (name.split_whitespace().next_back().unwrap_or_default(), level.trim())
-        } else if let Some((left, level)) = line.rsplit_once(" · ")
-            && let Some((mode, name)) = left.rsplit_once(" · ")
-            && ["plan", "auto", "accept edits", "accept-edits", "normal"].iter().any(|m| mode.ends_with(m))
-        {
-            (name.trim(), level.trim())
-        } else {
-            continue;
-        };
-        if !model.is_empty() && model.len() <= 80 {
-            info["model"] = json!(model);
-        }
-        if let Some(level) = levels.iter().find(|&&s| s == effort || effort.len() >= 4 && s.starts_with(effort)) {
-            info["effort"] = json!(level);
-        }
-        break;
+    let (model, effort) = match agent {
+        Agent::Agy => agy_status(&lines),
+        Agent::Claude => claude_status(&lines),
+        Agent::Codex => codex_status(&lines),
+        Agent::Pi => pi_status(&lines[input_box(&lines)..]),
+    };
+    if let Some(model) = model.filter(|m| !m.is_empty() && m.len() <= 80) {
+        info["model"] = json!(model);
+    }
+    if let Some(effort) = effort {
+        info["effort"] = json!(effort);
     }
     info
+}
+
+type Status = (Option<String>, Option<&'static str>);
+
+/// A level, or as much of it as the pane's edge leaves.
+fn level(word: &str) -> Option<&'static str> {
+    LEVELS.into_iter().find(|&l| l == word || word.len() >= 4 && l.starts_with(word))
+}
+
+/// agy's last row: "? for shortcuts      plan · Orchestrator · Gemini Neon · high · ⚑ 1 needs you". The
+/// mode, the level and what waits are there or not; one of the first two tells it from another row.
+fn agy_status(lines: &[&str]) -> Status {
+    const MODES: [&str; 5] = ["plan", "auto", "accept edits", "accept-edits", "normal"];
+    let own = lines.iter().rev().find(|l| !l.trim().is_empty()).and_then(|l| l.trim().rsplit("  ").next());
+    let mut parts: Vec<&str> = own.unwrap_or("").split(" · ").map(str::trim).collect();
+    parts.retain(|p| !p.starts_with('⚑'));
+    let effort = parts.last().and_then(|l| level(l)).filter(|_| parts.len() > 1);
+    parts.truncate(parts.len() - usize::from(effort.is_some()));
+    let mode = parts.first().is_some_and(|p| MODES.contains(p));
+    let name = parts[usize::from(mode)..].join(" · ");
+    let keys = ["enter ", "esc ", "tab "].iter().any(|k| name.contains(k));
+    if !keys && (mode || effort.is_some()) { (Some(name), effort) } else { (None, None) }
+}
+
+/// Claude Code's "◐ medium · /effort", beside its input box, and a status line of the person's own that
+/// names the model: "✦ Haiku 5.5 · …". A panel in the place of the box has rows that look like either.
+fn claude_status(lines: &[&str]) -> Status {
+    let trimmed: Vec<&str> = lines.iter().map(|l| l.trim_end()).collect();
+    let Some((top, end)) = composer(Agent::Claude, &trimmed) else { return (None, None) };
+    let model = lines[end..].iter().find_map(|l| l.trim().strip_prefix("✦ ")?.split('·').next());
+    let near = lines[top.saturating_sub(5)..top].iter().chain(&lines[end..]);
+    let word = near.filter_map(|l| l.split_once(" · /effort")?.0.split_whitespace().next_back()).next();
+    (model.map(|m| m.trim().to_owned()), word.and_then(level))
+}
+
+/// Codex's status line has what the person put there, in their order, wrapped anywhere: "GPT-6.1 Terra
+/// low fast", where a name may have a space in it.
+fn codex_status(lines: &[&str]) -> Status {
+    let Some((_, foot)) = codex_box(lines) else { return (None, None) };
+    let rows = lines[foot..].iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
+    let named = rows.split(" · ").find_map(|part| {
+        let (name, word) = part.trim().trim_end_matches(" fast").rsplit_once(' ')?;
+        let level = LEVELS.into_iter().find(|&l| l == word)?;
+        let own = name.starts_with(char::is_alphanumeric) && name.contains(|c: char| c.is_ascii_digit());
+        own.then(|| (name.to_owned(), level))
+    });
+    named.map_or((None, None), |(name, level)| (Some(name), Some(level)))
+}
+
+/// pi's row with the share of the context in use: "0.4%/428k (auto)    model • medium". A model that
+/// doesn't think has no level.
+fn pi_status(foot: &[&str]) -> Status {
+    let shared = |l: &&&str| l.split_whitespace().any(|t| share(t).is_some());
+    let Some(line) = foot.iter().rev().take(6).find(shared).map(|l| l.trim()) else { return (None, None) };
+    let own = line.rsplit("  ").next().filter(|c| c.len() < line.len()).unwrap_or_default();
+    let (name, word) = line.rsplit_once(" • ").unwrap_or((own, ""));
+    let word = word.trim();
+    let name = name.split_whitespace().next_back().map(str::to_owned);
+    (name, level(word.strip_prefix("thinking ").unwrap_or(word)))
+}
+
+/// The model and effort Claude Code starts with, beside its picture: "Haiku 5.5 with low effort · Claude Max".
+pub fn opening(screen: &str) -> Option<(String, Option<String>)> {
+    let row = screen.lines().find_map(|l| {
+        let text = l.trim_start_matches(|c| " ▝▜█▀▐▛▘".contains(c));
+        (l.trim_start().starts_with(['▝', '▐']) && !text.is_empty() && !text.starts_with("Claude Code")).then_some(text)
+    })?;
+    // Snow falls on the rows behind it in the holidays.
+    let said = row.split("  ").next()?.split(" · ").next()?;
+    let (name, effort) = match said.strip_suffix(" effort").and_then(|s| s.rsplit_once(" with ")) {
+        Some((name, level)) => (name, Some(level.to_owned())),
+        None => (said, None),
+    };
+    (name.contains(|c: char| c.is_ascii_digit()) && !name.contains('/')).then(|| (name.to_owned(), effort))
 }
 
 /// The menu can cover the footer. Carry a queried limit and remaining
@@ -366,112 +720,35 @@ pub fn keep_context(mut next: Value, last: &Value) -> Value {
     next
 }
 
-fn hint(l: &str) -> bool {
-    // A status line can name any step, "Waiting for CI to confirm…" too.
-    if animates(l) {
-        return false;
+/// The same while a dialog or a panel is up: what it leaves of the footer is no footer. Only a report
+/// of the context is news.
+pub fn keep_covered(next: Value, last: &Value) -> Value {
+    if last.is_null() {
+        return next;
     }
-    let t = l.to_lowercase();
-    [
-        "enter to",
-        "esc to cancel",
-        "esc to exit",
-        "esc to go back",
-        "↑/↓",
-        "↑↓",
-        "to navigate",
-        "to select",
-        "to confirm",
-    ]
-    .iter()
-    .any(|h| t.contains(h))
-}
-
-/// Box sides become spaces, so a menu drawn in a box lines up like one that isn't.
-fn unbox(l: &str) -> String {
-    l.replace('│', " ").trim_end().to_string()
-}
-
-fn depth(l: &str) -> usize {
-    l.chars().take_while(|c| c.is_whitespace()).count()
-}
-
-/// The column where the text after a selection marker ("❯ 1. Allow") starts, and that text.
-fn marked(l: &str) -> Option<(usize, &str)> {
-    let t = l.trim_start();
-    let c = t.chars().next()?;
-    if !MARKS.contains(&c) {
-        return None;
-    }
-    let rest = &t[c.len_utf8()..];
-    if !rest.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let text = rest.trim_start();
-    Some((l.chars().count() - text.chars().count(), text))
-}
-
-/// A menu at the bottom of the screen: {q, options, sel}. Only when a key hint
-/// ("Enter to confirm · Esc to cancel") is under it, so a quoted list in a reply
-/// never reads as a question.
-pub fn prompt(screen: &str) -> Value {
-    let raw = screen_lines(screen);
-    let end = input_box(&raw);
-    let lines: Vec<String> = raw[..end].iter().map(|l| unbox(l)).collect();
-    let filled: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].trim().is_empty()).collect();
-    let Some(&hint_at) = filled.iter().rev().take(4).find(|&&i| hint(&lines[i])) else { return Value::Null };
-    let Some(at) = (0..hint_at).rev().find(|&i| marked(&lines[i]).is_some() && !hint(&lines[i])) else {
-        return Value::Null;
-    };
-    if at > 0 && is_rule(&lines[at - 1]) {
-        return Value::Null;
-    }
-    let (indent, _) = marked(&lines[at]).unwrap();
-    let is_option =
-        |l: &str| marked(l).is_some() || (!l.trim().is_empty() && depth(l) == indent && !hint(l) && !is_rule(l));
-    let continues = |l: &str| !l.trim().is_empty() && depth(l) > indent && !hint(l) && !is_rule(l);
-    let mut first = at;
-    while first > 0 && (is_option(&lines[first - 1]) || continues(&lines[first - 1])) {
-        first -= 1;
-    }
-    while first < at && !is_option(&lines[first]) {
-        first += 1;
-    }
-    let mut last = at;
-    while last + 1 < hint_at && (is_option(&lines[last + 1]) || continues(&lines[last + 1])) {
-        last += 1;
-    }
-    let mut options: Vec<String> = Vec::new();
-    let mut sel = 0;
-    for (i, l) in lines.iter().enumerate().take(last + 1).skip(first) {
-        let text = strip_number(marked(l).map_or(l.trim(), |(_, t)| t)).trim();
-        if !is_option(l) {
-            if let Some(o) = options.last_mut() {
-                o.push(' ');
-                o.push_str(text);
-            }
-            continue;
+    let mut kept = last.clone();
+    if !next["remaining"].is_null() {
+        for key in ["remaining", "win"] {
+            kept[key] = next[key].clone();
         }
-        if i == at {
-            sel = options.len();
-        }
-        options.push(text.to_string());
     }
-    if options.len() < 2 {
-        return Value::Null;
-    }
-    let box_top = |l: &str| l.trim_start().starts_with(['╭', '┌']);
-    let mut top = first;
-    while top > 0 && first - top < 8 && !is_rule(&lines[top - 1]) && !box_top(&lines[top - 1]) {
-        top -= 1;
-    }
-    let question: Vec<&str> = lines[top..first].iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
-    json!({"q": question.join("\n"), "options": options, "sel": sel})
+    kept
 }
 
 #[cfg(test)]
 mod tests {
+    use super::dialog::{Cut, Hidden};
     use super::*;
+
+    fn prompt(agent: Agent, screen: &str) -> Value {
+        live(Some(agent), screen, &Waiting::default(), false).0
+    }
+
+    fn panel(agent: Agent, screen: &str) -> Value {
+        live(Some(agent), screen, &Waiting::default(), false).1
+    }
+
+    const ALL: [Agent; 4] = [Agent::Agy, Agent::Claude, Agent::Codex, Agent::Pi];
 
     const AGY_WORKING: &str = "\
 > fix the tests
@@ -561,8 +838,8 @@ I found the failing assertion.
     [███░░░] 23.69%
     Refreshes in 4d 10h
   ↑/↓ Scroll · pgup/pgdown Page · esc Close
-";
-        let p = panel(screen);
+  ? for shortcuts";
+        let p = panel(Agent::Agy, screen);
         assert_eq!(p["lines"][0], "└ Models & Quota");
         assert_eq!(p["lines"][3], "    [███░░░] 23.69%");
         assert_eq!(p["hint"], "↑/↓ Scroll · pgup/pgdown Page · esc Close");
@@ -571,30 +848,14 @@ I found the failing assertion.
     #[test]
     fn claude_s_panel_starts_under_its_bar_and_codex_s_after_blank_rows() {
         let claude = "⚠ note\n▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\n  Settings  Usage\n\n  Current week\n  44% used\n\n  ←/→ to switch · Esc to close";
-        assert_eq!(panel(claude)["lines"], json!(["Settings  Usage", "", "Current week", "44% used"]));
+        assert_eq!(panel(Agent::Claude, claude)["lines"], json!(["Settings  Usage", "", "Current week", "44% used"]));
+        // Bug: its holiday lights over a panel drew it eight times a second. Braille without them is a chart.
+        let lights = "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\n  Settings  Usage\n\n  ⠉⠒⠢⡤⠤⢄⣀\n   ⡰⢏●⡦⠣ ⣂⠶●⡴⣠\n   ⠈⠋⠙⠥⠂ ⠐⠙⠚⠥\n\n  Current week\n\n  ⡰⢏⡦⠣\n  44% used";
+        let p = panel(Agent::Claude, lights);
+        assert_eq!(p["lines"], json!(["Settings  Usage", "", "Current week", "", "⡰⢏⡦⠣", "44% used"]));
         let codex = "  >_ OpenAI Codex\n\n\n\n\n  >_ Session status\n\n  Model: x\n  ←/→ tabs · esc close";
-        assert_eq!(panel(codex)["lines"], json!([">_ Session status", "", "Model: x"]));
-        assert_eq!(panel(AGY_WORKING), Value::Null);
-    }
-
-    const MENU: &str = "\
-● Ran cargo test
-╭──────────────────────────────────────╮
-│ Allow command?                        │
-│ rm -rf target                         │
-│                                       │
-│ ❯ 1. Allow once                       │
-│   2. Allow always                     │
-│   3. Deny                             │
-╰──────────────────────────────────────╯
-  Enter to confirm · Esc to cancel";
-
-    #[test]
-    fn a_menu_with_a_key_hint_is_a_prompt() {
-        let v = prompt(MENU);
-        assert_eq!(v["options"], json!(["Allow once", "Allow always", "Deny"]));
-        assert_eq!(v["sel"], 0);
-        assert_eq!(v["q"], "Allow command?\nrm -rf target");
+        assert_eq!(panel(Agent::Codex, codex)["lines"], json!([">_ Session status", "", "Model: x"]));
+        assert_eq!(panel(Agent::Agy, AGY_WORKING), Value::Null);
     }
 
     #[test]
@@ -609,32 +870,83 @@ I found the failing assertion.
  ❯ 1. Yes
    2. Yes, and don't ask again
    3. No
+
  Tab to amend · Esc to cancel";
-        let v = prompt(screen);
-        assert_eq!(v["options"], json!(["Yes", "Yes, and don't ask again", "No"]));
-        assert_eq!(panel(screen), Value::Null);
+        let v = prompt(Agent::Claude, screen);
+        assert_eq!(
+            v["options"],
+            json!([{"label": "Yes", "n": 1}, {"label": "Yes, and don't ask again", "n": 2}, {"label": "No", "n": 3}])
+        );
+        assert_eq!(panel(Agent::Claude, screen), Value::Null);
+    }
+
+    #[test]
+    fn what_is_out_of_view_and_what_one_message_answers_reach_the_chat() {
+        let choice = |label: &str, desc: &str| crate::ask::Choice { label: label.into(), desc: desc.into() };
+        let one = crate::ask::Question {
+            q: "Which?".into(),
+            header: "Pick".into(),
+            options: vec![choice("A", "first"), choice("B", "")],
+            multi: true,
+        };
+        let two = crate::ask::Question { q: "Why?".into(), ..Default::default() };
+        let ask = crate::ask::Ask { call: None, questions: vec![one, two], via_message: true };
+        let mut d = Dialog::unseen(&ask, Form::Message, None);
+        let v = d.json();
+        assert_eq!(v["cut"], Value::Null);
+        assert_eq!(v["more"], Value::Null);
+        assert_eq!(
+            v["questions"],
+            json!([
+                {"q": "Which?", "header": "Pick", "multi": true,
+                 "options": [{"label": "A", "desc": "first"}, {"label": "B"}]},
+                {"q": "Why?", "header": "", "multi": false, "options": []},
+            ])
+        );
+        d.cut = Some(Cut::Lines(Hidden { above: 67, below: 0 }));
+        d.more = Some(Hidden { above: 0, below: 3 });
+        d.picker.below = true;
+        let cut = d.json();
+        assert_eq!(cut["cut"], json!({"above": 67, "below": 0}));
+        assert_eq!(cut["more"], json!({"above": 0, "below": 3}));
+        assert_eq!((&cut["above"], &cut["below"]), (&json!(false), &json!(true)));
+        assert_eq!(cut["id"], v["id"], "a longer pane is the same dialog");
+        d.cut = Some(Cut::Unknown);
+        assert_eq!(d.json()["cut"], json!(true));
+        let panel = Shown::panel(&["Search settings"], "Esc to close").typing("abc").json().1;
+        assert_eq!(panel["typing"], json!({"text": "abc"}));
     }
 
     #[test]
     fn a_list_in_a_reply_is_not_a_prompt() {
-        assert_eq!(prompt("Options:\n> 1. one\n  2. two\nThat's all."), Value::Null);
-        assert_eq!(prompt(AGY_WORKING), Value::Null);
+        for agent in ALL {
+            assert_eq!(prompt(agent, "Options:\n> 1. one\n  2. two\nThat's all."), Value::Null);
+        }
+        assert_eq!(prompt(Agent::Agy, AGY_WORKING), Value::Null);
     }
 
     /// Claude Code's /config (v2.1), as a 38-row terminal shows it.
     fn claude_config(selected: &str, hint: &str) -> String {
-        let rows = ["Time format                                 auto ›", "Default permission mode                     Bypass Permissions",
-            "Worktree base ref                           fresh", "Use auto mode during plan                   on",
-            "Respect .gitignore in file picker           off", "Skip the /copy picker                       off",
-            "Copy on select                              on", "Auto-scroll                                 on",
-            "Open agents view by default                 off", "Theme                                       Dark mode ›",
-            "Language                                    繁體中文 ›", "Model                                       opus ›"];
+        let rows = [
+            "Time format                                 auto ›",
+            "Default permission mode                     Bypass Permissions",
+            "Worktree base ref                           fresh",
+            "Use auto mode during plan                   on",
+            "Respect .gitignore in file picker           off",
+            "Skip the /copy picker                       off",
+            "Copy on select                              on",
+            "Auto-scroll                                 on",
+            "Open agents view by default                 off",
+            "Theme                                       Dark mode ›",
+            "Language                                    繁體中文 ›",
+            "Model                                       opus ›",
+        ];
         let list: String = rows
             .iter()
             .map(|r| if r.starts_with(selected) { format!("  ❯ {r}\n") } else { format!("    {r}\n") })
             .collect();
         format!(
-            "✻ Cooked for 2s · done 1:45 PM\n▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\n  Settings  Status   Config   Usage   Stats\n  ⌕ Search settings…\n    ↑ 20 more\n{list}    ↓ 22 more\n  {hint}"
+            "✻ Cooked for 2s · done 1:45 PM\n▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\n  Settings  Status   Config   Usage   Stats\n  ⌕ Search settings…\n    ↑ 20 more\n{list}    ↓ 22 more\n\n  {hint}"
         )
     }
 
@@ -648,28 +960,13 @@ I found the failing assertion.
             "↓ to navigate · ↑ to switch tabs · esc to clear",
         ] {
             let screen = claude_config("Theme", hint);
-            let (asked, shown) = live(&screen);
+            let (asked, shown) = live(Some(Agent::Claude), &screen, &Waiting::default(), false);
             assert_eq!(asked, Value::Null, "{hint}");
             assert_eq!(shown["hint"], hint);
             let lines = shown["lines"].as_array().unwrap();
             assert_eq!(lines[0], "Settings  Status   Config   Usage   Stats");
             assert!(lines.iter().any(|l| l.as_str().unwrap().starts_with("❯ Theme")), "{lines:?}");
         }
-    }
-
-    #[test]
-    fn a_menu_longer_than_the_digits_is_a_panel() {
-        let options: String = (1..=12).map(|i| format!(" {} {i}. session {i}\n", if i == 3 { "❯" } else { " " })).collect();
-        let screen = format!("❯ run it\n──────────────\n Resume a session\n{options} Enter to select · Esc to cancel");
-        let (asked, shown) = live(&screen);
-        assert_eq!(asked, Value::Null);
-        assert_eq!(shown["hint"], "Enter to select · Esc to cancel");
-        assert_eq!(shown["lines"][0], "Resume a session");
-        assert_eq!(shown["lines"].as_array().map(Vec::len), Some(13));
-        // Up to nine, it is a question 1–9 answer.
-        let (asked, shown) = live(MENU);
-        assert_eq!(asked["options"], json!(["Allow once", "Allow always", "Deny"]));
-        assert_eq!(shown, Value::Null);
     }
 
     #[test]
@@ -688,7 +985,7 @@ Coverage went from 50%/100 to 80%/100.
         use super::*;
         use proptest::prelude::*;
 
-        const PIECES: [&str; 44] = [
+        const PIECES: [&str; 66] = [
             "──────────────",
             "▔▔▔▔▔▔▔▔▔▔▔▔",
             "❯ ",
@@ -733,6 +1030,28 @@ Coverage went from 50%/100 to 80%/100.
             "\r",
             "[hc]",
             "e\u{301}",
+            "Ask  A   Submit",
+            "Ask · A",
+            "[ ] ",
+            " ✔",
+            "Submit",
+            "Select model",
+            "Effort",
+            "Question 1/2",
+            "Your answer:",
+            "enter submit answer",
+            "→ ",
+            "(3/14)",
+            " ←  □ A   ✓ Submit  →",
+            "┗━━━",
+            "┃",
+            "╰───",
+            "╭───",
+            "↑↓ navigate • enter select • esc cancel",
+            "Enter to select · Ctrl+S to set as default",
+            "Switch Model",
+            "Search:",
+            "Chat about this",
         ];
 
         fn screen() -> impl Strategy<Value = String> {
@@ -748,7 +1067,6 @@ Coverage went from 50%/100 to 80%/100.
             #[test]
             fn any_screen_reads_in_range(s in screen()) {
                 let _ = crate::screen::working(&s);
-                let _ = panel(&s);
                 let u = usage(&s);
                 if let Some(p) = u.get("ctxPct") {
                     let p = p.as_f64();
@@ -757,10 +1075,11 @@ Coverage went from 50%/100 to 80%/100.
                 if let Some(w) = u.get("win") {
                     prop_assert!(w.as_f64().is_some_and(|w| w.is_finite() && w > 0.0), "win {:?}", u);
                 }
-                let p = prompt(&s);
-                if !p.is_null() {
+                for agent in ALL {
+                    let (p, shown) = live(Some(agent), &s, &Waiting::default(), false);
+                    prop_assert!(p.is_null() || shown.is_null());
                     let n = p["options"].as_array().map_or(0, Vec::len);
-                    prop_assert!(n >= 2 && p["sel"].as_u64().is_some_and(|i| (i as usize) < n), "{:?}", p);
+                    prop_assert!(p["sel"].as_u64().is_none_or(|i| (i as usize) < n), "{:?}", p);
                 }
             }
         }
@@ -794,6 +1113,21 @@ mod props {
         Pi,
     }
 
+    impl Face {
+        fn prompt(self, screen: &str) -> Value {
+            live(Some(self.agent()), screen, &Waiting::default(), false).0
+        }
+
+        fn agent(self) -> Agent {
+            match self {
+                Face::Agy => Agent::Agy,
+                Face::Claude => Agent::Claude,
+                Face::Codex => Agent::Codex,
+                Face::Pi => Agent::Pi,
+            }
+        }
+    }
+
     fn face() -> impl Strategy<Value = Face> {
         select(vec![Face::Agy, Face::Claude, Face::Codex, Face::Pi])
     }
@@ -808,7 +1142,7 @@ mod props {
             (Face::Pi, "── ⠋ Waiting for CI to confirm ──────"),
         ] {
             let screen = format!("> 1. alpha\n  2. beta\n{line}\n{}", bottom(f));
-            assert_eq!(prompt(&screen), Value::Null, "{line}");
+            assert_eq!(f.prompt(&screen), Value::Null, "{line}");
         }
     }
 
@@ -918,18 +1252,19 @@ mod props {
         /// indent of its own rows. The common indent goes; the rest stays.
         #[test]
         fn a_panel_loses_its_common_indent_and_keeps_the_rest(
-            head in select(vec![
-                format!("{RULE}\n>\n{RULE}\n"),
-                "⚠ note\n▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\n".to_string(),
-                "  >_ OpenAI Codex\n\n\n\n\n".to_string(),
+            (f, head, hint) in select(vec![
+                (Face::Agy, format!("{RULE}\n>\n{RULE}\n"), "  ↑/↓ Scroll · pgup/pgdown Page · esc Close\n  ? for shortcuts"),
+                (Face::Claude, "⚠ note\n▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\n".to_string(), "  ←/→ to switch · Esc to close"),
+                (Face::Codex, "  >_ OpenAI Codex\n\n\n\n\n".to_string(), "  ←/→ tabs · esc close"),
             ]),
-            hint in select(&["  ↑/↓ Scroll · pgup/pgdown Page · esc Close", "  ←/→ to switch · Esc to close", "  ←/→ tabs · esc close"][..]),
             base in 0..6usize,
             rows in vec(prop::option::weighted(0.8, (0..6usize, words(PROSE, 1..6))), 1..20).prop_filter(
                 "text first and last, never three blank rows in a row",
                 |r| r[0].is_some() && r[r.len() - 1].is_some() && r.windows(3).all(|w| w.iter().any(Option::is_some)),
             ),
         ) {
+            // Codex keeps the first two columns for its cursor.
+            let base = if f == Face::Codex { base + 2 } else { base };
             let least = rows.iter().flatten().map(|(r, _)| *r).min().unwrap_or(0);
             let body: String = rows
                 .iter()
@@ -937,7 +1272,8 @@ mod props {
                 .collect();
             let want: Vec<String> =
                 rows.iter().map(|r| r.as_ref().map_or(String::new(), |(r, t)| format!("{}{t}", " ".repeat(r - least)))).collect();
-            prop_assert_eq!(&panel(&format!("{head}{body}{hint}"))["lines"], &json!(want));
+            let shown = live(Some(f.agent()), &format!("{head}{body}\n{hint}"), &Waiting::default(), false).1;
+            prop_assert_eq!(&shown["lines"], &json!(want));
         }
 
         /// Bug: a numbered list in a reply read as a menu waiting for an answer.
@@ -949,7 +1285,7 @@ mod props {
             after in vec(prose(), 0..4),
         ) {
             let screen = format!("{}{}{}{}", lines(&before), lines(&list), lines(&after), bottom(f));
-            prop_assert_eq!(prompt(&screen), Value::Null);
+            prop_assert_eq!(f.prompt(&screen), Value::Null);
         }
 
         /// Bug: the line an agent animates ("⠹ Thinking (3s · esc to interrupt)") read as a
@@ -965,7 +1301,7 @@ mod props {
         ) {
             let line = if f == Face::Agy && agy_says_more { agy } else { line };
             let screen = format!("{}{line}\n{}", lines(&list), bottom(f));
-            prop_assert_eq!(prompt(&screen), Value::Null);
+            prop_assert_eq!(f.prompt(&screen), Value::Null);
         }
 
         /// Bugs: Claude's approval menu takes the place of its input box, and Codex marks the
@@ -973,44 +1309,38 @@ mod props {
         /// A menu reads as its question, its options and the one selected.
         #[test]
         fn a_menu_reads_as_its_question_options_and_selection(
-            style in 0..3u8,
+            f in select(vec![Face::Agy, Face::Claude, Face::Codex]),
             question in vec(words(PROSE, 1..6), 1..3),
             (options, sel) in vec(words(PROSE, 1..5), 2..6).prop_flat_map(|o| { let n = o.len(); (Just(o), 0..n) }),
-            hint in select(&["Enter to confirm · Esc to cancel", "Tab to amend · Esc to cancel", "Esc to cancel"][..]),
             before in vec(prose(), 0..4),
         ) {
-            let row = |i: usize, o: &str, mark: &str| {
-                if i == sel { format!("{mark} {}. {o}", i + 1) } else { format!("{} {}. {o}", " ".repeat(mark.chars().count()), i + 1) }
+            let rows = |indent: &str, mark: &str| -> String {
+                let row = |(i, o)| format!("{indent}{} {}. {o}\n", if i == sel { mark } else { " " }, i + 1);
+                options.iter().enumerate().map(row).collect()
             };
-            let screen = match style {
-                // Claude Code: under a rule, in place of its input box.
-                0 => format!(
-                    "{}❯ run it\n  Running curl · 9s\n{RULE}\n{}{}  {hint}",
-                    lines(&before),
-                    question.iter().map(|q| format!(" {q}\n")).collect::<String>(),
-                    options.iter().enumerate().map(|(i, o)| format!(" {}\n", row(i, o, "❯"))).collect::<String>(),
+            let asked = |indent: &str| question.iter().map(|q| format!("{indent}{q}\n")).collect::<String>();
+            let screen = match f {
+                // Under a rule, in place of its input box.
+                Face::Claude => format!(
+                    "{}❯ run it\n  Running curl · 9s\n{RULE}\n Bash command\n\n   curl\n\n{}{}\n Esc to cancel · Tab to amend",
+                    lines(&before), asked(" "), rows(" ", "❯"),
                 ),
-                // agy: in a box.
-                1 => format!(
-                    "{}╭{RULE}╮\n{}│\n{}╰{RULE}╯\n  {hint}",
-                    lines(&before),
-                    question.iter().map(|q| format!("│ {q}\n")).collect::<String>(),
-                    options.iter().enumerate().map(|(i, o)| format!("│ {}\n", row(i, o, "❯"))).collect::<String>(),
+                // Two empty rows part it from the conversation.
+                Face::Codex => format!(
+                    "{}\n\n{}\n{}\n  Press enter to confirm or esc to cancel",
+                    lines(&before), asked("  "), rows("", "›"),
                 ),
-                // Codex: "›" on the chosen row.
                 _ => format!(
-                    "{}{}\n{}\n  Press enter to confirm or esc to cancel",
-                    lines(&before),
-                    question.iter().map(|q| format!("  {q}\n")).collect::<String>(),
-                    options.iter().enumerate().map(|(i, o)| format!("  {}\n", row(i, o, "›"))).collect::<String>(),
+                    "{}\nRun a command\n{RULE}\nRequesting permission for:\ncurl\n\n{}{}\n↑/↓ Navigate · enter Select\n  ? for shortcuts",
+                    lines(&before), asked(""), rows("", ">"),
                 ),
             };
-            let v = prompt(&screen);
-            prop_assert_eq!(&v["options"], &json!(options), "{}", screen);
+            let v = f.prompt(&screen);
+            let labels: Vec<&Value> = v["options"].as_array().into_iter().flatten().map(|o| &o["label"]).collect();
+            prop_assert_eq!(labels, options.iter().collect::<Vec<_>>(), "{}", screen);
             prop_assert_eq!(&v["sel"], &json!(sel));
-            if style < 2 {
-                prop_assert_eq!(&v["q"], &json!(question.join("\n")));
-            }
+            let all = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            prop_assert_eq!(all(v["q"].as_str().unwrap_or("")), all(&question.join(" ")), "{}", screen);
         }
     }
 }

@@ -1,0 +1,39 @@
+
+⏺ Answered Claude's questions:
+  ⎿  · Which checks should run? → Lint, Tests, Docs,
+     zy
+
+⏺ ok
+
+✻ Cogitated for 2s · done 12:34 AM
+
+❯ Call the AskUserQuestion tool once with exactly
+  this JSON input, changing nothing:
+  {"questions":[{"question":"Which
+  database?","header":"Database","multiSelect":false,
+  "options":[{"label":"SQLite","description":"One
+  file"},{"label":"Postgres","description":"A
+  server"}]},{"question":"Which features should be
+  on?","header":"Features","multiSelect":true,"option
+  s":[{"label":"Search","description":"Full
+  text"},{"label":"Export","description":"CSV
+  files"},{"label":"Audit","description":"Change
+  log"}]},{"question":"Which
+  license?","header":"License","multiSelect":false,"o
+  ptions":[{"label":"MIT","description":"Permissive"}
+  ,{"label":"GPL","description":"Copyleft"}]}]}
+  After my answer reply with only: ok
+
+⏺ Working · 51s…
+
+──────────────────────────────────────────────────────
+  Ask  Database   Features   License   Submit
+
+  Database:  Not answered
+  Features:  Not answered
+  License:   Not answered
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ←/→ to switch · enter to select · esc to cancel

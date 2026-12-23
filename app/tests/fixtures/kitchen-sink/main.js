@@ -1067,6 +1067,7 @@ export default class KitchenSink extends View {
                   .child(
                     SliderIndicator.new(this.slider)
                       .relative()
+                      .isolate() // yuzora(chat)
                       .w_full()
                       .h(6)
                       .bg("#334155")

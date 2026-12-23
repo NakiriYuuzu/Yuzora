@@ -1,0 +1,34 @@
+      ▄▀▀▄
+     ▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.2
+  someone@example.com
+  Gemini Helium (Low)
+  /private/tmp/yzs/cdag/aw
+
+──────────────────────────────────────────
+>
+──────────────────────────────────────────
+Switch Model
+
+  Search:
+          ────────────────────
+
+  Gemini Neon
+  Gemini Carbon
+> Gemini Helium     (current)
+  Gemini Hydrogen
+  Orchestrator
+  Claude Opus 5.5
+  Claude Sonnet 5.5
+
+  Effort  ◂     ◉────────○────────○───────
+               low    medium    high     x
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort
+  enter Select  esc Go Back
+
+                auto · Gemini Helium · low

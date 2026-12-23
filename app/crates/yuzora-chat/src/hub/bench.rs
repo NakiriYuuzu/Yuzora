@@ -13,6 +13,26 @@ use std::net::TcpListener;
 const RUNS: usize = 15;
 const APPENDED: usize = 2000;
 
+/// The bytes of the synthetic ones on 0f4b513a. A time is another on each machine: run that commit
+/// beside this one for it.
+const BEFORE: [(&str, f64); 8] = [
+    ("snapshot bytes agy", 251_300.0),
+    ("snapshot bytes claude", 784_284.0),
+    ("snapshot bytes codex", 421_491.0),
+    ("snapshot bytes pi", 86_440.0),
+    ("append bytes agy", 4_714_670.0),
+    ("append bytes claude", 14_407_586.0),
+    ("append bytes codex", 6_638_884.0),
+    ("append bytes pi", 3_419_627.0),
+];
+
+fn against(what: &str, now: f64) {
+    if std::env::var_os("YZC_BENCH").is_none() {
+        let was = BEFORE.iter().find(|(k, _)| *k == what).expect("a value before").1;
+        println!("  {what}: {was} before, {now} now, {:.1} times less", was / now);
+    }
+}
+
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
@@ -131,6 +151,7 @@ fn bench_bind() {
             at(&snap, 0.5),
             bytes
         );
+        against(&format!("snapshot bytes {}", i.agent.key()), bytes as f64);
     }
 }
 
@@ -209,6 +230,7 @@ fn bench_append() {
             bytes,
             biggest
         );
+        against(&format!("append bytes {}", i.agent.key()), bytes as f64);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -227,12 +249,57 @@ fn bench_screen() {
                 let v: Value = serde_json::from_str(&reply).unwrap();
                 let text = v["result"]["text"].as_str().unwrap_or("");
                 let working = screen::working(text);
-                let (prompt, panel) = screen::live(text);
+                let (prompt, panel) = screen::live(
+                    name.split('-').next().and_then(Agent::from_program),
+                    text,
+                    &Waiting::default(),
+                    false,
+                );
                 std::hint::black_box((working, prompt, panel, screen::usage(text)));
             }
             times.push(ms(t.elapsed()) * 1000.0 / n as f64);
         }
         println!("screen {:<14} {:>6} B  p50 {:>7.1} µs per read", name, screen.len(), at(&times, 0.5));
+    }
+}
+
+/// A step in an agent's open picker, from the key at the service to the view told of it: tests/tui.pl
+/// draws 6 ms after a key, as the real ones do. Warm, soon after another; cold, once the close look
+/// at the screen is over.
+#[cfg(unix)]
+#[test]
+#[ignore]
+fn bench_keys() {
+    let dir = props::Scratch::new("bench-keys");
+    let hub = props::tui(&dir.0, "agent=claude\nslow=1");
+    let s = hub.existing("t1").unwrap();
+    let mut from = props::watching(&s);
+    let mut step = |key: &str, sel: u64| {
+        let t = Instant::now();
+        let hub = hub.clone();
+        let prompt = s.st.lock().unwrap().prompt.clone();
+        let req = json!({"op": "keys", "keys": [key], "prompt": prompt});
+        let sent = std::thread::spawn(move || crate::press(&hub, "t1", &req).unwrap());
+        props::highlights(&mut from, sel);
+        let took = ms(t.elapsed());
+        sent.join().unwrap();
+        took
+    };
+    step("alt+p", 4);
+    let mut sel = 4;
+    for (name, n, rest) in [("warm", 40, 120), ("cold", 12, 3000)] {
+        let mut times = Vec::new();
+        for i in 0..n {
+            std::thread::sleep(Duration::from_millis(rest + i * 37 % 130));
+            sel = (sel + 4) % 5;
+            times.push(step("up", sel));
+        }
+        println!(
+            "keys {name}  {n:>3} steps  p50 {:>6.1} ms  p95 {:>6.1} ms  max {:>6.1} ms",
+            at(&times, 0.5),
+            at(&times, 0.95),
+            at(&times, 1.0)
+        );
     }
 }
 
@@ -277,8 +344,8 @@ fn screens() -> Vec<(&'static str, String)> {
         (
             "agy-menu",
             format!(
-                "{}\n╭──────────────────────────────────────╮\n│ Allow command?                        │\n│ rm -rf target                         │\n│                                       │\n│ ❯ 1. Allow once                       │\n│   2. Allow always                     │\n│   3. Deny                             │\n╰──────────────────────────────────────╯\n  Enter to confirm · Esc to cancel",
-                history(71)
+                "{}\n\nCommand\n{rule}\n\nRequesting permission for:\n   rm -rf target\n\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow\n  3. No, cancel\n\n  ↑/↓ Navigate · tab Amend\nesc to cancel",
+                history(66)
             ),
         ),
     ]

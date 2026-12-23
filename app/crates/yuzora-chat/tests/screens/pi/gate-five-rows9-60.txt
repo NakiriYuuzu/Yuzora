@@ -1,0 +1,9 @@
+
+────────────────────────────────────────────────────────────
+
+ ⚠️ Dangerous command:
+
+   echo one
+ echo two
+ echo three
+/tmp/work

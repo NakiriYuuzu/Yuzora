@@ -1273,6 +1273,12 @@ declare module "gpui-kit" {
      * Runs natively at about 30 fps, only while drawn. `ms` at least 100.
      */
     spin<Self extends Element>(this: Self, ms: number): Self;
+    /**
+     * Draws this element apart from the rest of its view (yuzora): while `render()` doesn't run
+     * again, what changes elsewhere in the view leaves it as it was drawn. As wide as its parent
+     * and as high as its contents: for a `w_full()` element in a column. Give it an `id`.
+     */
+    isolate<Self extends Element>(this: Self): Self;
 
     /**
      * Which thumb of a range slider a `SliderThumb` is: the one at the start
@@ -21379,6 +21385,11 @@ declare module "gpui-base" {
    *   Required.
    * @param render  Called with the visible range; returns one element per item
    *   in it.
+   * @param get_version What an item is drawn from, as a string (yuzora). An item
+   *   whose key and version are those of the last draw is not described again:
+   *   `render` is called for the runs of items that changed only. Everything
+   *   `render` reads for the item must be in it, the theme included. Such a list
+   *   takes its parent's width: no item is measured for it.
    */
   export function v_virtual_list(
     id: string | number,
@@ -21386,6 +21397,7 @@ declare module "gpui-base" {
     item_sizes: number | number[],
     get_key: (index: number) => string,
     render: (range: ItemRange, cx: Context) => Element[],
+    get_version?: (index: number) => string,
   ): NativeElement;
 
   /** `v_virtual_list` along the other axis; `item_sizes` are widths. */
@@ -21395,6 +21407,7 @@ declare module "gpui-base" {
     item_sizes: number | number[],
     get_key: (index: number) => string,
     render: (range: ItemRange, cx: Context) => Element[],
+    get_version?: (index: number) => string,
   ): NativeElement;
 
   /**

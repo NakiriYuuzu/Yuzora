@@ -1,0 +1,50 @@
+
+ Understood.
+
+
+ case vg-multi
+
+
+ I need one decision.
+
+● Question answered — Pizza · ctrl+o to expand
+  ● Toppings: Cheese, Olives
+
+ Understood.
+
+
+ case vg-tabs
+
+
+ I need one decision.
+
+● Question answered — Order · ctrl+o to expand
+  ● Color: Red
+  ● Size: Small
+  ● Extras: Gift wrap
+
+ Understood.
+
+ result: undefined
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Pick a number
+
+ → Item 1
+   Item 2
+   Item 3
+   Item 4
+   Item 5
+   Item 6
+   Item 7
+   Item 8
+   Item 9
+   Item 10
+  (1/14)
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                       Prompts 13 · Session 6m 23s · Current 5s · TPS 5177.1
+↑30k ↓750 0.3%/400k (auto)                                                       mock-astra • medium

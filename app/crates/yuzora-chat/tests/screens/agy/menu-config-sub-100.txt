@@ -1,0 +1,45 @@
+
+> /rename
+  ⎿  Error: Please provide a new name for the conversation.
+
+> /add-dir
+  ⎿  error: no directory specified
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Settings
+
+  Search: type to filter...
+
+  Agent Mode                   auto
+  Agent View on Start          off
+  Animation Speed              medium
+  Artifact Review              asks for review
+  Color Scheme                 dark
+  Conversation Picker Grouping none
+  Copy on Select
+  > on (current)
+    off
+  Editor                       auto ($EDITOR)
+  Editor Mode                  default
+  Enable Telemetry             off
+  Non-Workspace Access         off
+  Notifications                off
+  Queued Messages              Queue
+  Rendering Mode               native terminal (inline)
+  Sandbox Mode                 off
+  Seasonal Themes              off
+  Shared Server                off
+  Show Active Tasks            on
+  Show Feedback Survey         on
+
+  When enabled, releasing a mouse text selection copies it to the system clipboard. Only active in
+  alt-screen mode. When disabled, the artifact viewer uses native terminal selection instead.
+  Selections inside the focused prompt stay highlighted for editing (Ctrl+C to copy, Ctrl+X to cut)
+  without auto-copying on release.
+  [1-19 of 24 items]
+
+Keyboard: ↑/↓ Navigate  enter Save  esc Cancel
+
+                                                                accept-edits · Gemini Hydrogen · low

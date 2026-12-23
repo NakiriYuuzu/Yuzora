@@ -1,0 +1,24 @@
+           Claude Code v2.1.356
+ ▐▛███▛█   Haiku 5.5 with low effort
+▝▜██████▀  Claude Ultra
+ ▝▝   ▝▝   /private/tmp/yzk/claude/work
+
+  ✉ You've got mail · a letter from the Claude Code
+  team ·
+  /letter to open
+
+❯ /memory
+
+──────────────────────────────────────────────────────
+  Memory
+
+  ❯ Auto-memory  on
+    this session doesn't read user settings
+
+  ❯ User instructions      Saved in ~/.claude/CLAUD…
+    Project instructions   Saved in ./CLAUDE.md
+    Open auto-memory folder
+
+  Learn more: https://code.claude.com/docs/en/memory
+
+  ↑/↓ to navigate · enter to select · esc to close

@@ -1,0 +1,45 @@
+
+  ok
+
+─────────────────────────────────────
+> Call your ask_question tool once,
+  right now, with exactly this JSON as
+  its questions argument, copied
+  character for character, then after
+  the answer reply only "ok":
+  [{"is_multi_select": false,
+  "options":
+  ["\u4fdd\u7559\u76ee\u524d\u7684\u724
+  8\u672c",
+  "\u6539\u7528\u65b0\u7684\u7248\u672c
+  "],
+  "question":
+  "\u9019\u500b\u529f\u80fd\u5728\u4e0b
+  \u4e00\u500b\u7248\u672c\u88e1\u61c9\
+  u8a72\u600e\u9ebc\u8655\u7406\u624d\u
+  4e0d\u6703\u8b93\u76ee\u524d\u6b63\u5
+  728\u4f7f\u7528\u7684\u4eba\u9047\u52
+  30\u554f\u984c\u800c\u4e14\u53c8\u80f
+  d\u7167\u8a08\u756b\u6e96\u6642\u767c
+  \u5e03\u51fa\u53bb\u7d66\u5927\u5bb6\
+  u4f7f\u7528\u5462\uff1f"}]
+
+?
+這個功能在下一個版本裡應該怎麼處理才不
+會讓目前正在使用的人遇到問題而且又能照
+計畫準時發布出去給大家使用呢？
+
+Question
+────────────────────────────────────────
+
+Question 1/1:
+這個功能在下一個版本裡應該怎麼處理才不會
+讓目前正在使用的人遇到問題而且又能照計畫
+準時發布出去給大家使用呢？
+
+> 1. 保留目前的版本
+  2. 改用新的版本
+  3. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to can  ⚑ 1 needs you · alt+[ agents

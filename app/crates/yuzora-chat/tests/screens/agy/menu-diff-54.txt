@@ -1,0 +1,6 @@
+ Diff  All Changes  Per Turn  Commit Tree
+
+   ⚠ no supported VCS found in /tmp/yzk/agy/work
+
+   ←/→ switch view · esc dismiss
+                  accept-edits · Gemini Hydrogen · low

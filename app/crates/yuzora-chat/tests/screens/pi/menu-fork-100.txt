@@ -1,0 +1,50 @@
+● Question answered — Order · ctrl+o to expand
+  ● Color: Red
+  ● Size: Small
+  ● Extras: Gift wrap
+
+ Understood.
+
+ result: undefined
+
+
+ Fork from Message
+ Select a user message to copy the active path up to that point into a new session
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  case ps-multi
+  Message 4 of 13
+
+  case ps-tabs
+  Message 5 of 13
+
+  case gate
+  Message 6 of 13
+
+  case qn-single
+  Message 7 of 13
+
+  case qn-long
+  Message 8 of 13
+
+  case qn-tabs
+  Message 9 of 13
+
+  case vg-single
+  Message 10 of 13
+
+  case vg-long
+  Message 11 of 13
+
+  case vg-multi
+  Message 12 of 13
+
+› case vg-tabs
+  Message 13 of 13
+
+  (13/13)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                       Prompts 13 · Session 6m 23s · Current 5s · TPS 5177.1
+↑30k ↓750 0.3%/400k (auto)                                                       mock-astra • medium

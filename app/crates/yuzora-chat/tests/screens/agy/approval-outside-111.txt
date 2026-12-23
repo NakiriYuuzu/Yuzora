@@ -1,0 +1,31 @@
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       someone@example.com
+    ▀▀▀▀▀▀▀▀      Gemini Helium (Low)
+   ▄▀▀    ▀▀▄     /private/tmp/yzs/cdag/aw
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> create the file /tmp/yzs/cdag/out/y.txt with the three lines a, b and c. do nothing else.
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run /logout to sign
+     in again.
+
+● Create(/tmp/yzs/cdag/out/y.txt) (ctrl+o to expand)
+
+Create file
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/private/tmp/yzs/cdag/out/y.txt  +3
+  1  +  a
+  2  +  b
+  3  +  c
+Reason: outside workspace
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. Yes, and always allow non-workspace access
+  3. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                                Gemini Helium · low · ⚑ 1 needs you · alt+[ agents

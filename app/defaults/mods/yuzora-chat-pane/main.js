@@ -3,7 +3,7 @@
 import { View, div } from "gpui-kit";
 import { panes, props, run, setShared, shared, focused } from "herdr";
 // header.js is a copy of ../yuzora-chat/header.js (a mod can't import outside its folder);
-// scripts/install refuses to install the two when they differ.
+// crates/yuzora-chat/tests/mods.rs fails when the two differ.
 import { paneHeader, chattable, chatFaces, setChatFace, chatShown } from "./header.js";
 
 export default class Pane extends View {

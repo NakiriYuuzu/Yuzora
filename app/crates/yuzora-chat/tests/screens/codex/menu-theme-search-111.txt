@@ -1,0 +1,11 @@
+  Select Syntax Theme
+  Move up/down to live preview themes                      31  fn summarize(users: &[User]) -> String {
+                                                           32 -    let active = users.iter().filter(|u| u.is_
+  d                                                        32 +    let active = users.iter().filter(|u| u.is_
+↑                                                          33      let names: Vec<&str> = users.iter().map(Us
+  gruvbox-dark                                             34 -    format!("{} active: {}", active, names.joi
+  inspired-github                                          34 +    format!("{active} active users: {}", names
+  monokai-extended                                         35 +        .trim()
+› monokai-extended-bright                                  36  }
+↓
+  enter select · esc back

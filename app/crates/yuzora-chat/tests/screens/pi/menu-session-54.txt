@@ -1,0 +1,50 @@
+
+ ┌───────────────┬──────────────────────────────────┐
+ │ Key           │ Action                           │
+ ├───────────────┼──────────────────────────────────┤
+ │ Option+V      │ Expand collapsed pasted text in  │
+ │               │ the editor                       │
+ ├───────────────┼──────────────────────────────────┤
+ │ Ctrl+Shift+S  │ Review search results            │
+ ├───────────────┼──────────────────────────────────┤
+ │ Ctrl+Shift+W  │ Toggle web search activity       │
+ ├───────────────┼──────────────────────────────────┤
+ │ Shift+Down    │ Open focused background task     │
+ │               │ footer dock                      │
+ ├───────────────┼──────────────────────────────────┤
+ │ Ctrl+Option+C │ Clear finished background task   │
+ │               │ footer notices                   │
+ │               │ (terminal-dependent fallback for │
+ │               │ /bg-clear)                       │
+ └───────────────┴──────────────────────────────────┘
+
+──────────────────────────────────────────────────────
+
+ Session Info
+
+ File:
+ /tmp/yzk/pi/sessions/2026-12-22T16-25-35-270Z_01a29e
+ 92-911a-7182-b4ba-d6830eaf3167.jsonl
+ ID: 01a29e92-911a-7182-b4ba-d6830eaf3167
+
+ Messages
+ Total: 51
+ User: 13
+ Assistant: 25
+ Tools: 12 calls, 12 results
+
+ Tokens
+ Input: 30,000
+ Output: 750
+ Total: 30,750
+
+ Cache Warming
+ Mode: idle
+ Status: Inactive (cache lifetime unavailable)
+
+
+──────────────────────────────────────────────────────
+
+──────────────────────────────────────────────────────
+ Prompts 13 · Session 6m 20s · Current 5s · TPS 1970.2
+↑30k ↓750 0.3%/400k (auto)         mock-astra • medium

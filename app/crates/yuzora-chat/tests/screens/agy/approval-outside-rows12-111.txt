@@ -1,0 +1,12 @@
+  2  +  b
+  3  +  c
+Reason: outside workspace
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. Yes, and always allow non-workspace
+access
+  3. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cance  ⚑ 1 needs you · alt+[ agents

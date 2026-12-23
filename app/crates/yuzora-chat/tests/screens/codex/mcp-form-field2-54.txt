@@ -1,0 +1,49 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+› Call the MCP tool ask_multi of server yzk once
+  through exec, with no arguments. Then reply only:
+  ok.
+
+
+▸ Worked for 6s • 12:33 AM
+
+• ok
+
+
+› Call the MCP tool ask_single of server yzk once
+  through exec, with no arguments. Then reply only:
+  ok.
+
+
+    ▸ Calling yzk.ask_single
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Field 2/3
+  Server: yzk
+
+  Set up the release
+
+  Notify
+  Tell subscribers
+  › 1. True
+    2. False
+  enter to submit answer | ←/→ to navigate fields
+  f6 to decline | esc to cancel

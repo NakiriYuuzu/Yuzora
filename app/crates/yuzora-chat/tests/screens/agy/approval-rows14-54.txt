@@ -1,0 +1,14 @@
+https://example.net/b && wc -c out4.txt
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for
+commands that start with 'curl -s -o out3.txt
+https://example.net/a'
+  3. Yes, and always allow for commands that start
+with 'curl -s -o out3.txt https://example.net/a'
+(Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand comman
+esc to cancel             ⚑ 1 needs you · alt+[ agents

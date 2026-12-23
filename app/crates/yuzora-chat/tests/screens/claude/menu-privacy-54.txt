@@ -1,0 +1,40 @@
+     ..."),
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+❯ /plugin
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /skills
+  ⎿  No changes
+
+❯ /export
+  ⎿  Export cancelled
+
+❯ /add-dir
+  ⎿  Did not add a working directory.
+
+❯ /fast
+  ⎿  Fast mode OFF
+
+❯ /diff
+  ⎿  The diff panel shows git changes — the current
+     directory isn't in a git repository
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Data privacy
+
+  Review and manage your privacy settings at
+  https://claude.ai/settings/data-privacy-controls
+
+  Allow the use of your chats and coding sessions to
+  train and improve Anthropic AI models.
+
+  ❯ Help improve our AI models: ON ✔
+    Help improve our AI models: OFF
+
+  enter to confirm · esc to cancel

@@ -1,0 +1,50 @@
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+
+
+ case rp-single
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"Which colour do you
+ want?","header":"Color","options":[{"label":"Red","de...
+ User has answered your questions: "Which colour do you want?"="Green". You can now continue with
+ the user's answers in mind.
+
+
+ Understood.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  Strategy
+
+ We are about to migrate the settings store from the legacy JSON file to the new SQLite database,
+ and there are several ways to do it that differ in risk, in how long the application is
+ unavailable, and in how easy it is to go back.
+
+ Please consider the following constraints before you answer:
+ 1. The migration must not lose any key that a user edited by hand.
+ 2. Older builds must still be able to start after a rollback.
+ - Nothing may be written outside the application home folder.
+
+ Which migration strategy should I implement now, given that the next release is planned for the
+ end of this week and the test suite does not cover downgrade paths yet?
+
+❯ 1. Copy on first start (Recommended)
+     Read the JSON file once when the new build starts for the first time, write every key to
+     SQLite, and keep the JSON file untouched so that an older build still starts with the old
+     values.
+  2. Dual write
+     Write each change to both stores for one release. Slower and more code to remove later, but a
+     downgrade keeps every change that was made in the meantime by the user.
+  3. Big bang
+     Convert and delete the JSON file.
+  4. Type something.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  5. Chat about this
+
+ Enter to select · ↑/↓ to navigate · Esc to cancel · Ctrl+] to collapse

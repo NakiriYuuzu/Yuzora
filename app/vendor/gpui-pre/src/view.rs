@@ -60,6 +60,17 @@ impl AnyView {
         element
     }
 
+    /// HERDR: yuzora(chat): [`Self::cached_isolated`] for a view as wide as its parent and as high as
+    /// its contents: it is laid out from them when it renders, and at the height that came
+    /// of it until then. `version` stands for what the view is given to draw: another one
+    /// renders it, with no need to notify it. A width it wasn't drawn at renders it at its
+    /// old height first, and at its own on the next frame.
+    pub fn cached_to_fit(self, version: u64) -> ViewElement<AnyView> {
+        let mut element = self.cached_isolated(StyleRefinement::default());
+        element.fit = Some(version);
+        element
+    }
+
     /// Convert this to a weak handle.
     pub fn downgrade(&self) -> AnyWeakView {
         AnyWeakView {
@@ -282,10 +293,22 @@ pub struct ViewElement<V: View> {
     cached_style: Option<StyleRefinement>,
     /// HERDR: see [`AnyView::cached_isolated`].
     isolated: bool,
+    /// HERDR: see [`AnyView::cached_to_fit`].
+    fit: Option<u64>,
+    /// HERDR: what a view cached to fit accessed while it was laid out.
+    fit_accessed: FxHashSet<EntityId>,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
     source: &'static core::panic::Location<'static>,
+}
+
+/// HERDR: how a view cached to fit was last drawn ([`AnyView::cached_to_fit`]).
+#[derive(Clone)]
+struct FitState {
+    version: u64,
+    size: Size<Pixels>,
+    text_style: TextStyle,
 }
 
 impl<V: View> ViewElement<V> {
@@ -305,6 +328,8 @@ impl<V: View> ViewElement<V> {
             entity_id,
             cached_style: None,
             isolated: false,
+            fit: None,
+            fit_accessed: FxHashSet::default(),
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -380,11 +405,24 @@ impl<V: View> Element for ViewElement<V> {
 
     fn request_layout(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        if let (Some(entity_id), Some(version), false) =
+            (self.entity_id, self.fit, window.is_inspector_picking(cx))
+        {
+            return request_layout_to_fit(
+                entity_id,
+                version,
+                id.unwrap(),
+                &mut self.fit_accessed,
+                window,
+                cx,
+                &mut |window, cx| render_view(self.view.take().unwrap(), window, cx),
+            );
+        }
         if let Some(entity_id) = self.entity_id {
             // Stateful path: create a reactive boundary.
             #[cfg(feature = "profiler")]
@@ -425,6 +463,14 @@ impl<V: View> Element for ViewElement<V> {
             // Stateful path.
             #[cfg(feature = "profiler")]
             let start = window.window_profiler.begin_view();
+            if let (Some(version), Some(id)) = (self.fit, global_id) {
+                prepaint_to_fit(entity_id, version, id, bounds, element.is_some(), window);
+                if let Some(laid_out) = element.take_if(|_| !window.is_inspector_picking(cx)) {
+                    let accessed = mem::take(&mut self.fit_accessed);
+                    let laid_out = prepaint_laid_out(entity_id, id, laid_out, accessed, bounds, window, cx);
+                    return Some(laid_out);
+                }
+            }
             let prepainted = prepaint_view(
                 entity_id,
                 self.isolated,
@@ -515,6 +561,114 @@ fn request_layout_view(
                 (layout_id, Some(element))
             }
         }
+    })
+}
+
+/// HERDR: see [`AnyView::cached_to_fit`]. Renders and lays out the view, or, when nothing it
+/// draws changed, only leaves it the room it took last.
+#[inline(never)]
+fn request_layout_to_fit(
+    entity_id: EntityId,
+    version: u64,
+    global_id: &GlobalElementId,
+    accessed: &mut FxHashSet<EntityId>,
+    window: &mut Window,
+    cx: &mut App,
+    render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
+) -> (LayoutId, Option<AnyElement>) {
+    window.with_rendered_view(entity_id, |window| {
+        let last = window.with_element_state(global_id, |last: Option<Option<FitState>>, _| {
+            let last = last.flatten();
+            (last.clone(), last)
+        });
+        let stands = last.filter(|last| {
+            last.version == version
+                && !window.refreshing_window
+                && !window.dirty_views.contains(&entity_id)
+                && last.text_style == window.text_style()
+        });
+        if let Some(last) = stands {
+            let mut style = Style::default();
+            style.size.width = crate::relative(1.).into();
+            style.size.height = last.size.height.into();
+            style.flex_shrink = 0.;
+            return (window.request_layout(style, None, cx), None);
+        }
+        let refreshing = mem::replace(&mut window.refreshing, true);
+        let ((layout_id, element), entities) = cx.detect_accessed_entities(|cx| {
+            let mut element = render(window, cx);
+            (element.request_layout(window, cx), element)
+        });
+        window.refreshing = refreshing;
+        *accessed = entities;
+        (layout_id, Some(element))
+    })
+}
+
+/// HERDR: keeps the size a view cached to fit took from its contents (`laid_out`), and has it
+/// drawn once more where it stands at a width that isn't the one it was laid out at.
+fn prepaint_to_fit(
+    entity_id: EntityId,
+    version: u64,
+    global_id: &GlobalElementId,
+    bounds: Bounds<Pixels>,
+    laid_out: bool,
+    window: &mut Window,
+) {
+    let text_style = window.text_style();
+    let again = window.with_element_state(global_id, |last: Option<Option<FitState>>, _| {
+        let last = last.flatten();
+        if laid_out {
+            return (false, Some(FitState { version, size: bounds.size, text_style }));
+        }
+        match last {
+            Some(last) if last.size.width == bounds.size.width => (false, Some(last)),
+            _ => (true, None),
+        }
+    });
+    if again {
+        window.on_next_frame(move |_, cx| cx.notify(entity_id));
+    }
+}
+
+/// HERDR: prepaints a view cached to fit that was laid out from its contents, as
+/// [`prepaint_view`] does one that wasn't.
+fn prepaint_laid_out(
+    entity_id: EntityId,
+    global_id: &GlobalElementId,
+    mut element: AnyElement,
+    mut accessed_entities: FxHashSet<EntityId>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    window.set_view_id(entity_id);
+    window.with_rendered_view(entity_id, |window| {
+        window.with_element_state::<ViewElementState, _>(global_id, |_, window| {
+            let cache_key = ViewElementCacheKey {
+                bounds,
+                content_mask: window.content_mask(),
+                text_style: window.text_style(),
+                opacity: window.element_opacity(),
+            };
+            let refreshing = mem::replace(&mut window.refreshing, true);
+            let prepaint_start = window.prepaint_index();
+            let ((), entities) = cx.detect_accessed_entities(|cx| {
+                element.prepaint(window, cx);
+            });
+            accessed_entities.extend(entities);
+            let prepaint_end = window.prepaint_index();
+            window.refreshing = refreshing;
+            (
+                element,
+                ViewElementState {
+                    accessed_entities,
+                    prepaint_range: prepaint_start..prepaint_end,
+                    paint_range: PaintIndex::default()..PaintIndex::default(),
+                    cache_key,
+                },
+            )
+        })
     })
 }
 

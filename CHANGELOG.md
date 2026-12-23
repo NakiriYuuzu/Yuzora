@@ -2,6 +2,57 @@
 
 <samp>English · <a href="CHANGELOG.zh-TW.md">繁體中文</a></samp>
 
+## [0.1.12] - 2026-12-24
+
+Answer every agent's questions in the chat, change model and effort in one place, and use the agents' other screens without leaving it.
+
+### Added
+
+- **Questions from pi show in the chat.** The question tools of pstack, `@vanillagreen/pi-questions`, `@juicesharp/rpiv-ask-user-question` and pi's own `questionnaire` example get a card with their options, tabs and a field for your own answer.
+- **One panel for model and effort.** Click the model name to choose a model and set the effort in the same place. Lists of more than eight models can be searched. The button shows what the agent confirmed, also when you choose in the agent's own list. The agent's own menu no longer opens in the chat while you switch.
+- **The agents' other screens.** Screens such as Codex's `/config` show in the chat with a button for each key they name, and a field where they take text. A screen the chat doesn't know shows as it is, with the arrow keys, Enter, Esc, a field and **Open the terminal**.
+- **The chat says when the agent has ended.** The conversation stays, with a way back to the terminal, and a message you were writing is kept.
+
+### Improved
+
+- **Questions and menus.** Each card keeps the full question apart from its options. When the question is too long for the card, the sentence that asks stays in view above the options. Answers with several choices, several pages or your own text work with Claude Code, Codex, Antigravity and pi. Text you wrote for a question that has closed comes back to the message box.
+- **Approvals.** Every option the agent offers is there, in its words and order, under the full request. When part of the request can't be shown, the card says so and the options that allow it are off. Enter in an empty message box never approves a request: click an answer, press its number, or move to it with the arrow keys first. A new card takes no answer for half a second, so a second click meant for the last one can't approve it.
+- **Reasoning and tool calls.** Thoughts and the lookups between them fold into one line with the time they took. Other tool calls take one line from the start: what runs now, then their icons, count, failures and declined calls. Click the line for the calls, and a call for its arguments and output.
+- **Less work while an agent works.** On a Mac, the app runs 35% fewer instructions than 0.1.11 while a reply streams in, 40% fewer while a tool runs, 44% fewer while the agent thinks and 20% fewer while you type. An idle window uses about as much as before.
+
+### Fixed
+
+- **Long questions stay in one piece.** Paragraphs and numbered lists in a question from Claude Code no longer turn into options.
+- **Long lists scroll.** Questions, options, models and panels taller than their space were cut off and couldn't be scrolled.
+- **Codex questions that don't wait for you.** The answers go to Codex as one message, also when it asks several questions at once. Esc or × hides the card instead of showing an error.
+- **Nothing you wrote is lost when you stop.** Messages the agent hadn't read, and the answer to a question you cancel, come back to the message box. Before, they stayed in the agent's own input box or disappeared.
+- **Each Codex pane shows its own conversation.** With two Codex sessions in one folder, a pane could show the other one's messages and questions. Now it stays empty until its own conversation is known. A custom `CODEX_HOME` works too, on macOS and Linux.
+- **A message goes in once.** When the agent is slow to take a message, the chat says that it is checking, and gives the text back only when the agent didn't get it.
+- **Codex with any status line.** The chat finds Codex's input box whatever its status line shows, lists more than nine models, and never adds your message to text you typed in the terminal.
+- **Slash commands.** The chat says when a command's answer is in the terminal, and shows what Claude Code's `/context` reports. A command the agent doesn't know comes back to the message box with the reason.
+- **Antigravity questions that never appear.** When a hook keeps Antigravity from drawing its question, the chat shows it, says it can't be answered, and lets you cancel.
+
+### Known limitations
+
+- Antigravity saves the model and effort you choose as your default, because it has no choice for one session only.
+- Codex reports effort levels for the current model only. Other models show the same levels until you switch, and then the level Codex really uses.
+- A key pressed in the terminal at the same moment as a choice in the chat can still make that choice reach the next question.
+- On Windows the chat doesn't notice that an agent has ended until the terminal's own program does.
+- On Windows, the chat doesn't find the conversation of a Codex with a custom `CODEX_HOME`.
+- In very low panes agents leave out part of a request, its options or their model list, so the chat can't approve or switch there. Make the pane taller, or use the terminal.
+
+### Installation notes
+
+- Installs of 0.1.0 to 0.1.11 update themselves to 0.1.12, and so do beta.2 to beta.4 on macOS and Linux. They check 10 seconds after Yuzora starts and then every hour, and apply the update the next time Yuzora restarts. 0.1.3 to 0.1.11 ask about unsaved changes before they quit or restart. Older versions don't, so save your files before you quit or restart them.
+- **Windows, on 0.1.0 to 0.1.11:** if you installed it over a beta and haven't restarted your PC since, the update can fail once: the beta started a background program (herdr-core) that still holds Yuzora's install folder. Settings › Updates says so. Restart your PC, or run `hc server stop` in a terminal outside Yuzora (it ends every terminal and the agents running in them, the same as a restart would), then start Yuzora again.
+- **Windows, if you are still on a beta (0.1.0-beta.2 to beta.4):** the beta cannot update itself on Windows. It may show `Herdr 0.1.12 is ready`, but Restart doesn't install it. Close Yuzora, download `Yuzora-windows-x64-setup.exe` from this release and run it over your install. (With the beta still open, the installer may not be able to replace its files.) Then restart your PC once, for the reason above.
+- The Tauri app (v0.0.19 and 0.1.0-beta.1) doesn't offer 0.1.12. Download and install 0.1.12 yourself. It is a different app, and the Tauri app's settings and data don't carry over: set up database connections, SSH hosts and settings again. The Tauri app's files stay where they were, so you can go back by installing it again. The new app has no Browser, Companion or AgentZone, and its editor has no LSP. On Windows, the installer offers to remove the old all-users install. The Tauri app's source code left this repository after 0.1.2 and stays in its git history (tag `v0.1.2`).
+- The macOS app supports only Apple Silicon. Download `Yuzora-macos-aarch64.dmg`. The app has only an ad-hoc signature, with no Apple Developer ID signature or notarization, so Gatekeeper blocks the first open. Go to "System Settings › Privacy & Security" and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Yuzora.app`. Do this only for a DMG you downloaded from this repository's Releases. After an update, macOS may ask again for microphone, camera or folder access.
+- On Windows, `Yuzora-windows-x64-setup.exe` is a per-user installer that needs no admin rights. Authenticode isn't enabled, so SmartScreen may show a warning. Choose More info › Run anyway.
+- Linux (experimental) gets `yuzora-0.1.12-linux-x86_64.tar.gz` and `yuzora-0.1.12-linux-aarch64.tar.gz`. Unpack one and run `yuzora/install`.
+- The four agents were checked on a Mac. Windows and Linux are covered by automated builds and tests. This release has no physical Windows or Linux acceptance run.
+- Requires herdr-core 0.1.11 or newer. If it isn't installed, the first screen offers to install it. Saving a file on another machine needs herdr-core 0.1.19 or newer on both machines.
+
 ## [0.1.11] - 2026-12-21
 
 Run Chat in one pane and a terminal in the next. Each keeps its own session, draft and controls. The right dock shows CPU and memory even when the sidebar is closed.

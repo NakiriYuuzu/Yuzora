@@ -1,0 +1,7 @@
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                                                Gemini Helium · low · ⚑ 1 needs you · alt+[ agents

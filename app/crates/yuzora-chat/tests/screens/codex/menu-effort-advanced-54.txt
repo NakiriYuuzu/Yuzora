@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+› Call the MCP tool ask_multi of server yzk once
+  through exec, with no arguments. Then reply only:
+  ok.
+
+
+▸ Worked for 6s • 12:33 AM
+
+• ok
+
+
+› Call the MCP tool ask_single of server yzk once
+  through exec, with no arguments. Then reply only:
+  ok.
+
+
+▸ Worked for 21s • 12:34 AM
+
+• ok
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Advanced Reasoning
+  ⚠ Consumes usage limits faster
+
+
+› 1. Max    For difficult problems when quality
+            matters more than speed · higher usage
+  2. Ultra  For demanding work using multiple agents ·
+            highest usage
+
+  enter default · s session · esc back

@@ -1,6 +1,6 @@
-// defaults/mods/yuzora-chat/chatd.js turns the sidecar's lines into strings itself:
-// Buffer read no bytes from a Uint8Array on Windows, so every line came out empty and the
-// chat stayed on "Starting the chat service…".
+// defaults/mods/yuzora-chat/chatd.js turns the sidecar's lines into strings with the host's Buffer,
+// and itself where that reads no bytes from a Uint8Array (as on Windows once): every line came out
+// empty and the chat stayed on "Starting the chat service…".
 import { expect, mock, test } from "bun:test";
 
 // The chat's tests mock herdr alike: bun keeps one module for them all, with the exports of
@@ -8,7 +8,7 @@ import { expect, mock, test } from "bun:test";
 mock.module("herdr", () => ({ appHome: () => "", hc: () => {}, window: () => null, run: () => {}, terminals: () => [], terminalRows: () => null }));
 mock.module("yuzora:core", () => ({ programs: () => ({}), version: () => "" }));
 mock.module("yuzora:chat", () => ({ serveHere: () => ({}) }));
-const { Chatd, utf8 } = await import("../defaults/mods/yuzora-chat/chatd.js");
+const { Chatd, decode, utf8 } = await import("../defaults/mods/yuzora-chat/chatd.js");
 
 const encode = (s: string) => new TextEncoder().encode(s);
 
@@ -21,12 +21,20 @@ test("decodes what UTF-8 encodes, across the 8192-byte pieces it is built from",
     "a".repeat(8191) + "中" + "b".repeat(8190) + "😀" + "c",
     "你好🙂".repeat(5000),
   ];
-  for (const text of texts) expect(utf8(encode(text))).toBe(text);
+  for (const text of texts) for (const read of [utf8, decode]) expect(read(encode(text))).toBe(text);
+});
+
+test("a host that reads nothing from the bytes doesn't lose the line", () => {
+  const from = Buffer.from;
+  try {
+    (Buffer as any).from = () => ({ toString: () => "" });
+    expect(utf8(encode('{"a":"中文"}'))).toBe('{"a":"中文"}');
+  } finally { Buffer.from = from; }
 });
 
 test("decodes a view into a larger buffer", () => {
   const all = encode('xx{"a":"中文"}yy');
-  expect(utf8(all.subarray(2, all.length - 2))).toBe('{"a":"中文"}');
+  for (const read of [utf8, decode]) expect(read(all.subarray(2, all.length - 2))).toBe('{"a":"中文"}');
 });
 
 test("line() returns each line however the reads split it", async () => {

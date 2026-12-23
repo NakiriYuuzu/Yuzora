@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Configure Terminal Title
+  Select which items to display in the terminal
+  title.
+
+  Type to search
+
+› [x] activity      Spinner while working, action-req…
+  [x] thread-name   Current thread name (omitted when…
+  [x] project-name  Project name (falls back to curre…
+  [ ] app-name      Codex app name
+  [ ] current-dir   Current working directory
+  [ ] run-state     Compact session run-state text (R…
+  [ ] thread-title  Current thread title, or thread i…
+  [ ] git-branch    Current Git branch (omitted when …
+↓
+  [ ! ] Action Required | thread name | work
+  space toggle · ←/→ reorder · enter save · esc cancel

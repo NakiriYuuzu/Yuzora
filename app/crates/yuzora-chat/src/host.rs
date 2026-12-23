@@ -632,7 +632,12 @@ impl Core {
             }
             match g.as_mut().unwrap().call("machine.exec", params.clone()) {
                 Ok(v) => return Ok(v),
-                Err(e) if e.starts_with("hc connect") && attempt == 0 => *g = None,
+                Err(e) if e.starts_with("hc connect") => {
+                    *g = None;
+                    if attempt == 1 || e.starts_with(hc::LATE) {
+                        return Err(e);
+                    }
+                }
                 Err(e) => return Err(e),
             }
         }

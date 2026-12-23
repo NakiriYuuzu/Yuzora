@@ -1,0 +1,50 @@
+
+● Question cancelled — Migration
+
+ Understood.
+
+
+ case vg-multi
+
+
+ I need one decision.
+
+● Question answered — Pizza · ctrl+o to expand
+  ● Toppings: Cheese, Olives
+
+ Understood.
+
+
+ case vg-tabs
+
+
+ I need one decision.
+
+● Question answered — Order · ctrl+o to expand
+  ● Color: Red
+  ● Size: Small
+  ● Extras: Gift wrap
+
+ Understood.
+
+ No stored credentials to remove. /logout only
+ removes credentials saved by /login; environment
+ variables and models.json config are unchanged.
+
+──────────────────────────────────────────────────────
+
+ Project trust
+ /private/tmp/yzk/pi/work
+
+ Saved decision: none
+ Current session: trusted
+
+ →   Trust
+     Trust parent folder (/private/tmp/yzk/pi)
+     Do not trust
+
+ ↑↓ navigate  enter save  escape/ctrl+c cancel
+
+──────────────────────────────────────────────────────
+ Prompts 13 · Session 6m 20s · Current 5s · TPS 1970.2
+↑30k ↓750 0.3%/400k (auto)         mock-astra • medium

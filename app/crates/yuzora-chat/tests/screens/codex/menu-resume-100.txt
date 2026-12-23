@@ -1,0 +1,49 @@
+ Resume a previous session
+
+ Filter:  Cwd  All    Status:  Active  Archived    Sort:  Updated  Created
+
+ Type to search
+
+  › 2s ago      Call the MCP tool ask_multi of server yzk once through exec…
+    1m ago      Do not think, read files or run anything. Immediately call…
+    2m ago      Choose the button color
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────── 1 / 3 · 100% ─
+ enter resume   ⌃a archive   esc exit   ⌃c exit   tab focus   ←/→ option
+ ⌃o comfy   ⌃t preview   ⌃e exp   ↑/↓ browse

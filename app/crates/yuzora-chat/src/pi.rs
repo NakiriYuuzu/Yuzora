@@ -6,20 +6,14 @@
 //! launch. With multiple pis in one folder that time does not identify a
 //! pane. Use an explicit session, or a unique user message on that terminal.
 
+pub use crate::agent::Binding;
 use crate::agent::Proc;
-use crate::chat::{Kind, Log, clip, detail, humanize, plain, utc_ms};
+use crate::ask::{Ask, asks};
+use crate::chat::{Kind, Log, clip, detail, plain, searched, utc_ms};
 use crate::host::{Look, same_dir};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-#[derive(Default, Clone, Copy)]
-pub struct Binding<'a> {
-    pub requested: Option<&'a str>,
-    /// Some (including a blank screen) when the folder is shared by multiple pis.
-    pub screen: Option<&'a str>,
-    pub previous: Option<&'a Path>,
-}
 
 pub fn requested(argv: &Value) -> Option<&str> {
     argv.as_array()?
@@ -46,7 +40,6 @@ pub fn folder(cwd: &str) -> String {
 fn newest(dir: &Path, cwd: &str, since: SystemTime, binding: Binding<'_>, look: &dyn Look) -> Option<PathBuf> {
     let since_ms = since.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
     let mut best: Option<(SystemTime, PathBuf)> = None;
-    let mut previous = None;
     let mut matches = Vec::new();
     for e in look.list(dir) {
         let Some(name) = e.path.file_name().and_then(|n| n.to_str()).filter(|n| n.ends_with(".jsonl")) else {
@@ -69,9 +62,6 @@ fn newest(dir: &Path, cwd: &str, since: SystemTime, binding: Binding<'_>, look: 
                 return Some(e.path);
             }
         } else if let Some(screen) = binding.screen {
-            if binding.previous == Some(&e.path) {
-                previous = Some(e.path.clone());
-            }
             if !screen.is_empty() && echoed(&e.path, screen, look) {
                 matches.push(e.path);
             }
@@ -82,7 +72,7 @@ fn newest(dir: &Path, cwd: &str, since: SystemTime, binding: Binding<'_>, look: 
     if matches.len() == 1 {
         return matches.pop();
     }
-    previous.or_else(|| best.map(|(_, p)| p))
+    best.map(|(_, p)| p)
 }
 
 // Read a bounded tail only for agents sharing a folder. Timestamps, file
@@ -95,27 +85,14 @@ fn echoed(path: &Path, screen: &str, look: &dyn Look) -> bool {
             continue;
         }
         let prompt = plain(&row["message"]["content"]);
-        let prompt = prompt.trim();
-        // A narrow split wraps the echo. Match consecutive whole rows, with
-        // whitespace at a line break optional, never a substring of a reply.
-        let mut rest = prompt;
-        for row in screen.lines().map(str::trim).filter(|row| !row.is_empty()) {
-            if let Some(tail) = rest.strip_prefix(row).or_else(|| prompt.strip_prefix(row)) {
-                rest = tail.trim_start();
-                if rest.is_empty() {
-                    return true;
-                }
-            } else {
-                rest = prompt;
-            }
-        }
-        return false;
+        let rows: Vec<&str> = screen.lines().collect();
+        return (0..rows.len()).any(|i| crate::agent::spells(&prompt, rows[i..].iter().copied()));
     }
     false
 }
 
-pub fn feed(log: &mut Log, line: &str, home: &str, changed: &mut Vec<usize>) {
-    let Ok(d) = serde_json::from_str::<Value>(line) else { return };
+pub fn feed(log: &mut Log, d: &Value, home: &str, changed: &mut Vec<usize>) {
+    log.at(d["timestamp"].as_str().and_then(utc_ms));
     match d["type"].as_str().unwrap_or("") {
         "thinking_level_change" => log.effort = d["thinkingLevel"].as_str().map(str::to_owned),
         "model_change" => {
@@ -159,8 +136,17 @@ fn message(log: &mut Log, m: &Value, home: &str, changed: &mut Vec<usize>) {
                     "toolCall" => {
                         let name = b["name"].as_str().unwrap_or("tool");
                         const KEYS: [&str; 6] = ["command", "path", "file_path", "pattern", "query", "url"];
-                        let d = detail(&b["arguments"], &KEYS, &[], home);
-                        log.tool(b["id"].as_str(), name, &title(name), &d, changed);
+                        let d = match name {
+                            "grep" | "find" | "glob" => {
+                                searched(&b["arguments"], &["pattern", "query"], &["path"], home)
+                            }
+                            _ => detail(&b["arguments"], &KEYS, &[], home),
+                        };
+                        log.tool(b["id"].as_str(), name, &d, changed);
+                        log.args(&b["arguments"]);
+                        if asks(name) {
+                            log.asks(Ask::of(b["id"].as_str(), &b["arguments"]));
+                        }
                     }
                     _ => {}
                 }
@@ -178,32 +164,25 @@ fn message(log: &mut Log, m: &Value, home: &str, changed: &mut Vec<usize>) {
                     log.settle_all(changed);
                     log.turn_open = false;
                 }
-                Some("aborted") => {
-                    log.settle_all(changed);
-                    log.turn_open = false;
-                }
+                Some("aborted") => log.stop(changed),
                 Some("stop" | "end" | "length") => log.turn_open = false,
                 _ => {}
             }
         }
         "toolResult" => {
             let out = plain(&m["content"]);
+            // A question's own details have the answer alone.
+            let said = &m["details"]["answers"];
+            let said = said.as_array().is_some_and(|a| a.iter().any(|a| a["answer"].is_string()));
+            let out = if said { m["details"].to_string() } else { out };
             log.result(m["toolCallId"].as_str(), m["isError"] == true, &out, &m["content"], changed);
+            // The words of pi's own permission-gate example, which the gates in use keep.
+            let refused = m["isError"] == true && out == "Blocked by user";
+            if refused || m["details"]["dismissed"] == true || m["details"]["cancelled"] == true {
+                log.stopped("Declined");
+            }
         }
         _ => {}
-    }
-}
-
-fn title(name: &str) -> String {
-    match name {
-        "bash" => "Run command".into(),
-        "read" => "Read file".into(),
-        "write" => "Write file".into(),
-        "edit" => "Edit file".into(),
-        "grep" => "Search".into(),
-        "find" | "glob" => "Find files".into(),
-        "ls" => "List folder".into(),
-        n => humanize(n),
     }
 }
 
@@ -218,7 +197,7 @@ mod tests {
         let mut log = Log::default();
         let mut ch = Vec::new();
         for l in lines {
-            feed(&mut log, &l.to_string(), "/Users/me", &mut ch);
+            feed(&mut log, l, "/Users/me", &mut ch);
         }
         log
     }
@@ -249,7 +228,7 @@ mod tests {
         let kinds: Vec<Kind> = log.entries.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [Kind::User, Kind::Thinking, Kind::Tools, Kind::Assistant]);
         let t = &log.entries[2].tools[0];
-        assert_eq!((t.title.as_str(), t.detail.as_str()), ("Run command", "curl -sI https://example.com | head -1"));
+        assert_eq!(t.detail, "curl -sI https://example.com | head -1");
         assert_eq!((t.state, t.out.as_str()), (ToolState::Done, "HTTP/2 200"));
         assert!(!log.turn_open);
         assert_eq!(log.model.as_deref(), Some("gpt-6-astra"));
@@ -275,9 +254,36 @@ mod tests {
         let kinds: Vec<Kind> = log.entries.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [Kind::User, Kind::Tools, Kind::Error, Kind::Checkpoint]);
         let t = &log.entries[1].tools[0];
-        assert_eq!((t.title.as_str(), t.detail.as_str(), t.state), ("Edit file", "~/a.ts", ToolState::Failed));
+        assert_eq!((t.detail.as_str(), t.state), ("~/a.ts", ToolState::Failed));
         assert!(!log.turn_open);
         assert_eq!(log.usage.ctx, None, "a failed request used nothing");
+    }
+
+    /// Bug: of two questions in one message only the last was known.
+    #[test]
+    fn questions_and_commands_of_one_message_are_open_together() {
+        let ask = |id: &str, q: &str| {
+            json!({"type": "toolCall", "id": id, "name": "ask_user_question",
+            "arguments": {"questions": [{"question": q, "options": [{"label": "A"}, {"label": "B"}]}]}})
+        };
+        let bash = json!({"type": "toolCall", "id": "3", "name": "bash", "arguments": {"command": "rm -rf ./x"}});
+        let ended = |id: &str, text: &str, failed: bool| {
+            msg(
+                json!({"role": "toolResult", "toolCallId": id, "isError": failed, "content": [{"type": "text", "text": text}], "details": {}}),
+            )
+        };
+        let mut lines = vec![msg(
+            json!({"role": "assistant", "content": [ask("1", "One?"), ask("2", "Two?"), bash], "stopReason": "toolUse"}),
+        )];
+        let open =
+            |lines: &[Value]| run(lines).waiting.asks.iter().map(|a| a.questions[0].q.clone()).collect::<Vec<_>>();
+        assert_eq!(open(&lines), ["One?", "Two?"]);
+        lines.push(ended("1", "A", false));
+        assert_eq!(open(&lines), ["Two?"]);
+        assert_eq!(run(&lines).waiting.request(&["rm -rf ./x"]).and_then(|c| c.text()), Some("rm -rf ./x"));
+        lines.push(ended("3", "Blocked by user", true));
+        let t = &run(&lines).entries[0].tools[2];
+        assert_eq!((t.state, t.result.as_str()), (ToolState::Stopped, "Declined"));
     }
 
     #[test]
@@ -361,8 +367,6 @@ mod tests {
         assert_eq!(newest(&dir, cwd, at(6000), other, &crate::host::LOCAL), Some(later.clone()));
         write(&later, "My question");
         assert_eq!(newest(&dir, cwd, me, mine_on_screen, &crate::host::LOCAL), None, "same prompt twice");
-        let known = Binding { previous: Some(&mine), ..blank };
-        assert_eq!(newest(&dir, cwd, me, known, &crate::host::LOCAL), Some(mine.clone()));
         let _ = std::fs::remove_dir_all(&home);
     }
 

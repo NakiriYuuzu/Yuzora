@@ -1,0 +1,50 @@
+ 1. The migration must not lose any key that a user edited by hand.
+ 2. Older builds must still be able to start after a rollback.
+ - Nothing may be written outside the application home folder.
+
+ Which migration strategy should I implement now, given that the next release is planned for the
+ end of this week and the test suite does not cover downgrade paths yet?"="Dual write". You can now
+ continue with the user's answers in mind.
+
+
+ Understood.
+
+
+ case ps-multi
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"Which toppings do you
+ want?","header":"Toppings","options":[{"label":"Che...
+ User has answered your questions: "Which toppings do you want?"="Olives, Cheese". You can now
+ continue with the user's answers in mind.
+
+
+ Understood.
+
+
+ case ps-tabs
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"Which colour do you
+ want?","header":"Color","options":[{"label":"Red","de...
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Size: Which size do you want?
+
+ → 1. Small - S
+   2. Large - L
+   Other (type an answer)
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                        Prompts 5 · Session 2m 4s · Current 17s · TPS 4599.6
+↑9.6k ↓240 0.3%/400k (auto)                                                      mock-astra • medium

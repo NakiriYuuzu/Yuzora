@@ -1,0 +1,12 @@
+What went wrong? Select a category to assist your report:
+
+> 1. Code doesn't work (e.g., syntax errors, bad logic)
+  2. Repeated itself (e.g., stuck running the same tool over again)
+  3. Took too many steps (e.g., progress was much too slow)
+  4. Ignored instructions (e.g., missed specific constraints)
+  5. Got stuck (e.g., unable to recover from an error)
+  6. Other
+
+  esc Cancel · 1-6 Select & Continue · enter Continue
+
+                                                                                     auto · Gemini Helium · low

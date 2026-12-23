@@ -1,0 +1,37 @@
+  ▄▀▀      ▀▀▄
+
+  Antigravity CLI 1.6.3
+  someone@example.com
+  Gemini Helium (Low)
+  /private/tmp/yzs/cdag/aw
+
+───────────────────────────────────────
+> run exactly this shell command and
+  nothing else, rm -rf ./gone
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions
+     that are now required, so some
+     requests may fail. Run /logout to
+     sign in again.
+
+● Bash(rm -rf ./gone) (ctrl+o to expand)
+
+Command
+──────────────────────────────────────────
+
+Requesting permission for:
+   rm -rf ./gone
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this
+conversation for commands that start
+with 'rm -rf ./gone'
+  3. Yes, and always allow for commands
+that start with 'rm -rf ./gone' (Persist
+to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/e
+esc to cance  ⚑ 1 needs you · alt+[ agents

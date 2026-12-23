@@ -1,0 +1,40 @@
+❯ Call the AskUserQuestion tool once with exactly this JSON input, changing nothing:
+  {"questions":[{"question":"Which checks should
+  run?","header":"Checks","multiSelect":true,"options":[{"label":"Lint","description":"Static
+  analysis"},{"label":"Tests","description":"Unit tests"},{"label":"Build","description":"Release
+  build"},{"label":"Docs","description":"Doc links"}]}]}
+  After my answer reply with only: ok
+
+⏺ Answered Claude's questions:
+  ⎿  · Which checks should run? → Lint, Tests, Docs, zy
+
+⏺ ok
+
+✻ Cogitated for 2s · done 12:34 AM
+
+❯ Call the AskUserQuestion tool once with exactly this JSON input, changing nothing:
+  {"questions":[{"question":"Which database?","header":"Database","multiSelect":false,"options":[{"
+  label":"SQLite","description":"One file"},{"label":"Postgres","description":"A
+  server"}]},{"question":"Which features should be
+  on?","header":"Features","multiSelect":true,"options":[{"label":"Search","description":"Full
+  text"},{"label":"Export","description":"CSV files"},{"label":"Audit","description":"Change
+  log"}]},{"question":"Which license?","header":"License","multiSelect":false,"options":[{"label":"
+  MIT","description":"Permissive"},{"label":"GPL","description":"Copyleft"}]}]}
+  After my answer reply with only: ok
+
+  Working · 3m 16s…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Database ✔   Features ✔   License   Submit
+
+  Which features should be on?
+    1. [✔] Search
+           Full text
+    2. [ ] Export
+           CSV files
+    3. [✔] Audit
+           Change log
+    4. [ ] Type something else
+  ❯    Next
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

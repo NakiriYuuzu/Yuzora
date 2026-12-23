@@ -1,0 +1,45 @@
+
+ Warning: fd not found. Offline mode enabled,
+ skipping download.
+ Warning: ripgrep not found. Offline mode enabled,
+ skipping download.
+
+
+ hello one
+
+
+ Error: Connection error.: connect ECONNREFUSED
+ 127.0.0.1:18779
+
+ Error: Connection error.: connect ECONNREFUSED
+ 127.0.0.1:18779
+
+ Error: Connection error.: connect ECONNREFUSED
+ 127.0.0.1:18779
+
+
+
+
+
+
+
+
+
+
+ Steering: hello two
+ ↳ Option+Up to edit all queued messages
+
+
+ Fork from Message
+ Select a user message to copy the active path up to
+ that point into a new session
+
+──────────────────────────────────────────────────────
+
+› hello one
+  Message 1 of 1
+
+
+──────────────────────────────────────────────────────
+/private/tmp/yzk/live/piwork
+1.5%/100k (auto)                          mock-a • low

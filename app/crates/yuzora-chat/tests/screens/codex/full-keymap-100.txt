@@ -1,0 +1,45 @@
+› Without any tool: write the numbers 1 to 40, one per line, each followed by a short sentence of …
+  35. The museum displayed colorful maps from many distant islands.
+  36. A gentle breeze carried pine scents through the campsite.
+  37. They watched the sunset from their favorite wooden bench.
+  38. Fresh strawberries brightened the table after lunch today.
+  39. The musician tuned her guitar beneath the porch light.
+  40. Everyone smiled as the final lantern floated skyward.
+
+  Worked for 7s • 5:51 AM
+
+
+  Keymap
+  All configurable shortcuts.
+  182 actions, 1 customized, 7 unbound.
+
+   All   Common   Customized (1)   Unbound (7)   App   Composer   Editor   Vim   Navigation      ›
+
+  Type to search shortcuts
+
+› Global         Change Where to Run        leader b (ctrl-x b)
+  Global         Focus Main Composer        leader c (ctrl-x c)
+  Global         Focus Sidebar Tabs         leader t (ctrl-x t)
+  Global         Focus Sidebar Content      leader s (ctrl-x s)
+  Global         Hide Pane                  leader - (ctrl-x -)
+  Global         Hide All Sidebars          leader o (ctrl-x o)
+  Global         Close Sidebar Tab          leader w (ctrl-x w)
+  Global         Sidebar Up                 leader shift-tab (ctrl-x shift-tab), leader up (ctrl-x …
+  Global         Sidebar Down               leader tab (ctrl-x tab), leader down (ctrl-x down), lea…
+  Global         Focus Pane Left            leader left (ctrl-x left), leader h (ctrl-x h)
+  Global         Focus Pane Right           leader right (ctrl-x right), leader l (ctrl-x l)
+  Global         Minimize Pane Width        leader , (ctrl-x ,)
+  Global         Maximize Pane Width        leader . (ctrl-x .)
+  Global         Equalize Pane Widths       leader = (ctrl-x =)
+  Global         Resize Panes               leader r (ctrl-x r)
+  Global         Move Divider Left          leader shift-h (ctrl-x shift-h)
+  Global         Move Divider Right         leader shift-l (ctrl-x shift-l)
+  Global         Toggle Pane Zoom           leader z (ctrl-x z)
+  Global         Open Agents                leader a (ctrl-x a)
+  Global         Open Transcript            ctrl-t
+  Global         Find Transcript            f3
+  Global         Focus Activity             f4
+  Global         Open External Editor       ctrl-g
+  Global         Copy                       ctrl-o
+↓
+  left/right group · enter edit shortcut · * custom · - unbound · esc close

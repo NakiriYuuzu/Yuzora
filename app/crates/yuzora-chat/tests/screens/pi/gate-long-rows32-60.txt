@@ -1,0 +1,32 @@
+
+────────────────────────────────────────────────────────────
+
+ ⚠️ Dangerous command:
+
+   cat > yz-note.txt <<EOF
+ line 1 of the note
+ line 2 of the note
+ line 3 of the note
+ line 4 of the note
+ line 5 of the note
+ line 6 of the note
+ line 7 of the note
+ line 8 of the note
+ line 9 of the note
+ line 10 of the note
+ line 11 of the note
+ line 12 of the note
+ line 13 of the note
+ line 14 of the note
+ line 15 of the note
+ line 16 of the note
+ line 17 of the note
+ line 18 of the note
+ line 19 of the note
+ line 20 of the note
+ line 21 of the note
+ line 22 of the note
+ line 23 of the note
+ line 24 of the note
+ line 25 of the note
+/tmp/work

@@ -1,0 +1,36 @@
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzs/cdag/cxwork
+
+
+› case cx-mark
+
+
+    ▸ Running rm -rf ./yz-old …
+
+
+
+
+
+
+
+
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Update the notes?
+
+  $ rm -rf ./yz-old
+  cat > NOTES.txt <<'EOF'
+  ▸ Faster start
+  EOF
+  cp -R ./yz-new/. .
+  ↓ 3 more
+
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

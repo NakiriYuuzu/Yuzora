@@ -1,0 +1,40 @@
+       xxxxxxx xxx xxxxxxxx xxxxxxxx
+     - xxxxxxxx: xxxxxx xxxxxx xxx xxxx xxx xx xxxxx
+       xxxxx xxxxxx xx xxxx xxx xxxxx-xx xxxxxxxx
+     - xxxxxx xxxxxx: xxxxxxxxxxxx xxxxxx xxxxxx xxx
+       xxxxx xxxxxxxx
+     - xxxxx: xxxxxxxxxx xx xxxx xxxxxxxx xxxxxx
+       xxxxxxx
+     - xxxx xxxxxxxxxx: xxxxx xxxxxxxx xxxx xxxx
+       xxxxxx xxxxxxxxx
+     - xxxxxxxx xxxxxxx: xxxx xxxxxxxx xxxxxxxx xxx
+       xxxxxxx xxxxxxxxxxx
+     - xxxxxxxxxx - xxxxx + xxxxx: xxxx xxxxxxxxxx
+       xxxxxxxxxxxxx
+     - xxxxx xxxxx: xxxxxxxx xxxxxx xxx xxxxxx
+       xxxxxxxxxxxx xxx xxxxxxxx
+     - xxx xxxxxxx: xxxxx xxxx xxxxxxxxxx
+       xxxxxxxxxxxxx xxxx xxx
+     - xxxxx xxxxxxx: xxxxxxx xxxxx xxxxxxx xxxxx
+       xxxxxx xxxxxxx
+     - xxxx xxxxxxxxxx: xxxxxxxxxx xxxx xxxx
+       xxxxxxxxxxxx xxx xxxxx xxxxx
+
+     Usage: /output-style <style>
+
+❯ /agents
+  ⎿  The /agents wizard has been removed.
+
+     Ask Claude to create or update subagents for you
+     (e.g. "create a code-reviewer subagent that
+     ..."),
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+──────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ←…

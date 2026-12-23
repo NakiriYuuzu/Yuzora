@@ -1,0 +1,38 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/yzs/way/clwork
+
+
+❯ case cl-twin
+
+⏺ I need one decision.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────
+  Ask  Staging   Production   Backups   Submit
+
+  Staging:     Not answered
+  Production:  Not answered
+  Backups:     Not answered
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ←/→ to switch · enter to select · esc to cancel

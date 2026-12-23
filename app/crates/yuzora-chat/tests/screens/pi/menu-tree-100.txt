@@ -1,0 +1,50 @@
+
+ I need one decision.
+
+● Question answered — Order · ctrl+o to expand
+  ● Color: Red
+  ● Size: Small
+  ● Extras: Gift wrap
+
+ Understood.
+
+ result: undefined
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+   Session Tree
+  ↑/↓ move · ←/→ page · option+←/→ branch · ctrl+x copy · shift+l label · shift+t label time
+  filters ctrl+d/t/u/l/a · cycle ctrl+o/shift+ctrl+o
+  Type to search:
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  • assistant: Understood.
+  • user: case qn-long
+  • assistant: I need one decision.
+  • [questionnaire: {"questions":[{"id":"strategy","label":"...]
+  • assistant: Understood.
+  • user: case qn-tabs
+  • assistant: I need one decision.
+  • [questionnaire: {"questions":[{"id":"color","label":"Col...]
+  • assistant: Understood.
+  • user: case vg-single
+  • assistant: I need one decision.
+  • [question: {"id":"que_a","header":"Pick a colour","...]
+  • assistant: Understood.
+  • user: case vg-long
+  • assistant: I need one decision.
+  • [question: {"id":"que_b","header":"Migration","ques...]
+  • assistant: Understood.
+  • user: case vg-multi
+  • assistant: I need one decision.
+  • [question: {"id":"que_c","header":"Pizza","question...]
+  • assistant: Understood.
+  • user: case vg-tabs
+  • assistant: I need one decision.
+  • [question: {"id":"que_d","header":"Order","question...]
+› • assistant: Understood.
+  (51/51)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/work                       Prompts 13 · Session 6m 23s · Current 5s · TPS 5177.1
+↑30k ↓750 0.3%/400k (auto)                                                       mock-astra • medium

@@ -1,0 +1,49 @@
+
+› Do not think, read files or run anything. Immediately call the BLOCKING tool tools.message_user__request_user_input through exec (never
+  request_user_input_async) with exactly these arguments, verbatim, including newlines: {"questions": [{"id": "color", "header": "Color", "question": "Which
+  color should the button use?", "options": [{"label": "Blue (Recommended)", "description": "Matches the brand."}, {"label": "Green", "description": "Signals
+  success."}, {"label": "Red", "description": "Signals danger."}]}]} After the answer, reply only: ok.
+
+
+• Questions 1/1 answered
+  • Which color should the button use?
+    answer: Green
+
+• ok
+
+  Worked for 7s • 12:30 AM
+
+
+› Do not think, read files or run anything. Immediately call the BLOCKING tool tools.message_user__request_user_input through exec (never
+  request_user_input_async) with exactly these arguments, verbatim, including newlines: {"questions": [{"id": "resume", "header": "Resume", "question": "We
+  need to decide how the export job should behave when the network drops half way through a large upload, because the current code silently restarts from zero
+  and users have reported losing more than an hour of work on slow connections.\n\nThere are a few constraints to keep in mind before choosing:\n1. The server
+  keeps partial uploads for only 24 hours\n2. Older clients cannot resume at all\n- mobile clients also pause uploads in the background\n\nGiven all of that,
+  and assuming we ship this in the next release without a server migration, which behaviour should the client use by default when it reconnects?", "options":
+  [{"label": "Resume from last chunk (Recommended)", "description": "Continue from the last acknowledged chunk; this needs a checksum for every chunk and
+  roughly two days of extra work, but no user ever loses progress on a slow connection."}, {"label": "Restart with a warning", "description": "Tell the user
+  that the upload starts over and let them cancel first; the simplest option to build, although long uploads on poor networks may still never finish."},
+  {"label": "Ask every time", "description": "Show a dialog on every reconnect so the user picks; flexible, but it blocks unattended uploads until somebody
+  comes back to the machine and answers it."}]}]} After the answer, reply only: ok.
+
+
+
+  Question 1/1 (1 unanswered) · page 1/2 (⌥pgup/⌥pgdn)
+  We need to decide how the export job should behave when the network drops half way through a large upload, because the current code silently restarts from
+  zero and users have reported losing more than an hour of work on slow connections.
+
+  There are a few constraints to keep in mind before choosing:
+  1. The server keeps partial uploads for only 24 hours
+  2. Older clients cannot resume at all
+  - mobile clients also pause uploads in the background
+
+
+  › 1. Resume from last chunk (Recommended)  Continue from the last acknowledged chunk; this needs a checksum for every chunk and roughly two days of extra
+                                             work, but no user ever loses progress on a slow connection.
+    2. Restart with a warning                Tell the user that the upload starts over and let them cancel first; the simplest option to build, although long
+                                             uploads on poor networks may still never finish.
+    3. Ask every time                        Show a dialog on every reconnect so the user picks; flexible, but it blocks unattended uploads until somebody
+                                             comes back to the machine and answers it.
+    4. None of the above                     Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit answer | esc to interrupt

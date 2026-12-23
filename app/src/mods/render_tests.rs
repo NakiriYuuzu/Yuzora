@@ -1157,6 +1157,7 @@ export default class Demo extends View {
 fn a_spinner_in_a_list_row_does_not_rebuild_its_view(cx: &mut TestAppContext) {
     use gpui::VisualTestContext;
     use std::time::Duration;
+    cx.update(|cx| cx.set_reduce_motion(true)); // yuzora(chat): the only one that still steps
 
     let spinner = r#"svg("icons/spin.svg").size(12).spin(900)"#;
     let shifting = format!("div().opacity(0.9).hover((s) => s.opacity(1)).child({spinner})");
@@ -1211,6 +1212,7 @@ export default class Demo extends View {{
 fn a_cached_nested_view_is_drawn_only_when_it_changes(cx: &mut TestAppContext) {
     use gpui::VisualTestContext;
     use std::time::Duration;
+    cx.update(|cx| cx.set_reduce_motion(true)); // yuzora(chat): the only one that still steps
 
     for (cached, faded) in [(true, false), (false, false), (true, true)] {
         cx.update(herdr_shell::init);

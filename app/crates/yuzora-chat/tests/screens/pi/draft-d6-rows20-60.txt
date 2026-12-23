@@ -1,0 +1,20 @@
+
+ Warning: fd not found. Offline mode enabled, skipping
+ download.
+ Warning: ripgrep not found. Offline mode enabled, skipping
+ download.
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> quoted  text
+
+tab  goes on
+────────────────────────────────────────────────────────────
+/tmp/work
+0.0%/100k (auto)                                mock-a • low

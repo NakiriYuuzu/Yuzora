@@ -1,0 +1,50 @@
+xxxxxxxxx-xxxxxxx-xxxxxxxx-xxxxxxxxx, xxxxxxxxx-xxxxx-xx-xxxxx,
+xxxxxxxxx-xxxxxxxx-xxxx-xxxxx-xxxxxxxxxx, xxxxxxxxx-xxxxxxxx-xxxxxx-xxxxxxxxxxx-xxxxxx-xxxxx,
+xxxxxxxxx-xxxxxxxx-xxxxxxxxxx-xxxxx, xxxxxxxxx-xxxxxxxx-xxxxxx-xxx-xxx,
+xxxxxxxxx-xxxx-xxxxxxxx-xxx-xxxxxxxxxxxxxx, xxxxxxxxx-xxxx-xxxxxx-xxxxxxxxxx, xxxxxxxxx, xxxxxx,
+xxxxx-xxxx-xxxx, xxxxxxx, xxxxxxx, xxxxxxxx-xxxx-xxxxxxxxx, xxxxxxxx, xxxxx, xxxxxxxx-xxxxxxxxx,
+xxxxxxxxxx, xxxxxx-xxxxxxx, xxxxxxxx-xxxxx, xxxxxxxx-xxxx-xxxxxxxxx, xxxxxxxxx-xx-xxxxxxx-xxxxxxx,
+xxxxx-xxxx-xxxxxx-xxxxxx, xxxxx-xxx-xxxxxx, xxxxx-xxxxxx, xxxxx-xx-xxxx-xxxxxxx, xxxxxx, xxxxxxx,
+xxxxxxx, xxxx-xx-xxxx-xxxx, xxxxx-xxxxxxx, xxxxx, xxxxxx, xxxxxxxxxxx, xxxxxxxxxx, xxxxx, xxx,
+xxxxx, xxxxxxxxx-xxxxxxx, xxxxxx-xxxxxxx-xxxx-xxxxxxx-xxxxxx, xxxxxx-xxxxxxx-xxxxxx, xxxxxxx,
+xx-xxxxxxxxxxxxx, xx-xxxx, xx-xxxxxxx, xxxxxx, xxxxxxxx-xx, xxxxxxxxxx-xxxx-xxxxxxxxx,
+xx-xx-xxx-xxx, xxxxxx, xxxxxxx-xxxxxxxx-xxx-xxx-xxxxxx, xxxxxx-xxxxx-xxxx-xxxxxxxxx,
+xxxxxx-xxxxx-xxxxxx-xxxxxx, xxxxxx-xxxxx-xxxx-xxxxxxxxxxx, xxx-xxxx-xxxxxxxxx, xxxxxx-xxxxxxxxx,
+xxxx-xxxx, xxxxxxxxx, xxx-xxxxxx-xxxxxxxxxx, xxxx-xxx-x-xxx-xxxx, xxx, xxxxxx, xxxxxxx-xxxxx,
+xxxxxxx-xxxxx, xxxxxxx-xxx-xxxxxx, xxxxxxx-xxxxxxxxx, xxxxxxx-xxxxx
+
+[Prompts]
+  /xxxxxxx, /xxxxx-xxxxxx, /xxxxxx-xxxxxxx-xxx-xxxxxxx, /xxxxxxxx-xxxxxxx, /xxxxxxxx-xxxxxxxx,
+/xxxxxxxx-xxxxxx, /xxxxxx-xxxx, /xxx-xxxx, /xxxxx-xxxxx, /xxxx-xxxxx
+
+[Extensions]
+  xxxxxxxx-xxxxx/xx-xxxxxx-xxxx:xxx, xxxxxxxx-xxxxx/xx-xxxxxx:xxxxxx.xx, xxxxx-xxxxx-xxxxx.xx,
+xxxxxxx-xxxxxx/xxxxxx-xxxxxx:xxxxxxx/xxxxxx/xx, xxxx-xxxxx-xxxxxx.xx, xxxx-xxxxxxx.xx,
+xxxx-xxxxxxxx-xxxxxxx.xx, xxxxx-xxxxxx, xxxxxxxxxx-xxxx.xx,
+xx-xxxxxxxxxx-xxxxx:xxxx/xxxxxxxxxx/xxxxxxxxx-xxxxxxxxxxx.xx,
+xx-xxxxxxxxxx-xxxxx:xxxx/xxxxxxxxxx/xxxxxxxxxx-xxxxx.xx, xx-xxxxxxxxx:xxxxxx, xx-xxx-xxxxxx:xxxx,
+xxxxxxxxxxxxx.xx, xxxxxxxxx.xx, xxxxxxx-xxxxxxx, xxxxx-xxxxxxxx, xx.xx
+
+
+ Warning: fd not found. Offline mode enabled, skipping download.
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Scope: all | scoped
+tab scope (all/scoped)
+
+>
+
+→ ✓ mock-astra [yzmock] · default
+    mock-luna [yzmock]
+    mock-opus-5-5 [yzmock]
+
+  Model Name: Mock Astra
+
+  Model catalogs refreshed.
+
+  Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/tmp/yzk/pi/gitwork (main)                    Prompts 0 · Session 0s · Current 0s · TPS 等待
+0.0%/400k (auto)                                                                 mock-astra • medium

@@ -1,0 +1,40 @@
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which color do you want? (Red / Green / Blue)
+
+❯ Call the AskUserQuestion tool once with exactly this JSON input, changing nothing:
+  {"questions":[{"question":"Which checks should
+  run?","header":"Checks","multiSelect":true,"options":[{"label":"Lint","description":"Static
+  analysis"},{"label":"Tests","description":"Unit tests"},{"label":"Build","description":"Release
+  build"},{"label":"Docs","description":"Doc links"}]}]}
+  After my answer reply with only: ok
+
+⏺ Answered Claude's questions:
+  ⎿  · Which checks should run? → Lint, Tests, Docs, zy
+
+⏺ ok
+
+✻ Cogitated for 2s · done 12:34 AM
+
+❯ Call the AskUserQuestion tool once with exactly this JSON input, changing nothing:
+  {"questions":[{"question":"Which database?","header":"Database","multiSelect":false,"options":[{"
+  label":"SQLite","description":"One file"},{"label":"Postgres","description":"A
+  server"}]},{"question":"Which features should be
+  on?","header":"Features","multiSelect":true,"options":[{"label":"Search","description":"Full
+  text"},{"label":"Export","description":"CSV files"},{"label":"Audit","description":"Change
+  log"}]},{"question":"Which license?","header":"License","multiSelect":false,"options":[{"label":"
+  MIT","description":"Permissive"},{"label":"GPL","description":"Copyleft"}]}]}
+  After my answer reply with only: ok
+
+  Working · 20s…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Database   Features   License   Submit
+
+  Which database?
+  ❯ 1. SQLite
+       One file
+    2. Postgres
+       A server
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

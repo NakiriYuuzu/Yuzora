@@ -1,0 +1,40 @@
+
+  ⎿  No changes
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Rewind
+
+  Restore the code and/or conversation to the point before…
+
+    ↑ 6 more
+    Call the AskUserQuestion tool once with exactly this JSON input, changing nothing: {"ques…
+    No code changes
+
+    Call the AskUserQuestion tool once with exactly this JSON input, changing nothing: {"ques…
+    No code changes
+
+    Call the AskUserQuestion tool once with exactly this JSON input, changing nothing: {"ques…
+    No code changes
+
+    Use the REPL tool to run the shell command: sleep 12   Then reply only: ok
+    No code changes
+
+    /model
+    No code changes
+
+    /effort
+    No code changes
+
+    /output-style
+    No code changes
+
+    /agents
+    No code changes
+
+    /plugin
+    No code changes
+
+  ❯ (current)
+
+
+
+  ↑/↓ to navigate · enter to continue · esc to cancel

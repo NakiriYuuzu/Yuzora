@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Configuration
+  Changes save automatically
+
+   Appearance   Notifications   Input   Sessions   Text selection
+
+› Theme                    one-half-dark ›      Choose a syntax color palette with a live preview
+  Effects                  Configure ›          Configure animations and composer effects
+  Tips                     [x] On               Show helpful shortcuts and suggestions
+  Status line colors       [x] On               Use theme colors for the model, branch, and other s…
+  Status line display      Configure ›          Choose and reorder the information below the compos…
+  Terminal title display   Configure ›          Choose and reorder the information in your terminal…
+
+
+  left/right group · / search · enter open · esc clear search/close

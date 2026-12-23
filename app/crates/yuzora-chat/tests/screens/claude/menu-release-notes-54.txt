@@ -1,0 +1,39 @@
+
+  ⎿  Session color set to: pink
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Changelog
+
+  ⌕ type to search
+
+  ❯ 2.1.355   bug fixes
+    ──── You updated from 2.1.354
+    ────────────────
+    2.1.354   14 features · 100 fixes
+    2.1.353   14 features · 90 fixes
+    2.1.352   15 features · 73 fixes
+    2.1.351   bug fixes
+    2.1.350   bug fixes
+    2.1.349   6 features · 58 fixes
+    2.1.348   10 features · 71 fixes
+    2.1.347   19 features · 61 fixes
+    2.1.346   9 features · 58 fixes
+    2.1.345   16 features · 52 fixes
+    2.1.341   6 features · 56 fixes
+    2.1.340   8 features · 44 fixes
+    2.1.339   15 features · 69 fixes
+    2.1.337   6 features · 85 fixes
+    2.1.336   18 features · 111 fixes
+    2.1.335   16 features · 74 fixes
+    2.1.334   29 features · 196 fixes
+    2.1.333   53 features · 158 fixes
+    2.1.332   11 features · 93 fixes
+    2.1.331   14 features · 95 fixes
+    2.1.330   16 features · 99 fixes
+    2.1.329   7 features · 91 fixes
+    2.1.328   14 features · 91 fixes
+    2.1.327   9 features · 100 fixes
+    2.1.326   11 features · 234 fixes
+    2.1.325   6 features · 88 fixes
+    2.1.323   27 features · 196 fixes
+    2.1.322   1 feature
+    ↓ 438 more

@@ -1,0 +1,50 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Experimental features
+  Checked features are configured on. Some experimental features take effect only in new tasks or
+  after restarting the Codex server.
+
+
+› [ ] Analytics plan history         Preview five-hour and weekly allowance history for consumer
+                                     accounts in /analytics.
+  [ ] Bundled tools in login shells  Keep bundled tools such as ripgrep available when login shell
+                                     startup resets PATH.
+  [x] Network proxy                  Apply network proxy restrictions to sandboxed sessions that
+                                     already have network access.
+  [ ] System proxy                   Use macOS or Windows system proxy settings for Codex requests.
+  [x] Prevent sleep while running    Keep your computer awake while Codex is running a thread.
+
+
+  space toggle · enter save · esc cancel

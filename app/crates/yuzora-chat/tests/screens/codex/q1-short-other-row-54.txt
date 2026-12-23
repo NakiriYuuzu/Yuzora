@@ -1,0 +1,49 @@
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/yzk/codex/work
+
+■ Managed worktrees require a local Git repository.
+
+/mcp
+
+🔌  MCP Tools
+
+  • example-aaaaaaaaaaa: connected (17 tools)
+  • example-b: connected (13 tools)
+  • ex-ccccc: connected (2 tools)
+  • example-d: connected (4 tools)
+  • example-eeeeeeeeeee: connected (5 tools)
+
+  Use /mcp verbose for tools and resources.
+
+• No recent auto-review denials in this thread.
+Denials are recorded after auto-review rejects an
+action.
+
+■ Subagents setting was saved but is overridden:
+Overridden by session flags
+
+
+› Do not think, read files or run anything.
+  Immediately call the request_user_input tool with
+  exactly these arguments, verbatim, including
+  newlines: {"questions": [{"id": "color", "header":
+  "Color", "question": "Which color should the button
+  use?", "options": [{"label": "Blue (Recommended)",
+  "description": "Matches the brand."}, {"label":
+  "Green", "description": "Signals success."},
+  {"label": "Red", "description": "Signals
+  danger."}]}]} After the answer, reply only: ok.
+
+
+
+  Question 1/1 (1 unanswered)
+  Which color should the button use?
+
+    1. Blue (Recommended)  Matches the brand.
+    2. Green               Signals success.
+    3. Red                 Signals danger.
+  › 4. None of the above   Optionally, add details
+                           in notes (tab)
+
+  tab to add notes | enter to submit answer
+  esc to interrupt

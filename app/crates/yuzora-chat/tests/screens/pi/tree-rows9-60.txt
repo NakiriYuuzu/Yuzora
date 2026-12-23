@@ -1,0 +1,9 @@
+ Bug report cancelled
+
+────────────────────────────────────────────────────────────
+   Session Tree
+  ↑/↓ move · ←/→ page · option+←/→ branch · ctrl+x copy
+  shift+l label · shift+t label time
+  filters ctrl+d/t/u/l/a · cycle ctrl+o/shift+ctrl+o
+  Type to search:
+/tmp/work

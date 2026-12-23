@@ -1,0 +1,6 @@
+ Warning: ripgrep not found. Offline mode enabled, skipping download.
+1. yes
+2. no
+
+enter to select, esc to cancel
+/tmp/work

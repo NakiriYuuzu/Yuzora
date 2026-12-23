@@ -1,0 +1,50 @@
+ case rp-single
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"Which
+ colour do you
+ want?","header":"Color","options":[{"label":"Red","d
+ e...
+ User has answered your questions: "Which colour do
+ you want?"="my c". You can now continue with the
+ user's answers in mind.
+
+
+ Understood.
+
+
+ case rp-long
+
+
+ I need one decision.
+
+
+ ask_user_question questions=[{"question":"We are
+ about to migrate the settings store from the legacy
+ JSON file to t...
+ User declined to answer questions
+
+
+ Understood.
+──────────────────────────────────────────────────────
+
+  Toppings
+
+ Which toppings do you want?
+
+  1. [✔] Cheese
+  Extra cheese
+❯ 2. [✔] Olives
+  Black olives
+  3. [ ] Basil
+  Fresh basil
+  Submit
+
+──────────────────────────────────────────────────────
+
+  4. Chat about this
+
+ Enter to select · ↑/↓ to navigate · Space to toggle …

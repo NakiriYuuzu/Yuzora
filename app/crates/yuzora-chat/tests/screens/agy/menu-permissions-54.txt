@@ -1,0 +1,45 @@
+     to sign in again.
+
+● Ran (curl -s -o out.txt ht...) (ctrl+o to expand)
+
+> /help
+  ⎿  Exited /help command
+
+> /model
+  ⎿  Exited /model command
+
+> /effort
+  ⎿  Exited /effort command
+
+> /effort
+  ⎿  Effort set to medium
+
+> /model
+  ⎿  Model set to Gemini Carbon (Low)
+
+> /model
+  ⎿  Model set to Gemini Helium (High)
+
+> /model
+  ⎿  Model set to Gemini Hydrogen (Low)
+
+> /config
+  ⎿  Exited /config command
+
+──────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────
+Permission Config Editor
+
+Select a config scope to edit:
+
+> Project
+  Shared with Antigravity
+  Global
+
+  Rules that apply only to this project (highest
+  priority)
+
+Keyboard: ↑/↓ Navigate  enter Save  esc Close
+
+                  accept-edits · Gemini Hydrogen · low

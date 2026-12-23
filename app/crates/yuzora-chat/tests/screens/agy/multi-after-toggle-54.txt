@@ -1,0 +1,45 @@
+  should the storage layer use for conflicting
+  writes?"}]
+
+? We need to decide how the storage layer should
+behave when two writers touch the same record at
+once, because the current behaviour silently drops
+one of the edits and nobody notices until much later
+in the day.
+
+Things to weigh before you choose:
+1. Latency on slow disks
+2. How easy recovery is
+- Whether old clients still work
+
+The second paragraph is here so that the question
+wraps across several terminal rows at every width we
+test, including the very narrow one. Which strategy
+should the storage layer use for conflicting writes?
+> Last write wins
+
+  ok
+
+───────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with
+  exactly this JSON as its questions argument, copied
+  character for character, then after the answer
+  reply only "ok":
+  [{"is_multi_select":true,"options":["Lint","Unit
+  tests","Type check"],"question":"Which checks
+  should run?"}]
+
+? Which checks should run?
+
+Question
+──────────────────────────────────────────────────────
+
+Question 1/1: Which checks should run?
+
+  1. [x] Lint
+  2. [ ] Unit tests
+> 3. [x] Type check
+  4. Write-in...
+
+  ↑/↓ Navigate · space Toggle · enter Submit · esc Ski
+esc to cancel             ⚑ 1 needs you · alt+[ agents

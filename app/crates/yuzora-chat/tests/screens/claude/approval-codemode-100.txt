@@ -1,0 +1,40 @@
+
+
+❯ /add-dir
+  ⎿  Did not add a working directory.
+
+❯ /fast
+  ⎿  Fast mode OFF
+
+❯ /diff
+  ⎿  The diff panel shows git changes — the current directory isn't in a git repository
+
+❯ /color
+  ⎿  Session color set to: pink
+
+❯ /rename
+  ⎿  Session renamed to: a-named-session-for-the-tests
+
+❯ Use the REPL tool to run this shell command: touch zz.txt && curl -sI https://example.com | head
+  -1 > zz.txt   Then reply only: ok
+
+  Writing example.com response status line to zz.txt · 13s
+  ⎿  $ touch zz.txt && curl -sI https://example.com | head -1 > zz.txt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Run shell command
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch zz.txt && curl -sI https://example.com | head -1 > zz.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch zz.txt and curl -sI https://example.com commands in
+      /private/tmp/yzk/claude/work
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+──────────────────────────────────────────────────────────────────── a-named-session-for-the-tests ─

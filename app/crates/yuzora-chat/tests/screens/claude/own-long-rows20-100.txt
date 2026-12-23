@@ -1,0 +1,20 @@
+       line 29 of what i want
+       line 30 of what i want
+       line 31 of what i want
+       line 32 of what i want
+       line 33 of what i want
+       line 34 of what i want
+       line 35 of what i want
+       line 36 of what i want
+       line 37 of what i want
+       line 38 of what i want
+       line 39 of what i want
+       line 40 of what i want
+       line 41 of what i want
+       line 42 of what i want
+       line 43 of what i want
+       line 44 of what i want
+       line 45 of what i want
+       the end
+ ↑ 33 more lines · +3 more options
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

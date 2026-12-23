@@ -1,0 +1,40 @@
+
+ Warning: fd not found. Offline mode enabled,
+ skipping download.
+ Warning: ripgrep not found. Offline mode enabled,
+ skipping download.
+
+
+ case slow
+
+
+ Working on it
+
+ Operation aborted
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────
+queued one
+
+queued two words
+──────────────────────────────────────────────────────
+/private/tmp/yzk/live/piwork
+1.5%/100k (auto)                          mock-a • low

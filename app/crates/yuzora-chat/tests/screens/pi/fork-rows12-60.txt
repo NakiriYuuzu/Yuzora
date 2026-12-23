@@ -1,0 +1,12 @@
+ Understood.
+
+ Fork from Message
+ Select a user message to copy the active path up to that
+ point into a new session
+
+────────────────────────────────────────────────────────────
+
+  say one
+  Message 1 of 3
+
+/tmp/work

@@ -1,0 +1,45 @@
+1. Latency on slow disks
+2. How easy recovery is
+- Whether old clients still work
+
+The second paragraph is here so that the question wraps across several terminal rows at every width
+we test, including the very narrow one. Which strategy should the storage layer use for conflicting
+writes?
+> Last write wins
+
+  ok
+
+────────────────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with exactly this JSON as its questions argument,
+  copied character for character, then after the answer reply only "ok":
+  [{"is_multi_select":true,"options":["Lint","Unit tests","Type check"],"question":"Which checks
+  should run?"}]
+
+? Which checks should run?
+> Lint, Unit tests, smoke test
+
+  ok
+
+────────────────────────────────────────────────────────────
+> Call your ask_question tool once, right now, with exactly this JSON as its questions argument,
+  copied character for character, then after the answer reply only "ok":
+  [{"is_multi_select":false,"options":["Postgres","SQLite"],"question":"Which
+  database?"},{"is_multi_select":true,"options":["Auth","Billing","Search"],"question":"Which
+  modules first?"},{"is_multi_select":false,"options":["Now","Later"],"question":"When do we
+  ship?"}]
+
+? Which database?
+? Which modules first?
+? When do we ship?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/3: Which database?
+
+  1. Postgres
+> 2. ✓ SQLite
+  3. Write-in...
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+esc to cancel                            auto · Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents

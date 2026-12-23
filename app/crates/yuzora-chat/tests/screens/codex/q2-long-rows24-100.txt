@@ -1,0 +1,23 @@
+
+  Question 1/1 (1 unanswered) · page 2/2 (⌥pgup/⌥pgdn)
+
+  Given all of that, and assuming we ship this in the next release without a server migration,
+  which behaviour should the client use by default when it reconnects?
+
+
+
+
+
+  › 1. Resume from last chunk (Recommended)  Continue from the last acknowledged chunk; this needs
+                                             a checksum for every chunk and roughly two days of
+                                             extra work, but no user ever loses progress on a slow
+                                             connection.
+    2. Restart with a warning                Tell the user that the upload starts over and let
+                                             them cancel first; the simplest option to build,
+                                             although long uploads on poor networks may still
+                                             never finish.
+    3. Ask every time                        Show a dialog on every reconnect so the user picks;
+                                             flexible, but it blocks unattended uploads until
+                                             somebody comes back to the machine and answers it.
+
+  option 1/4 | tab to add notes | enter to submit answer | esc to interrupt

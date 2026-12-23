@@ -1,0 +1,24 @@
+? Whom to tell?
+
+Question
+──────────────────────────────────────────────────────
+
+Question 1/2: The release is ready and the notes are
+written, but two of the fixes were only tried on one
+machine and nobody has read the migration again.
+
+Things to weigh:
+1. Users wait
+2. A bad release costs a day
+
+What should happen with the release today?
+
+> 1. Ship now:
+  1. tag
+  2. push
+  2. Wait - until the tests are green on every
+platform and somebody has looked at the report
+  ↓ 2 more
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+esc to cancel             ⚑ 1 needs you · alt+[ agents

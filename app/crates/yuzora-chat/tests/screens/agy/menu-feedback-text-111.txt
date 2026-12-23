@@ -1,0 +1,36 @@
+      ▄▀▀▄        Antigravity CLI 1.6.2
+     ▀▀▀▀▀▀       someone@example.com
+    ▀▀▀▀▀▀▀▀      Gemini Helium (Low)
+   ▄▀▀    ▀▀▄     /private/tmp/yzs/cdag/aw
+  ▄▀▀      ▀▀▄
+
+> /model
+  ⎿  Exited /model command
+
+⚠ Sign-in update needed
+  ⎿  Your sign-in is missing permissions that are now required, so some requests may fail. Run /logout to sign
+     in again.
+
+> /skills
+  ⎿  Exited /skills command
+
+> /hooks
+  ⎿  Exited /hooks command
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Review Submission Data  (You can always provide manual feedback via /feedback)
+
+Your feedback helps improve Antigravity CLI. The following sanitized data will be sent:
+
+Feedback: Code doesn't work (e.g., syntax errors, bad logic)
+
+Additional Details (optional):
+abc
+
+
+
+ ctrl+s Submit Feedback   esc Back
+
+                                                                                     auto · Gemini Helium · low
