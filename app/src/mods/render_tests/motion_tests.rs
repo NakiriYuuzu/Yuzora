@@ -6,6 +6,7 @@ use gpui::{Entity, VisualTestContext};
 use herdr_shell::ShellRoot;
 use std::ops::Deref;
 
+#[cfg(target_os = "macos")]
 mod chat_cost;
 mod chat_picker;
 mod still_tests;
