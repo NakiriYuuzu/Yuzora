@@ -7,7 +7,7 @@
 ### New
 - **Answer every agent's questions in the chat.** Questions from pi's extensions now get a card too. Each card keeps the full question apart from its options, and several choices, several pages and your own words work with Claude Code, Codex, Antigravity and pi.
 - **One panel for model and effort.** Click the model name to choose both in the same place. The button shows what the agent confirmed, also when you choose in the agent's own list.
-- **The agents' other screens.** Screens such as Codex's `/config` show in the chat with their keys and a field for text. One the chat doesn't know shows as it is, with **Open the terminal**.
+- **The agents' other screens.** Screens such as Codex's /config show in the chat with their keys and a field for text. One the chat doesn't know shows as it is, with Open the terminal.
 - **Requests in full.** An approval shows the whole request and every option the agent offers. When part of it can't be shown, the options that allow it are off. Enter in an empty message box approves only an answer you moved to with the arrow keys, and a new card takes no answer for half a second.
 
 ### Fixed

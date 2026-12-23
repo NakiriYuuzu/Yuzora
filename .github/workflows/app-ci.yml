@@ -64,7 +64,7 @@ jobs:
       matrix:
         include:
           - { platform: linux-x86_64, runner: ubuntu-22.04 }
-          - { platform: macos-aarch64, runner: macos-15 }
+          - { platform: macos-aarch64, runner: macos-26 }
     runs-on: ${{ matrix.runner }}
     # Upstream allows 45; a cold cache here also builds ghostty and gpui.
     timeout-minutes: 75

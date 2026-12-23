@@ -481,7 +481,7 @@ env -i HOME=$T/home USER=$USER TMPDIR=$T/tmp TERM=xterm-256color LANG=en_US.UTF-
 ### `app-package.yml`（新增）
 
 - 觸發：PR 到 `main` 或 `beta2/integration` 且改到打包相關路徑、push 到 `main` 或 `beta2/integration`（同路徑）、`workflow_dispatch`。`app-ci.yml` 同樣涵蓋 `main`：integration 合併進 main 之後，main 上才有 `app/` 的 CI 與打包。
-- 平台：macos-15（aarch64）、windows-2022（x64）、ubuntu-22.04（x64）、ubuntu-22.04-arm（aarch64）。
+- 平台：macos-26（aarch64）、windows-2022（x64）、ubuntu-22.04（x64）、ubuntu-22.04-arm（aarch64）。
 - 每個平台：`scripts/yuzora/package` → 以使用者的方式打開檢查（macOS：arch、ad-hoc 簽章、Info.plist、`--version`、DMG 掛載；Windows：靜默安裝、PATH、解除安裝項目、重裝、解除安裝；Linux：暫存 HOME 執行 `install`）→ 上傳 artifacts（7 天）。
 - 之後 `manifest` job 跑 `bun test scripts/yuzora/`、產生未簽章的 `yuzora-update.json`。固定狀態名稱 `App (package)`。
 - **不建 tag、不建 release、不讀任何 secret**，權限只有 `contents: read`。

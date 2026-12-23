@@ -110,6 +110,13 @@ fn at(all: &[&'static Shot], i: prop::sample::Index) -> &'static Shot {
     all[i.index(all.len())]
 }
 
+/// Codex floats these in the middle of the pane, over the conversation: quoted there whole, in a pane
+/// as narrow as the box, they are the same screen.
+fn same_as_floating(s: &Shot, q: &[&str]) -> bool {
+    let title = q.iter().position(|l| l.trim_end().ends_with('?'));
+    s.agent == Agent::Codex && s.width < 76 && title.is_some_and(|t| q[t..].iter().any(|l| l.contains("enter select · esc back")))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(3_000))]
 
@@ -121,10 +128,7 @@ proptest! {
     ) {
         let free: Vec<&'static Shot> = shots().iter().filter(|s| s.idle && !s.name.contains("menu-") && !s.name.contains("-rows")).collect();
         let s = at(&free, i);
-        // Codex floats these in the middle of the pane, over the conversation: quoted there whole, in
-        // a pane as narrow as the box, they are the same screen.
-        let title = q.iter().position(|l| l.trim_end().ends_with('?'));
-        if s.agent == Agent::Codex && s.width < 76 && title.is_some_and(|t| q[t..].iter().any(|l| l.contains("enter select · esc back"))) {
+        if same_as_floating(s, &q) {
             return Ok(());
         }
         let lines: Vec<&str> = s.lines.iter().map(String::as_str).collect();
@@ -144,6 +148,9 @@ proptest! {
         i in any::<prop::sample::Index>(), q in quote(), lead in 0..4_usize, gap in 1..3_usize,
     ) {
         let s = at(asking(), i);
+        if same_as_floating(s, &q) {
+            return Ok(());
+        }
         let mut rows = quoted(&q, s.agent, s.width, lead);
         // Codex's dialogs are two empty rows under the conversation.
         rows.extend(vec![String::new(); if s.agent == Agent::Codex { 2 } else { gap }]);
